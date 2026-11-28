@@ -60,7 +60,7 @@ try {
   const km = /KEEP_EXCALIDRAW_LOCALES\s*=\s*new Set\(\[([^\]]+)\]\)/.exec(readFileSync(join(root, "..", "vite.config.ts"), "utf8"));
   if (km) keep = new Set(km[1].split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean));
 } catch { /* standalone dist — the default stands */ }
-const chunkRule = /^assets\/([a-z]{2}(?:-[A-Z]{2})?)-[A-Z0-9]{8}-[A-Za-z0-9_-]+\.js$/;
+const chunkRule = /^assets\/([a-z]{2,3}(?:-[A-Z]{2,3})?)-[A-Z0-9]{8}-[A-Za-z0-9_-]+\.js$/;
 for (const r of referenced) {
   if (rel.has(r)) continue;
   // every ./locales/*.json ref is an Excalidraw map KEY, never an emitted file
@@ -77,7 +77,7 @@ for (const f of katexCss) {
   const text = readFileSync(f, "utf8");
   for (const m of text.matchAll(/url\(([^)]*\.(?:woff|ttf))\)/g)) badFontRefs.push(`${f.slice(root.length + 1)}: ${m[1]}`);
 }
-const strayLocales = files.filter((f) => /assets\/[a-z]{2}(-[A-Z]{2})?-[A-Z0-9]{8}-/.test(f) && !/\/(en|vi-VN|zh-CN)-[A-Z0-9]{8}-/.test(f));
+const strayLocales = files.filter((f) => /assets\/[a-z]{2,3}(-[A-Z]{2,3})?-[A-Z0-9]{8}-/.test(f) && !/\/(en|vi-VN|zh-CN)-[A-Z0-9]{8}-/.test(f));
 
 if (missing.length || badFontRefs.length || strayLocales.length) {
   console.error("dist-closure FAILED:");

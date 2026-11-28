@@ -389,8 +389,14 @@ fn spawn_output_watcher(out_path: PathBuf, engine_pid: u32, overflow: std::sync:
                 Ok(m) => {
                     if m.len() > DEBUG_OUTPUT_FILE_CAP {
                         overflow.store(true, Ordering::SeqCst);
-                        crate::cph::kill_tree(engine_pid);
-                        break;
+                        // SW-N3 (the wave-16 adjudication): kill_tree's taskkill can
+                        // fail (the launch or the status) — the watcher RETRIES on
+                        // the next interval instead of retiring with the tree alive.
+                        // The success breaks the loop; the failure keeps watching
+                        // until the session ends or the kill lands.
+                        if crate::cph::kill_tree_reported(engine_pid) {
+                            break;
+                        }
                     }
                 }
                 // pass #145 (W9-01): a NotFound inside the grace window is "the inferior
@@ -997,6 +1003,15 @@ fn start_gdb(params: StartParams, consent: &dyn Fn(&str) -> bool) -> Result<Debu
         return Err("the session was stopped during startup".into());
     }
     let mut slot = SESSION.lock().map_err(|_| "debug session lock poisoned")?;
+    // SW-N1 (the wave-16 adjudication): the re-check UNDER the lock — stop_session
+    // sets INTERRUPT then takes the lock; a stop landing between the startup check
+    // above and this publication took the empty slot and its stop was swallowed.
+    // The re-check makes the stop's interrupt authoritative: the late publication
+    // cleans up instead of resurrecting a session the user stopped.
+    if INTERRUPT.load(std::sync::atomic::Ordering::SeqCst) {
+        let _ = stop_inner(&mut s);
+        return Err("the session was stopped during startup".into());
+    }
     *slot = Some(Engine::Gdb(s));
     Ok(snap)
 }
@@ -1469,6 +1484,20 @@ fn start_pdb(params: StartParams) -> Result<DebugSnapshot, String> {
                 return Err("the session was stopped during startup".into());
             }
             let mut slot = SESSION.lock().map_err(|_| "debug session lock poisoned")?;
+            // SW-N1 (the wave-16 adjudication): the same re-check as the gdb lane.
+            if INTERRUPT.load(std::sync::atomic::Ordering::SeqCst) {
+                if let Some(stdin) = s.stdin.as_mut() {
+                    let _ = writeln!(stdin, "q");
+                    let _ = stdin.flush();
+                }
+                let pid = s.child.id();
+                let _ = s.child.kill();
+                let _ = s.child.wait();
+                if pid != 0 {
+                    crate::cph::kill_tree(pid);
+                }
+                return Err("the session was stopped during startup".into());
+            }
             *slot = Some(Engine::Pdb(s));
             Ok(snap)
         }

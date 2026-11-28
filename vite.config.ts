@@ -62,7 +62,9 @@ function slimDelccDist(): Plugin {
       }
       // 2. drop the Excalidraw locale chunks outside delcc's language surface
       for (const name of Object.keys(bundle)) {
-        const m = /^assets\/([a-z]{2}(?:-[A-Z]{2})?)-[A-Z0-9]{8}-[A-Za-z0-9_-]+\.js$/.exec(name);
+        // SW-B1 (the wave-16 adjudication): [a-z]{2,3} — the 3-letter locale codes
+        // (kaa, kab-KAB) escaped the old rule and shipped as dead weight.
+        const m = /^assets\/([a-z]{2,3}(?:-[A-Z]{2,3})?)-[A-Z0-9]{8}-[A-Za-z0-9_-]+\.js$/.exec(name);
         if (!m) continue;
         if (KEEP_EXCALIDRAW_LOCALES.has(m[1])) continue;
         const f = bundle[name];

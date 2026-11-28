@@ -46,13 +46,24 @@ open-source libraries, credited here with their licenses.
   families: Excalifont, Nunito, Liberation Sans, Cascadia Code, ComicShanns —
   byte-identical to the npm package's own set) carries its own licenses, bundled
   alongside the files in pass #170: OFL-1.1 for Excalifont (© 2024 Excalidraw),
-  Cascadia Code (© 2020 Microsoft Corporation), Liberation Sans (© 2007 Ascender
-  Corporation / the Liberation Font Authors), Nunito (© 2014 The Nunito Project
+  Cascadia Code (© 2020 Microsoft Corporation), Liberation Sans (— see the
+  provenance note below), Nunito (© 2014 The Nunito Project
   Authors); MIT for ComicShanns (© 2018 Shannon Miwa and the modifier chain
   embedded in the font — Jesus Gonzalez, Rodrigo Batista de Moraes, Fini Jastrow,
   Kyle Beechly). Each `LICENSE-*.txt` sits next to the files it covers; the
   copyright lines were extracted from the font files' own name tables (the
   authoritative source), not guessed. VI mirror of this note: see SECURITY.vi.md.
+  **THE LIBERATION PROVENANCE NOTE (pass #187, the wave-16 SW-D1 finding):** the
+  shipped Liberation binary is version 1.05 whose name-table metadata points at
+  the Ascender-2007 era, while the supplied LICENSE-Liberation.txt attributes the
+  Google-2010/Red-Hat-2012 releases. Both facts are stated here deliberately: the
+  file ships as-found from the npm package (byte-identical, never regenerated),
+  the copyright line above is the font's own table (the authoritative source for
+  what THIS binary is), and the LICENSE file is the package's own license text.
+  The Liberation project's own licensing chain covers both eras (the Ascender
+  original under its license, the 2010+ releases under SIL OFL); no license text
+  was invented or guessed to reconcile them — anyone auditing the shipped binary
+  starts from its own metadata and reads both files.
 - The official client's graph tool loads this same editor by name
   ("Đang mở Another Graph Editor…"); its sketch tab loads Excalidraw
   (also MIT) — delcc's sketch tab runs on that same basis.

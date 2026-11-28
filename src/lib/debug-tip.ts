@@ -67,6 +67,10 @@ export function wireDebugHover(): void {
   wired = true;
   document.addEventListener("mouseover", e => {
     if (!debugFieldsOnGate()) { hideDebugPanel(); return; }
+    // SW-G2 (the wave-16 adjudication): a pinned owner that the view replacement
+    // detached releases the panel — the intentional pinning of a LIVE payload
+    // survives; a detached owner cannot be intentionally pinned onto anything.
+    if (pinnedFor && !pinnedFor.isConnected) { hideDebugPanel(); return; }
     const el = (e.target as Element | null)?.closest?.("[data-debug-hover]");
     // pass #173b: a pinned panel ignores hover entirely — the click below unpins.
     if (pinnedFor) return;
@@ -84,6 +88,9 @@ export function wireDebugHover(): void {
   // = pointer-events on (wheel-scrollable) + hover/move deferral above.
   document.addEventListener("click", e => {
     if (!debugFieldsOnGate()) return;
+    // SW-G3 (the wave-16 adjudication): a click INSIDE the pinned panel is the
+    // panel's own business (the selection/copy) — it takes neither branch.
+    if (debugPanel?.contains(e.target as Node)) return;
     const el = (e.target as Element | null)?.closest?.("[data-debug-hover]");
     if (el) {
       if (el === pinnedFor) hideDebugPanel();
@@ -112,4 +119,11 @@ export function setDebugGate(fn: () => boolean): void {
 }
 function debugFieldsOnGate(): boolean {
   return gate();
+}
+
+/// SW-G2: the view replacement releases a pin whose owner left the DOM — the app
+/// shell calls this on every re-render; intentional pinning of a live payload is
+/// untouched (the isConnected check above is the passive form).
+export function releaseDebugPin(): void {
+  if (pinnedFor && !pinnedFor.isConnected) hideDebugPanel();
 }

@@ -407,20 +407,30 @@ async fn submission_stream_start(
         }
         reg.insert(id, notify.clone());
     }
-    let resp = match http()
-        .get(format!("{BASE}{path}"))
-        .header("Authorization", format!("Bearer {token}"))
-        .header("Accept", "text/event-stream")
-        // NO total timeout: the stream is long-lived by design. The idle watchdog
-        // below is the liveness mechanism, not the request clock.
-        .send()
-        .await
+    // NQA-1 (the wave-16 adjudication): the slot is reserved BEFORE the request —
+    // an unbounded header wait let a held response occupy four slots and exhaust
+    // every native stream. The HEADER phase is bounded (30 s); the stream BODY
+    // stays unbounded by design (the idle watchdog is the liveness mechanism).
+    const HEADERS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+    let resp = match tokio::time::timeout(
+        HEADERS_TIMEOUT,
+        http()
+            .get(format!("{BASE}{path}"))
+            .header("Authorization", format!("Bearer {token}"))
+            .header("Accept", "text/event-stream")
+            .send(),
+    )
+    .await
     {
-        Ok(r) => r,
-        Err(e) => {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
             // pass #166: the slot is already reserved — release it or it leaks forever.
             let _ = stream_registry().lock().map(|mut r| r.remove(&id));
             return Err(format!("stream: send: {e}"));
+        }
+        Err(_) => {
+            let _ = stream_registry().lock().map(|mut r| r.remove(&id));
+            return Err(format!("stream: response headers timed out ({HEADERS_TIMEOUT:?})"));
         }
     };
     let status = resp.status().as_u16();

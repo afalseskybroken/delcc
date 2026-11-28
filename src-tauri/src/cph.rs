@@ -43,6 +43,12 @@ pub(crate) fn new_cmd(bin: &str) -> Command {
 /// Windows: `taskkill /T /F` (argv only, no shell). Elsewhere: the child was started as its own
 /// process group leader (see `capture`), so a negative pid addresses the whole group.
 pub(crate) fn kill_tree(pid: u32) {
+    let _ = kill_tree_reported(pid);
+}
+
+/// SW-N3: the kill outcome surfaced — true when the taskkill spawned and exited
+/// successfully; false on the launch or status failure (the caller retries).
+pub(crate) fn kill_tree_reported(pid: u32) -> bool {
     #[cfg(windows)]
     {
         // pass #154 (wave-9 adjudication): taskkill by ABSOLUTE path. Rust's Windows
@@ -56,7 +62,19 @@ pub(crate) fn kill_tree(pid: u32) {
         let tk = sys.join("System32").join("taskkill.exe");
         let mut c = if tk.is_file() { new_cmd(tk.to_string_lossy().as_ref()) } else { new_cmd("taskkill") };
         c.args(["/PID", &pid.to_string(), "/T", "/F"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        let _ = c.status();
+        // SW-N3 (the wave-16 adjudication): the taskkill result is checked — the
+        // caller decides the fallback instead of a failed kill retiring silently.
+        match c.status() {
+            Ok(st) if st.success() => true,
+            Ok(st) => {
+                eprintln!("delcc cph: taskkill /PID {pid} exited {}", st.code().unwrap_or(-1));
+                false
+            }
+            Err(e) => {
+                eprintln!("delcc cph: taskkill spawn failed: {e}");
+                false
+            }
+        }
     }
     #[cfg(not(windows))]
     {
