@@ -921,7 +921,7 @@ function wireBytes(root: HTMLElement): void {
   root.querySelectorAll<HTMLButtonElement>("[data-conv]").forEach(b => b.onclick = () => {
     const kind = b.dataset.conv!;
     try {
-      else if (kind === "b64enc") { // F8c (the Gemini audit): the spread overflows at ~65 KB — chunk it
+      if (kind === "b64enc") { // F8c (the Gemini audit): the spread overflows at ~65 KB — chunk it
         const bytes = new TextEncoder().encode(text.value);
         let acc = "";
         for (let i = 0; i < bytes.length; i += 0x8000) acc += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
