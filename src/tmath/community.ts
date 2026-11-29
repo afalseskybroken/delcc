@@ -45,7 +45,7 @@ export function mountCommunity(host: HTMLElement, ctx: CommunityContext): () => 
         `<p class="tm-muted">${text("share.revision")}: ${esc(cap)}</p>` +
         (state.item ? `<p>${esc(state.item.problem_name || state.item.problem_code)} · ${esc(state.item.language_key)}</p>` : "") +
         (state.can_share_code && ctx.participationId != null
-          ? `<form class="tm-share-form" data-share-form><label>${text("share.problem")}<input name="code" maxlength="128" required></label><label>${text("share.language")}<input name="language" maxlength="10" value="CPP17" required></label><textarea name="source" maxlength="${SOURCE_CAP}" placeholder="// ${esc(text("share.sourceHint"))}" required></textarea><button type="submit" class="tm-button primary"${!state.can_share_code ? " disabled" : ""}>${text("share.publish")}</button></form>`
+          ? `<form class="tm-share-form" data-share-form><label>${text("share.problem")}<input name="code" maxlength="128" required></label><label>${text("share.language")}<input name="language" maxlength="10" value="CPP17" required></label><textarea name="source" maxlength="${SOURCE_CAP}" placeholder="// ${text("share.sourceHint")}" required></textarea><button type="submit" class="tm-button primary"${!state.can_share_code ? " disabled" : ""}>${text("share.publish")}</button></form>`
           : `<p class="tm-muted">${text("share.cannotPublish")}</p>`) +
         (state.active ? `<button type="button" class="tm-button destructive" data-action="share-stop">${text("share.stop")}</button>` : "") +
         `</section>`;

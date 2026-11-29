@@ -60,29 +60,33 @@ function dispatchFrame(raw: string, h: SubStreamHandlers): void {
   }
 }
 
-function tauriStream(kind: StreamKind, token: string, h: SubStreamHandlers): Promise<SubStreamHandle | null> {
+async function tauriStream(kind: StreamKind, token: string, h: SubStreamHandlers): Promise<SubStreamHandle | null> {
   // dynamic import — plain-browser dev has no bridge
-  return (async () => {
-    try {
-      const m = await import("@tauri-apps/api/core");
-      if (!(typeof m.invoke === "function" && (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)) return null;
-      let closed = false;
-      let id: number | null = null;
-      const chan = new m.Channel<string>();
-      chan.onmessage = (msg: string) => {
-        if (closed) return;
-        dispatchFrame(msg, h);
-      };
-      id = await m.invoke<number>("submission_stream_start", { path: streamPath(kind), token, onEvent: chan });
-      if (closed) { void m.invoke("submission_stream_stop", { id }); return null; }
-      return {
-        close(): void {
-          closed = true;
-          void m.invoke("submission_stream_stop", { id }).catch(() => { /* already gone */ });
-        },
-      };
-    } catch { return null; }
-  })();
+  const m = await import("@tauri-apps/api/core");
+  // F7 (the Gemini audit): the not-in-Tauri case is the ONLY fallback path. A real
+  // rejection from the shell (MAX_STREAMS, the malformed path, the timeout) used to
+  // fall through to the UNBOUNDED browser stream — bypassing the shell's 4-slot
+  // bound entirely. The re-throw surfaces the shell's own error to the caller.
+  if (!(typeof m.invoke === "function" && (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)) return null;
+  let closed = false;
+  let id: number | null = null;
+  const chan = new m.Channel<string>();
+  chan.onmessage = (msg: string) => {
+    if (closed) return;
+    dispatchFrame(msg, h);
+  };
+  try {
+    id = await m.invoke<number>("submission_stream_start", { path: streamPath(kind), token, onEvent: chan });
+  } catch (e) {
+    throw e instanceof Error ? e : new Error(String(e));
+  }
+  if (closed) { void m.invoke("submission_stream_stop", { id }); return null; }
+  return {
+    close(): void {
+      closed = true;
+      void m.invoke("submission_stream_stop", { id }).catch(() => { /* already gone */ });
+    },
+  };
 }
 
 function browserStream(kind: StreamKind, token: string, h: SubStreamHandlers): SubStreamHandle {

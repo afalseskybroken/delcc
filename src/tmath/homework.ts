@@ -263,7 +263,7 @@ export function mountHomework(host: HTMLElement, ctx: HomeworkContext): () => vo
       const shown = truncated ? data.source.slice(0, CAP) : data.source;
       const lines = shown.split("\n").length;
       body.removeAttribute("role");
-      body.innerHTML = `<div class="tm-source-viewer" tabindex="0" role="region" aria-label="${esc(text("subs.sourceAria", { n: String(id) }))}"><pre class="tm-source-gutter" aria-hidden="true">${Array.from({ length: lines }, (_, i) => i + 1).join("\n")}</pre><pre class="tm-source-code"><code>${esc(shown)}</code></pre></div>${truncated ? `<p class="tm-muted" role="status">${esc(text("subs.sourceTruncated"))}</p>` : ""}`;
+      body.innerHTML = `<div class="tm-source-viewer" tabindex="0" role="region" aria-label="${text("subs.sourceAria", { n: String(id) })}"><pre class="tm-source-gutter" aria-hidden="true">${Array.from({ length: lines }, (_, i) => i + 1).join("\n")}</pre><pre class="tm-source-code"><code>${esc(shown)}</code></pre></div>${truncated ? `<p class="tm-muted" role="status">${text("subs.sourceTruncated")}</p>` : ""}`;
     } catch (e) {
       if (!alive()) return;
       host.querySelector<HTMLElement>("[data-hw-source-body]")!.innerHTML = errorBox(e) + button("common.retry", "retry");

@@ -921,12 +921,21 @@ function wireBytes(root: HTMLElement): void {
   root.querySelectorAll<HTMLButtonElement>("[data-conv]").forEach(b => b.onclick = () => {
     const kind = b.dataset.conv!;
     try {
-      if (kind === "b64enc") text.value = btoa(String.fromCharCode(...new TextEncoder().encode(text.value)));
+      else if (kind === "b64enc") { // F8c (the Gemini audit): the spread overflows at ~65 KB — chunk it
+        const bytes = new TextEncoder().encode(text.value);
+        let acc = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) acc += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        text.value = btoa(acc);
+      }
       else if (kind === "b64dec") text.value = new TextDecoder().decode(Uint8Array.from(atob(text.value.trim()), c => c.charCodeAt(0)));
       else if (kind === "urlenc") text.value = encodeURIComponent(text.value);
       else if (kind === "urldec") text.value = decodeURIComponent(text.value.replace(/\+/g, "%20"));
       else if (kind === "htmenc") text.value = [...text.value].map(ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch] ?? (ch.charCodeAt(0) > 127 ? `&#x${ch.codePointAt(0)!.toString(16)};` : ch))).join("");
-      else if (kind === "htmdec") { const d = document.createElement("div"); d.innerHTML = text.value; text.value = d.textContent ?? ""; }
+      else if (kind === "htmdec") { // F8a (the Gemini audit): no innerHTML sink — the textarea decodes entities without parsing markup
+        const d = document.createElement("textarea");
+        d.innerHTML = text.value;
+        text.value = d.value;
+      }
       else if (kind === "utf8hex") text.value = [...bytesOf()].map(x => x.toString(16).padStart(2, "0")).join(" ");
       else if (kind === "binstr") text.value = [...bytesOf()].map(x => x.toString(2).padStart(8, "0")).join(" ");
       else if (kind === "lower") { hex.value = hex.value.toLowerCase(); hexChanged(); return; }
@@ -935,7 +944,9 @@ function wireBytes(root: HTMLElement): void {
         const bytes = hexBuffer.toUint8Array();
         hex.value = [...bytes].map(b => b.toString(16).padStart(2, "0")).join(" ");
         text.value = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-        syncFromText();
+        // F8b (the Gemini audit): syncFromText() re-parsed the (lossy) utf-8 text and
+        // OVERWROTE hexBuffer with replacement chars — the hex the user applied was
+        // corrupted the moment they applied it. The hex stays the source of truth.
         return;
       }
       syncFromText();

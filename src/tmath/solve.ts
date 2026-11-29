@@ -1088,6 +1088,10 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     if (disposed) return;
     disposed = true; saved(); listeners.abort(); statement?.dispose(); editor?.dispose();
     if (debugging) void cph.debugStop(); // a live gdb session must not outlive its pane
+    // F2 (the Gemini audit): a run in flight must be cancelled on disposal — the
+    // JobGuard otherwise holds the slot for the full run timeout and every future
+    // run/compile/debug errors with "a local run is already in progress".
+    if (running) void cph.stopRun();
     // Existing HTTP and bounded native CPH bridges have no cancellation command.
     // Late continuations must not touch a replacement view.
   };

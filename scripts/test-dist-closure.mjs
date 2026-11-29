@@ -77,7 +77,10 @@ for (const f of katexCss) {
   const text = readFileSync(f, "utf8");
   for (const m of text.matchAll(/url\(([^)]*\.(?:woff|ttf))\)/g)) badFontRefs.push(`${f.slice(root.length + 1)}: ${m[1]}`);
 }
-const strayLocales = files.filter((f) => /assets\/[a-z]{2,3}(-[A-Z]{2,3})?-[A-Z0-9]{8}-/.test(f) && !/\/(en|vi-VN|zh-CN)-[A-Z0-9]{8}-/.test(f));
+// F9 (the Gemini audit): the raw paths carry BACKSLASHES on Windows — the
+// forward-slash regexes never matched and the check was always []. The normalized
+// rel set (forward slashes, root-relative) is what the regexes expect.
+const strayLocales = [...rel].filter((f) => /assets\/[a-z]{2,3}(-[A-Z]{2,3})?-[A-Z0-9]{8}-/.test(f) && !/\/(en|vi-VN|zh-CN)-[A-Z0-9]{8}-/.test(f));
 
 if (missing.length || badFontRefs.length || strayLocales.length) {
   console.error("dist-closure FAILED:");
