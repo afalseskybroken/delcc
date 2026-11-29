@@ -515,6 +515,13 @@ static SESSION: Mutex<Option<Engine>> = Mutex::new(None);
 // a long in-flight step parked behind the mutex until the 30 s STEP_TIMEOUT expired.
 // The wait loops poll it in small slices and unwind early, releasing the lock for
 // stop_session, which then kills the engine tree as usual.
+/// F3c (the Gemini audit): the interrupt reset, callable from the debug-start
+/// flow BEFORE the compile phase — the old in-function reset discarded a Stop
+/// issued while prepare() was still running.
+pub fn reset_interrupt() {
+    INTERRUPT.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
 static INTERRUPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const RECV_SLICE: Duration = Duration::from_millis(100);
 
@@ -879,8 +886,18 @@ pub fn start(params: StartParams, consent: &dyn Fn(&str) -> bool) -> Result<Debu
 fn start_gdb(params: StartParams, consent: &dyn Fn(&str) -> bool) -> Result<DebugSnapshot, String> {
     // self-heal: one session at a time — an abandoned one is stopped first
     stop_session();
-    INTERRUPT.store(false, std::sync::atomic::Ordering::SeqCst);
-    let (gdb_path, ver) = find_gdb(&params.compiler_binary, params.compiler_trusted, consent)?;
+    // F3c (the Gemini audit): the INTERRUPT reset moved OUT of start_gdb — it now
+    // happens in debug_start_blocking BEFORE prepare(), so a Stop issued during the
+    // compile phase is no longer discarded here. The startup checks below still
+    // catch it (the publication re-check from pass #187 depends on the flag being
+    // the stop's word, not this function's reset).
+    let (gdb_path, ver) = match find_gdb(&params.compiler_binary, params.compiler_trusted, consent) {
+        Ok(gv) => gv,
+        // F3b (the Gemini audit): the find failure after stop_session leaked
+        // params.dir (the compiled artifacts in %TEMP%) — clean it up like every
+        // other failure path.
+        Err(e) => { let _ = std::fs::remove_dir_all(&params.dir); return Err(e); }
+    };
     let dir = params.dir.clone();
     let in_path = dir.join("stdin.txt");
     let out_path = dir.join("stdout.txt");
@@ -1056,16 +1073,16 @@ pub fn step(kind: &str, steps: u32) -> Result<DebugSnapshot, String> {
             };
             let mut last: Option<DebugSnapshot> = None;
             for _ in 0..steps {
-                match s.transact(exec, STEP_TIMEOUT).and_then(|_| s.wait_stopped(STEP_TIMEOUT)) {
-                    Ok(stop_raw) => {
-                        let snap = s.snapshot(&stop_raw)?;
-                        let exited = snap.exited;
-                        last = Some(snap);
-                        if exited {
-                            break;
-                        }
-                    }
-                    Err(e) => return last.ok_or(e),
+                // F3a (the Gemini audit): the mid-loop failure PROPAGATES — the
+                // old last.ok_or(e) returned the stale snapshot from step 1 with
+                // exited:false, masking the dead session behind an honest-looking
+                // frame. The UI gets the real error; Stop is still there.
+                let stop_raw = s.transact(exec, STEP_TIMEOUT).and_then(|_| s.wait_stopped(STEP_TIMEOUT))?;
+                let snap = s.snapshot(&stop_raw)?;
+                let exited = snap.exited;
+                last = Some(snap);
+                if exited {
+                    break;
                 }
             }
             last.ok_or_else(|| "debug step produced no stop".into())

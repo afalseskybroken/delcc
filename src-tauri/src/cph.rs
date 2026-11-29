@@ -2302,6 +2302,10 @@ fn debug_start_blocking(inner: Arc<Inner>, req: DebugStartRequest) -> Result<cra
     }
     validate_binary(&inner, &req.lang_key, &req.binary)?;
     let guard = JobGuard::begin(&inner)?;
+    // F3c (the Gemini audit): the interrupt reset happens HERE, before the compile
+    // phase — a Stop issued during prepare() must survive into start_gdb's checks,
+    // not be discarded by the old reset inside start_gdb.
+    crate::debug::reset_interrupt();
     let std = sanitize_std(&req.std);
     let tmp = new_tmp_dir(guard.job.id)?;
     let prep = match prepare(&req.lang_key, &req.binary, &req.source, &tmp, false, &guard.job, std.as_deref(), true) {
@@ -2318,7 +2322,11 @@ fn debug_start_blocking(inner: Arc<Inner>, req: DebugStartRequest) -> Result<cra
         source_path: tmp.join(source_name(&req.lang_key).unwrap_or("main")),
         dir: tmp,
         stdin_text: req.stdin_text,
-        compiler_binary: req.binary.clone(),
+        // F1 (the Gemini audit): the pdb lane spawns THIS binary — a bare name here
+        // would resolve through Windows' exe-dir-first search and a planted
+        // python.exe beside delcc.exe would win. Pin through PATH exactly like the
+        // compile lane's prepare does; the absolute inputs pass through unchanged.
+        compiler_binary: pinned_binary(&req.binary)?,
         // pass #142 (wave-8 W8-06): the sibling-gdb auto-trust extends ONLY to compilers
         // the detector probed without any consent (trusted_detect). Confirmed planted
         // candidates and Settings overrides bought trust for the COMPILER path alone —
