@@ -1,0 +1,124 @@
+# Manual artifact production. Optional provenance is separate from code signing.
+name: unsigned-build-evidence
+on:
+  workflow_dispatch:
+    inputs:
+      attest_provenance:
+        description: Generate optional GitHub build provenance (not Windows signing)
+        type: boolean
+        required: false
+        default: false
+permissions:
+  contents: read
+jobs:
+  windows-evidence:
+    runs-on: windows-latest
+    env:
+      DELCC_LAYOUT: tmath
+    steps:
+      - name: initialize build environment
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config --global core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { throw 'git source-byte configuration failed' }
+          $target = Join-Path $env:RUNNER_TEMP 'delcc-evidence-target'
+          "CARGO_TARGET_DIR=$target" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: npm
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
+        with:
+          toolchain: 1.90.0
+      - run: npm ci
+      - name: run recorded source gates and build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path out -Force | Out-Null
+          $checks = [System.Collections.Generic.List[object]]::new()
+          function Check([string]$exe, [string[]]$arguments) {
+            & $exe @arguments
+            $code = $LASTEXITCODE
+            $checks.Add(@{ command = "$exe $($arguments -join ' ')"; exitCode = $code })
+            if ($code -ne 0) { throw "Failed ($code): $exe $($arguments -join ' ')" }
+          }
+          Check 'node' @('scripts/check-runtime.mjs')
+          Check 'npx' @('tsc', '--noEmit')
+          Check 'node' @('scripts/lint-i18n.mjs')
+          Check 'node' @('scripts/lint-versions.mjs')
+          Check 'node' @('--experimental-vm-modules', 'scripts/test-tmath-md.mjs')
+          Check 'node' @('--experimental-vm-modules', 'tools/verify-session-integrity.mjs')
+          Check 'node' @('--test', 'scripts/security-markup.test.mjs')
+          Check 'node' @('--test', 'scripts/test-audit-infra.mjs')
+          Check 'node' @('--experimental-vm-modules', 'scripts/test-audit-shared.mjs')
+          Check 'node' @('--experimental-vm-modules', 'scripts/test-audit-frontend.mjs')
+          Check 'node' @('scripts/test-audit-frontend-graph.mjs')
+          Check 'node' @('scripts/test-audit-mermaid.mjs')
+          Check 'npx' @('vite', 'build')
+          Check 'node' @('scripts/test-dist-closure.mjs')
+          Push-Location src-tauri
+          try {
+            Check 'cargo' @('test', '--locked')
+            Check 'cargo' @('clippy', '--locked', '--', '-D', 'warnings')
+            Check 'cargo' @('build', '--locked', '--release')
+          } finally { Pop-Location }
+          ConvertTo-Json -InputObject $checks.ToArray() -Depth 5 | Set-Content -Encoding utf8 out/checks.json
+          & node --version | Set-Content -Encoding utf8 out/toolchain.txt
+          if ($LASTEXITCODE -ne 0) { throw 'node version failed' }
+          & npm --version | Add-Content -Encoding utf8 out/toolchain.txt
+          if ($LASTEXITCODE -ne 0) { throw 'npm version failed' }
+          & rustc -Vv | Add-Content -Encoding utf8 out/toolchain.txt
+          if ($LASTEXITCODE -ne 0) { throw 'rustc version failed' }
+          & cargo -V | Add-Content -Encoding utf8 out/toolchain.txt
+          if ($LASTEXITCODE -ne 0) { throw 'cargo version failed' }
+      - name: stage unsigned artifacts and evidence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR/release/delcc-app.exe" -Destination out/delcc.exe
+          Compress-Archive -LiteralPath out/delcc.exe -DestinationPath out/delcc.zip
+          @('out/delcc.exe','out/delcc.zip') | ForEach-Object {
+            $hash = Get-FileHash -LiteralPath $_ -Algorithm SHA256
+            "$($hash.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_))"
+          } | Set-Content -Encoding utf8 out/hash.txt
+          node scripts/write-build-evidence.mjs out/build-evidence.json out/checks.json out/toolchain.txt out/delcc.exe out/delcc.zip
+          if ($LASTEXITCODE -ne 0) { throw 'build evidence failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: delcc-unsigned-evidence-${{ github.sha }}
+          path: out/
+          if-no-files-found: error
+
+  # This job alone can request OIDC and publish GitHub attestation metadata.
+  # Default dispatch skips it; no release upload or Authenticode signing occurs.
+  provenance:
+    if: ${{ inputs.attest_provenance }}
+    needs: windows-evidence
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: delcc-unsigned-evidence-${{ github.sha }}
+          path: out/
+      - name: attest exact build outputs
+        # Official actions/attest v4.2.2 immutable revision; no code-signing key.
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: |
+            out/delcc.exe
+            out/delcc.zip
+            out/build-evidence.json
+            out/checks.json
+            out/toolchain.txt
+            out/hash.txt
+          create-storage-record: false

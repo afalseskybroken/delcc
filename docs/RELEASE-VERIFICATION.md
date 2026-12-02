@@ -1,0 +1,85 @@
+# Verify a delcc download and its build record
+
+*Tiếng Việt: [RELEASE-VERIFICATION.vi.md](RELEASE-VERIFICATION.vi.md).*
+
+## Before execution
+
+Use the binary, archive and hash.txt from the exact same release. In PowerShell:
+
+~~~powershell
+Get-FileHash -LiteralPath .\delcc.exe -Algorithm SHA256
+Get-FileHash -LiteralPath .\delcc.zip -Algorithm SHA256
+Get-Content -LiteralPath .\hash.txt
+Get-AuthenticodeSignature -LiteralPath .\delcc.exe | Select-Object Status, StatusMessage, SignerCertificate
+~~~
+
+Compare every one of the 64 hexadecimal digits for each file, not a shortened
+prefix. Stop if the expected digest is absent or differs. A digest match proves
+agreement with that hash record; obtaining both through the same compromised
+channel would not authenticate the publisher. Publisher signing is not configured.
+Inspecting Authenticode reports the file's actual status; no SmartScreen reputation,
+trusted publisher signature or Windows catalog membership is promised here.
+Do not infer an executable's source commit from its version string alone.
+
+## Maintainer build evidence
+
+Build from the intended full Git commit with clean tracked source and both
+committed lockfiles. Use Node 22 LTS ≥ 22.13.0 or Node ≥ 24.0.0, Rust ≥ 1.90.0, npm ci and cargo --locked;
+record exact tool versions, target, layout, feature selection and actual gate
+exit codes. Build Vite before Rust. Stage the resulting executable, then create
+the zip and calculate separate SHA-256 values for both exact final files.
+Do not overwrite a hash record with a hash of a different build under the same name.
+
+The manually dispatched .github/workflows/build-evidence.yml checks out its
+full GitHub source SHA with persisted checkout credentials disabled, runs its
+listed source gates/native checks, builds Windows tmath, and uploads an artifact
+containing delcc.exe, delcc.zip, hash.txt, checks.json, toolchain.txt and
+build-evidence.json. The default build job only reads repository contents and uploads CI artifacts;
+it does not request OIDC, publish a release, or sign Windows binaries. Dispatch
+input attest_provenance defaults to false. Explicitly selecting true enables a
+separate dependent GitHub provenance job; only that job has contents:read,
+id-token:write and attestations:write. It uses the immutable actions/attest
+revision pinned in the workflow and create-storage-record:false. That optional
+job publishes GitHub attestation metadata, uses no code-signing secret and still
+does not publish a release. A release never automatically dispatches this flow.
+The first real run is still required to validate that workflow on the hosted runner.
+
+scripts/write-build-evidence.mjs refuses a dirty tracked checkout or index and
+mismatched GITHUB_SHA, records the full commit/tree, exact tracked-file byte hashes,
+artifact byte hashes, explicit successful commands and a toolchain-file hash.
+It refuses an existing output file. Only allowlisted CI metadata is included;
+it does not dump environment variables, credentials or user profiles. Its record
+covers tracked checkout bytes, not untracked files. npm dependencies and Rust
+crates remain tied to their lockfiles, not proved benign by this manifest.
+
+## Optional GitHub provenance verification
+
+After a future successful dispatch with attest_provenance enabled, verify the
+exact downloaded files using GitHub CLI (repeat for each artifact):
+
+~~~sh
+gh attestation verify ./delcc.exe --repo afalseskybroken/delcc
+gh attestation verify ./delcc.zip --repo afalseskybroken/delcc
+gh attestation verify ./build-evidence.json --repo afalseskybroken/delcc
+~~~
+
+Check that the verified repository, source SHA and workflow identity match the
+intended build-evidence.yml run; a valid attestation from a different workflow
+is not the claimed build. GitHub provenance binds artifact digests to a GitHub
+workflow identity. It does not provide a Windows Authenticode publisher signature,
+SmartScreen reputation or independent reproducibility. A default dispatch has no
+attestation, so verification should fail rather than be described as supported.
+The optional path is staged only and its first actual run remains unverified.
+
+## What remains unproved
+
+The JSON record alone is unsigned local build evidence. Only a separately verified
+optional GitHub attestation adds workflow provenance; neither is Windows publisher
+authentication. It only records that job's commands; the
+normal CI browser/advisory/Linux/feature jobs remain separate coverage. It does
+not prove independent reproducible builds, the provenance of an older downloaded
+binary, historical remote-object availability, a current RustSec/npm advisory
+clearance, a host's trust store or live network behavior. To claim reproducibility,
+perform independent builds with the same source, tools, target, features and inputs,
+then compare artifact bytes and explain any difference. Do not infer that result
+from two source hashes or matching version labels.

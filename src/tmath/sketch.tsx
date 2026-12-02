@@ -1,48 +1,93 @@
-// src/tmath/sketch.tsx — pass #112 (He: "Same for Excalidraw at this point"): the sketch
-// tab mounts Excalidraw (MIT, 0.18.1) directly in the tools panel — the same component
-// integration pattern the #111 AGE pass established (React is already in the tree).
-// The scene persists locally (localStorage "delcc-sketch-scene", elements only, debounced,
-// quota handled honestly); the theme follows delcc's scheme on every mount/update.
+// The locally persisted scene owns both elements and referenced image files.
 import { createRoot, type Root } from "react-dom/client";
 import { createElement } from "react";
-// pass #113 (He's screenshot: giant padlock + raw hint text): the component ships its
-// own stylesheet — without it the whole UI renders unstyled at default sizes. The 0.18
-// export resolves dev/prod automatically; everything is bundled local (CSP already
-// allows 'self' styles and 'self data:' fonts — no new surface, nothing remote).
+import { t } from "../i18n";
 import "@excalidraw/excalidraw/index.css";
+import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
+import type { BinaryFiles } from "@excalidraw/excalidraw/types";
 
 const SCENE_KEY = "delcc-sketch-scene";
+const MAX_SCENE_CHARS = 16 * 1024 * 1024;
+const MAX_ELEMENTS = 10_000;
+const MAX_FILES = 128;
+type Scene = { version: 2; elements: readonly ExcalidrawElement[]; files: BinaryFiles };
 let root: Root | null = null;
 let hostEl: HTMLElement | null = null;
+let generation = 0;
+let latestScene: Scene | null = null;
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let saveFailed = false;
 
-type Scene = { elements: readonly import("@excalidraw/excalidraw/element/types").ExcalidrawElement[] };
+export function normalizeSketchScene(value: unknown): Scene | null {
+  if (!value || typeof value !== "object") return null;
+  const data = value as Record<string, unknown>;
+  if (!Array.isArray(data.elements) || data.elements.length > MAX_ELEMENTS) return null;
+  if (!data.elements.every(e => e && typeof e === "object" && typeof e.id === "string" && e.id.length <= 128 && typeof e.type === "string")) return null;
+  const files: BinaryFiles = {};
+  const rawFiles = data.files;
+  if (rawFiles != null && (typeof rawFiles !== "object" || Array.isArray(rawFiles))) return null;
+  const entries = Object.entries(rawFiles ?? {});
+  if (entries.length > MAX_FILES) return null;
+  let size = 0;
+  for (const [id, rawFile] of entries) {
+    if (!rawFile || typeof rawFile !== "object" || !id || id.length > 128 || id === "__proto__" || id === "constructor" || id === "prototype") return null;
+    const file = rawFile as Record<string, unknown>;
+    if (file.id !== id || typeof file.mimeType !== "string" || !/^image\/[a-zA-Z0-9.+-]+$/.test(file.mimeType)
+      || typeof file.dataURL !== "string" || !file.dataURL.startsWith(`data:${file.mimeType};base64,`)
+      || !Number.isFinite(file.created)) return null;
+    size += file.dataURL.length;
+    if (size > MAX_SCENE_CHARS) return null;
+    files[id] = { id, mimeType: file.mimeType, dataURL: file.dataURL, created: file.created,
+      ...(typeof file.lastRetrieved === "number" && Number.isFinite(file.lastRetrieved) ? { lastRetrieved: file.lastRetrieved } : {}) } as BinaryFiles[string];
+  }
+  return { version: 2, elements: data.elements as ExcalidrawElement[], files };
+}
 
-const loadScene = (): Scene | null => {
+function status(): void {
+  if (!hostEl) return;
+  let label = hostEl.parentElement?.querySelector<HTMLElement>("[data-sketch-save-status]");
+  if (!label) {
+    label = document.createElement("p");
+    label.dataset.sketchSaveStatus = "";
+    label.className = "tm-error";
+    label.setAttribute("role", "status");
+    hostEl.insertAdjacentElement("afterend", label);
+  }
+  label.hidden = !saveFailed;
+  label.textContent = saveFailed ? t("problem.unsaved") : "";
+}
+
+function loadScene(): Scene | null {
+  if (latestScene) return latestScene;
   try {
     const raw = localStorage.getItem(SCENE_KEY);
-    if (!raw) return null;
-    // pass #144 (wave-8 W8-L12): preflight the raw bytes — a quota-sized or corrupt
-    // scene value used to be JSON.parsed whole before anything rejected it.
-    if (raw.length > 16 * 1024 * 1024) return null;
-    const parsed = JSON.parse(raw) as Scene;
-    return Array.isArray(parsed.elements) ? parsed : null;
-  } catch {
-    return null; // corrupt scene — start fresh, the raw bytes stay until the next save
-  }
-};
+    if (!raw || raw.length > MAX_SCENE_CHARS) return null;
+    latestScene = normalizeSketchScene(JSON.parse(raw));
+    if (latestScene?.elements.some(e => e.type === "image" && !e.isDeleted && (!e.fileId || !latestScene!.files[e.fileId]))) saveFailed = true;
+    return latestScene;
+  } catch { return null; }
+}
 
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
-const scheduleSave = (elements: readonly unknown[]): void => {
+function flushSave(): void {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  if (!latestScene) return;
+  try {
+    const raw = JSON.stringify(latestScene);
+    if (raw.length > MAX_SCENE_CHARS) throw new Error("scene size limit");
+    if (latestScene.elements.some(e => e.type === "image" && !e.isDeleted && (!e.fileId || !latestScene!.files[e.fileId]))) throw new Error("missing image file");
+    localStorage.setItem(SCENE_KEY, raw);
+    saveFailed = false;
+  } catch { saveFailed = true; }
+  status();
+}
+
+function scheduleSave(elements: readonly ExcalidrawElement[], files: BinaryFiles): void {
+  const scene = normalizeSketchScene({ elements, files });
+  if (!scene) { saveFailed = true; status(); return; }
+  latestScene = scene;
   if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      localStorage.setItem(SCENE_KEY, JSON.stringify({ elements }));
-    } catch {
-      // quota — the drawing stays usable in-session; saving resumes when space allows
-      console.warn("delcc sketch: scene too large to save locally");
-    }
-  }, 500);
-};
+  saveTimer = setTimeout(flushSave, 500);
+}
 
 // pass #164 (wave-11 W11-L18): the font loader's last-resort fallback is the esm.sh
 // CDN (verified in the installed chunk: ASSETS_FALLBACK_URL is pushed UNCONDITIONALLY
@@ -59,30 +104,34 @@ if (typeof (window as { EXCALIDRAW_ASSET_PATH?: unknown }).EXCALIDRAW_ASSET_PATH
 }
 
 async function render(dark: boolean): Promise<void> {
-  if (!root || !hostEl) return;
+  const ownerRoot = root, ownerHost = hostEl, ownerGeneration = generation;
+  if (!ownerRoot || !ownerHost) return;
   const { Excalidraw } = await import("@excalidraw/excalidraw");
+  if (root !== ownerRoot || hostEl !== ownerHost || generation !== ownerGeneration) return;
   const saved = loadScene();
-  root.render(
-    createElement(Excalidraw, {
-      theme: dark ? "dark" : "light",
-      initialData: saved ? { elements: saved.elements } : undefined,
-      onChange: (elements: readonly import("@excalidraw/excalidraw/element/types").ExcalidrawElement[]) => scheduleSave(elements),
-      gridModeEnabled: false,
-    }),
-  );
+  ownerRoot.render(createElement(Excalidraw, {
+    theme: dark ? "dark" : "light",
+    initialData: saved ? { elements: saved.elements, files: saved.files } : undefined,
+    onChange: (elements: readonly ExcalidrawElement[], _appState: unknown, files: BinaryFiles) => {
+      if (root === ownerRoot && generation === ownerGeneration) scheduleSave(elements, files);
+    },
+    gridModeEnabled: false,
+  }));
+  status();
 }
 
 export async function mountSketch(host: HTMLElement, dark: boolean): Promise<void> {
-  hostEl = host;
-  if (!root) root = createRoot(host);
+  if (root && hostEl !== host) unmountSketch();
+  if (!root) { hostEl = host; root = createRoot(host); generation++; }
   await render(dark);
 }
 
-export async function updateSketchTheme(dark: boolean): Promise<void> {
-  if (root && hostEl) await render(dark);
-}
+export async function updateSketchTheme(dark: boolean): Promise<void> { await render(dark); }
 
-export function unmountSketch(): void {
+export function unmountSketch(host?: HTMLElement): void {
+  if (host && hostEl !== host) return;
+  generation++;
+  flushSave();
   root?.unmount();
   root = null;
   hostEl = null;

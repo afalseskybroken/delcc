@@ -1,0 +1,698 @@
+{
+  "schemaVersion": 1,
+  "kind": "unsigned-public-audit-evidence-summary",
+  "date": "2026-12-02",
+  "auditedBaseCommit": "ad564ead98f01d672d030f66b01ded327d744a75",
+  "applicationVersion": "0.3.61-alpha",
+  "sourceBinding": {
+    "validationSnapshot": "Local repair worktree before publication-only workflow, focused test, ignore-rule and documentation changes.",
+    "finalPublicationCommit": null,
+    "limitation": "The containing Git commit identifies this record publication. Prior local receipts do not establish byte-for-byte validation of a later publication commit.",
+    "lineEndingNormalization": {
+      "reason": "core.autocrlf normalized CRLF to LF while staging. These are distinct byte identities, not new dependency resolutions or runtime edits. Existing local lockfile digests identify the scanned worktree; use the published Git-blob digests to verify repository bytes.",
+      "files": [
+        {
+          "path": "package-lock.json",
+          "testedWorkingTreeSha256": "86fabe9bb36198a25bb0dc332e0b5d8f4ee891fefcda8ca4c91f07ac58d48062",
+          "publishedGitBlobSha256": "913387b35cd1b504087691db6b7366f7fdc8b39983066060e7dae790449a842d",
+          "testedWorkingTreeBytes": 166214,
+          "publishedGitBlobBytes": 161796,
+          "onlyCrlfToLfNormalization": true
+        },
+        {
+          "path": "src-tauri/Cargo.lock",
+          "testedWorkingTreeSha256": "7042774f69d98e672bc7a9bd026b17d0832c2a13f6fb642fb1fad703b7a57770",
+          "publishedGitBlobSha256": "7042774f69d98e672bc7a9bd026b17d0832c2a13f6fb642fb1fad703b7a57770",
+          "testedWorkingTreeBytes": 130202,
+          "publishedGitBlobBytes": 130202,
+          "onlyCrlfToLfNormalization": true
+        },
+        {
+          "path": "tools/audit-repros-2026-12-02.mjs",
+          "testedWorkingTreeSha256": "37aaf11def1cd3f304991c7a212e636af12f59b9ffe47824973293f4d11c22ed",
+          "publishedGitBlobSha256": "c489b6e00872b043f70839efdeaf466d952e609eeaa87bb5c2905109907a9dc9",
+          "testedWorkingTreeBytes": 5348,
+          "publishedGitBlobBytes": 5290,
+          "onlyCrlfToLfNormalization": true
+        },
+        {
+          "path": "tools/audit-pdb-repros-2026-12-02.py",
+          "testedWorkingTreeSha256": "8dde63e0f696b7e33b412142333fd4bd674993f04edf7b9589e5b7a8c12ddf4a",
+          "publishedGitBlobSha256": "f0f37970e17f93a99561897df1a5a95ab51d309e4f2aa361c650ee7e25a5f01b",
+          "testedWorkingTreeBytes": 2335,
+          "publishedGitBlobBytes": 2334,
+          "onlyCrlfToLfNormalization": true
+        }
+      ]
+    }
+  },
+  "provenance": {
+    "recordType": "Sanitized unsigned summary of locally retained receipts and explicitly identified coordinated tool observations.",
+    "rawLogsPublished": false,
+    "privateArtifactPathsPublished": false,
+    "independentlyAuthenticated": false
+  },
+  "checksBeforePublicationChanges": {
+    "phase": "before-publication-only-changes",
+    "fullBatteryRerunAfterThoseChanges": false,
+    "platform": "Windows x86_64",
+    "frontend": {
+      "completedAt": "2026-12-02T07:54:54.364Z",
+      "complete": true,
+      "postReviewComplete": true,
+      "stageCount": 16,
+      "allExitCodesZero": true,
+      "stages": [
+        {
+          "name": "runtime",
+          "command": "node scripts/check-runtime.mjs",
+          "exitCode": 0,
+          "durationMs": 114,
+          "rerunAfterFinalImplementationReview": false
+        },
+        {
+          "name": "typecheck",
+          "command": "npx tsc --noEmit",
+          "exitCode": 0,
+          "durationMs": 6121,
+          "rerunAfterFinalImplementationReview": true
+        },
+        {
+          "name": "i18n",
+          "command": "node scripts/lint-i18n.mjs",
+          "exitCode": 0,
+          "durationMs": 1472,
+          "rerunAfterFinalImplementationReview": false
+        },
+        {
+          "name": "versions",
+          "command": "node scripts/lint-versions.mjs",
+          "exitCode": 0,
+          "durationMs": 477,
+          "rerunAfterFinalImplementationReview": false
+        },
+        {
+          "name": "markdown",
+          "command": "node --experimental-vm-modules scripts/test-tmath-md.mjs",
+          "exitCode": 0,
+          "durationMs": 327,
+          "rerunAfterFinalImplementationReview": false
+        },
+        {
+          "name": "session",
+          "command": "node --experimental-vm-modules tools/verify-session-integrity.mjs",
+          "exitCode": 0,
+          "durationMs": 817,
+          "rerunAfterFinalImplementationReview": true
+        },
+        {
+          "name": "markup",
+          "command": "node --test scripts/security-markup.test.mjs",
+          "exitCode": 0,
+          "durationMs": 1671,
+          "rerunAfterFinalImplementationReview": true
+        },
+        {
+          "name": "infra",
+          "command": "node --test scripts/test-audit-infra.mjs",
+          "exitCode": 0,
+          "durationMs": 2675,
+          "rerunAfterFinalImplementationReview": false
+        },
+        {
+          "name": "shared",
+          "command": "node --experimental-vm-modules scripts/test-audit-shared.mjs",
+          "exitCode": 0,
+          "durationMs": 760,
+          "rerunAfterFinalImplementationReview": false
+        },
+        {
+          "name": "frontend",
+          "command": "node --experimental-vm-modules scripts/test-audit-frontend.mjs",
+          "exitCode": 0,
+          "durationMs": 8740,
+          "rerunAfterFinalImplementationReview": true
+        },
+        {
+          "name": "graph",
+          "command": "node scripts/test-audit-frontend-graph.mjs",
+          "exitCode": 0,
+          "durationMs": 1253,
+          "rerunAfterFinalImplementationReview": false
+        },
+        {
+          "name": "vite",
+          "command": "npx vite build",
+          "exitCode": 0,
+          "durationMs": 28274,
+          "rerunAfterFinalImplementationReview": true
+        },
+        {
+          "name": "closure",
+          "command": "node scripts/test-dist-closure.mjs",
+          "exitCode": 0,
+          "durationMs": 287,
+          "rerunAfterFinalImplementationReview": true
+        },
+        {
+          "name": "browser-statement",
+          "command": "node scripts/test-tmath-statement.mjs",
+          "exitCode": 0,
+          "durationMs": 14370,
+          "rerunAfterFinalImplementationReview": true
+        },
+        {
+          "name": "browser-boot",
+          "command": "node scripts/test-tmath-boot.mjs",
+          "exitCode": 0,
+          "durationMs": 27257,
+          "rerunAfterFinalImplementationReview": true
+        },
+        {
+          "name": "browser-tools",
+          "command": "node scripts/test-tmath-tools.mjs",
+          "exitCode": 0,
+          "durationMs": 25253,
+          "rerunAfterFinalImplementationReview": true
+        }
+      ],
+      "focusedCaseCounts": {
+        "markdown": 28,
+        "session": 29,
+        "shared": 21,
+        "frontend": 39,
+        "graph": 11,
+        "infrastructureBeforePublicationRepairs": 9
+      },
+      "assetClosure": {
+        "builtFiles": 107,
+        "staticAssetReferences": 238,
+        "slimDeadLocaleReferencesByDesign": 106,
+        "liveReferencesResolve": true,
+        "limit": "Only supported static reference forms are covered."
+      }
+    },
+    "native": {
+      "complete": true,
+      "stageCount": 8,
+      "allExitCodesZero": true,
+      "stages": [
+        {
+          "name": "clippy",
+          "command": "cargo clippy --manifest-path src-tauri/Cargo.toml --offline --locked -j1 --all-targets -- -D warnings",
+          "exitCode": 0,
+          "durationMs": 69459
+        },
+        {
+          "name": "feature-none",
+          "command": "cargo check --manifest-path src-tauri/Cargo.toml --offline --locked -j1 --no-default-features",
+          "exitCode": 0,
+          "durationMs": 15634
+        },
+        {
+          "name": "feature-custom-protocol",
+          "command": "cargo check --manifest-path src-tauri/Cargo.toml --offline --locked -j1 --no-default-features --features custom-protocol",
+          "exitCode": 0,
+          "durationMs": 10360
+        },
+        {
+          "name": "feature-fonts-enum",
+          "command": "cargo check --manifest-path src-tauri/Cargo.toml --offline --locked -j1 --no-default-features --features fonts-enum",
+          "exitCode": 0,
+          "durationMs": 4896
+        },
+        {
+          "name": "feature-job-mem-cap",
+          "command": "cargo check --manifest-path src-tauri/Cargo.toml --offline --locked -j1 --no-default-features --features job-mem-cap",
+          "exitCode": 0,
+          "durationMs": 5416
+        },
+        {
+          "name": "feature-secure-store",
+          "command": "cargo check --manifest-path src-tauri/Cargo.toml --offline --locked -j1 --no-default-features --features secure-store",
+          "exitCode": 0,
+          "durationMs": 4875
+        },
+        {
+          "name": "test-build",
+          "command": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked -j1 --no-run",
+          "exitCode": 0,
+          "durationMs": 117942
+        },
+        {
+          "name": "debug-build",
+          "command": "cargo build --manifest-path src-tauri/Cargo.toml --offline --locked -j1 --message-format=json",
+          "exitCode": 0,
+          "durationMs": 50183
+        }
+      ],
+      "unit": {
+        "exitCode": 0,
+        "passed": 68,
+        "failed": 0,
+        "ignored": 3,
+        "durationMs": 10984,
+        "testArtifactSha256": "82e76d509a85ec4127c5f1dc88ea00356e8f7135fbc9e0cf177e4b6536402ba5",
+        "testArtifactBytes": 6256128
+      },
+      "realDebuggerSmokes": [
+        {
+          "kind": "GDB",
+          "command": "owned test executable --exact cph::tests::production_gdb_start_step_nonzero_exit_stop_smoke --ignored --nocapture --test-threads=1",
+          "exitCode": 0,
+          "passed": 1,
+          "failed": 0,
+          "durationMs": 3226
+        },
+        {
+          "kind": "Python PDB",
+          "command": "owned test executable --exact cph::tests::production_pdb_start_locals_step_stop_smoke --ignored --nocapture --test-threads=1",
+          "exitCode": 0,
+          "passed": 1,
+          "failed": 0,
+          "durationMs": 1352
+        }
+      ],
+      "micQualification": "Strict LOW-token fixture passed in an approved Windows context with RID4096, a writable LOW corner and a denied Medium write. The earlier default-context failure did not establish its exact host restriction; no production ACL or assertion was weakened."
+    },
+    "mermaid": {
+      "command": "node scripts/test-audit-mermaid.mjs",
+      "exitCode": 0,
+      "installed": {
+        "mermaid": "11.17.2",
+        "converter": "2.2.2",
+        "rootKatex": "0.19.1",
+        "mermaidKatex": "0.19.1"
+      },
+      "katexVersion": "0.19.1",
+      "math": {
+        "katexNodes": 1,
+        "mathmlNodes": 1,
+        "errors": 0,
+        "graphNodes": 2,
+        "edges": 1,
+        "width": 275.03125,
+        "height": 86.578125,
+        "literalDelimiter": false,
+        "fractions": 1
+      },
+      "plain": {
+        "count": 3,
+        "shapes": 2,
+        "edges": 1,
+        "finitePositions": true,
+        "labels": [
+          "start",
+          "done"
+        ]
+      },
+      "convertedMath": {
+        "count": 3,
+        "shapes": 2,
+        "edges": 1,
+        "finitePositions": true,
+        "labels": [
+          "$$x^2 + \\frac{1}{2}$$",
+          "done"
+        ]
+      },
+      "warnings": 0,
+      "externalRequests": 0,
+      "limit": "Actual SVG math and returned Excalidraw skeletons are covered; all diagrams and canvas math visual parity are not."
+    }
+  },
+  "publicationOnlyValidation": {
+    "date": "2026-12-02",
+    "changes": [
+      "PUB01: runner-dependent CARGO_TARGET_DIR initialization moved into the first PowerShell step and git configuration exit checked.",
+      "PUB02: private audit scratch excluded by versioned root ignore rules.",
+      "PUB03: contributor gates, sink encoding and advisory instructions reconciled."
+    ],
+    "evidenceBasis": "Direct tool output observed in the coordinated audit session; no saved raw receipt file is claimed for the later counts.",
+    "infrastructure": {
+      "command": "node --test scripts/test-audit-infra.mjs",
+      "exitCode": 0,
+      "tests": 11,
+      "passed": 11,
+      "failed": 0,
+      "newPublicationRegressions": 2
+    },
+    "powerShell": {
+      "embeddedWorkflowBlocksParsed": 3,
+      "parseErrors": 0
+    },
+    "whitespace": {
+      "scope": "four publication repair paths",
+      "command": "git diff --check -- .github/workflows/build-evidence.yml scripts/test-audit-infra.mjs .gitignore AGENTS.md",
+      "exitCode": 0
+    },
+    "limits": [
+      "The older saved infrastructure and PowerShell receipts describe 9 cases and 2 blocks; they are not evidence for 11/3.",
+      "No hosted dispatch or full battery rerun is inferred from focused local checks."
+    ]
+  },
+  "toolVersions": {
+    "node": {
+      "exitCode": 0,
+      "firstLine": "v24.14.0"
+    },
+    "npm": {
+      "exitCode": 0,
+      "firstLine": "11.9.0"
+    },
+    "rustc": {
+      "exitCode": 0,
+      "firstLine": "rustc 1.100.0 (0ef1bc386 2026-11-09)"
+    },
+    "cargo": {
+      "exitCode": 0,
+      "firstLine": "cargo 1.100.0 (3acc79c0c 2026-11-05)"
+    },
+    "gdb": {
+      "exitCode": 0,
+      "firstLine": "GNU gdb (GDB for MinGW-W64 x86_64, built by Brecht Sanders, r8) 14.2"
+    },
+    "g++": {
+      "exitCode": 0,
+      "firstLine": "g++.exe (MinGW-W64 x86_64-ucrt-posix-seh, built by Brecht Sanders, r8) 13.2.0"
+    },
+    "python": {
+      "exitCode": 0,
+      "firstLine": "Python 3.14.3"
+    }
+  },
+  "artifacts": {
+    "localApplicationDebug": {
+      "profile": "debug",
+      "platform": "x86_64-pc-windows-msvc",
+      "layout": "tmath",
+      "featureSelection": "default",
+      "bytes": 26559488,
+      "sha256": "4AC198FB15752052F0217F82EDE225762D04F662CA3EE0C67775438187A11202",
+      "fileVersion": "0.3.61-alpha",
+      "productVersion": "0.3.61-alpha",
+      "stagedAt": "2026-12-02T07:57:58.8983457Z",
+      "releaseAsset": false,
+      "publisherSigned": false,
+      "independentlyReproduced": false,
+      "modifiedCopyControl": {
+        "sameLength": true,
+        "modifiedDigestDiffers": true,
+        "temporaryControlRemoved": true
+      }
+    },
+    "qualification": "Identifies a locally staged unsigned debug artifact. Binary and private execution logs are not included."
+  },
+  "dependencies": {
+    "npm": {
+      "lockfile": "package-lock.json",
+      "lockSha256": "86fabe9bb36198a25bb0dc332e0b5d8f4ee891fefcda8ca4c91f07ac58d48062",
+      "freshInstall": {
+        "command": "npm ci",
+        "reportedExitCode": 0,
+        "installedPackages": 286,
+        "evidenceBasis": "Completed private install observed in the coordinated session, followed by installed-graph and actual browser compatibility checks."
+      },
+      "production": {
+        "command": "npm audit --omit=dev --json",
+        "exitCode": 0,
+        "auditReportVersion": 2,
+        "counts": {
+          "info": 0,
+          "low": 0,
+          "moderate": 0,
+          "high": 0,
+          "critical": 0,
+          "total": 0
+        }
+      },
+      "full": {
+        "command": "npm audit --json",
+        "exitCode": 0,
+        "observedAt": "2026-12-02T07:35:56.960Z",
+        "auditReportVersion": 2,
+        "counts": {
+          "info": 0,
+          "low": 0,
+          "moderate": 0,
+          "high": 0,
+          "critical": 0,
+          "total": 0
+        }
+      },
+      "beforeRepairSeverityCounts": {
+        "info": 0,
+        "low": 4,
+        "moderate": 0,
+        "high": 0,
+        "critical": 1,
+        "total": 5
+      },
+      "repairedMatches": [
+        {
+          "package": "cross-spawn",
+          "from": "7.0.6",
+          "to": "7.1.2",
+          "advisory": "GHSA-ghv9-86vm-4v8m",
+          "beforeSeverity": "critical"
+        },
+        {
+          "package": "katex",
+          "from": "0.16.47 (nested Mermaid copy)",
+          "to": "0.19.1",
+          "advisory": "GHSA-238p-pmpm-9mq7",
+          "beforeSeverity": "low",
+          "method": "Root KaTeX override; existing Mermaid and Excalidraw versions retained."
+        }
+      ],
+      "limit": "Dated completed advisory responses and selected graph observations, not permanent vulnerability absence or target-wide exploitability proof.",
+      "lockfileDigestScope": "Existing recorded npm-lock digest identifies the raw Windows CRLF worktree used for installation/advisory queries. Its published LF Git-blob digest is recorded separately in sourceBinding.lineEndingNormalization."
+    },
+    "rustSec": {
+      "lockfile": "src-tauri/Cargo.lock",
+      "lockSha256": "7042774f69d98e672bc7a9bd026b17d0832c2a13f6fb642fb1fad703b7a57770",
+      "cargoAuditVersion": "0.22.2",
+      "databaseCheckout": "8b46c1ad6c00f8bf237b4b12a64652364eb3b2e8",
+      "databaseAdvisoryCount": 1594,
+      "reportedDatabaseLastCommit": null,
+      "reportedDatabaseLastUpdated": null,
+      "observedAt": "2026-12-02T07:42:49.614Z",
+      "exitCode": 0,
+      "vulnerabilityMatches": 0,
+      "yankedChecks": "disabled explicitly with --no-yanked; no yanked-package clearance claimed",
+      "patchedMatches": [
+        {
+          "advisory": "RUSTSEC-2026-0594",
+          "package": "cookie",
+          "from": "0.18.2",
+          "to": "0.18.3"
+        },
+        {
+          "advisory": "RUSTSEC-2026-0592",
+          "package": "url",
+          "from": "2.5.8",
+          "to": "2.5.9"
+        }
+      ],
+      "requiredCompanionPatch": {
+        "package": "form_urlencoded",
+        "version": "1.2.3"
+      },
+      "notices": [
+        {
+          "kind": "unmaintained",
+          "id": "RUSTSEC-2026-0543",
+          "package": "chrono",
+          "version": "0.4.45",
+          "patched": [],
+          "selectedWindowsNormalBuild": false,
+          "selectedLinuxNormalBuild": false,
+          "targetQualification": "Not attributed to either selected normal/build graph; other-target/configuration ownership is unverified."
+        },
+        {
+          "kind": "unmaintained",
+          "id": "RUSTSEC-2024-0370",
+          "package": "proc-macro-error",
+          "version": "1.0.4",
+          "patched": [],
+          "selectedWindowsNormalBuild": false,
+          "selectedLinuxNormalBuild": true,
+          "targetQualification": "Present in selected Linux normal/build graph; absent from selected Windows normal/build graph."
+        },
+        {
+          "kind": "unmaintained",
+          "id": "RUSTSEC-2026-0371",
+          "package": "zbus_names",
+          "version": "4.3.5",
+          "patched": [],
+          "selectedWindowsNormalBuild": false,
+          "selectedLinuxNormalBuild": true,
+          "targetQualification": "Present in selected Linux normal/build graph; absent from selected Windows normal/build graph."
+        },
+        {
+          "kind": "unmaintained",
+          "id": "RUSTSEC-2026-0370",
+          "package": "zvariant",
+          "version": "5.15.1",
+          "patched": [],
+          "selectedWindowsNormalBuild": false,
+          "selectedLinuxNormalBuild": true,
+          "targetQualification": "Present in selected Linux normal/build graph; absent from selected Windows normal/build graph."
+        },
+        {
+          "kind": "unmaintained",
+          "id": "RUSTSEC-2026-0372",
+          "package": "zvariant_derive",
+          "version": "5.15.1",
+          "patched": [],
+          "selectedWindowsNormalBuild": false,
+          "selectedLinuxNormalBuild": true,
+          "targetQualification": "Present in selected Linux normal/build graph; absent from selected Windows normal/build graph."
+        },
+        {
+          "kind": "unsound",
+          "id": "RUSTSEC-2024-0429",
+          "package": "glib",
+          "version": "0.18.5",
+          "patched": [
+            ">=0.20.0"
+          ],
+          "selectedWindowsNormalBuild": false,
+          "selectedLinuxNormalBuild": true,
+          "targetQualification": "Present in selected Linux normal/build graph; absent from selected Windows normal/build graph."
+        }
+      ],
+      "targetGraphScope": "Static selected Cargo normal/build dependency trees only; not a binary import inventory or Linux execution result.",
+      "limit": "Six notices remain separately recorded, including glib unsoundness. Zero vulnerability matches does not dismiss those notices."
+    }
+  },
+  "minimumVersions": {
+    "node": {
+      "declaredRange": "^22.13.0 || >=24.0.0",
+      "localExecutedVersion": "v24.14.0",
+      "actualMinimumExecution": false,
+      "capability": "node:module.stripTypeScriptTypes",
+      "qualification": "Runtime capability and version predicates tested locally; actual Node22.13 execution remains unverified."
+    },
+    "rust": {
+      "declaredMinimum": "1.90",
+      "localExecutedFirstLine": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+      "actualMinimumExecution": false,
+      "metadata": {
+        "target": "x86_64-pc-windows-msvc",
+        "selectedPackages": 308,
+        "declaredMsrvAbove190": [],
+        "scope": "Declared metadata only; this does not execute Rust1.90."
+      },
+      "qualification": "Selected 308-package metadata declares no MSRV above1.90. This is not a Rust1.90 compile/test run."
+    }
+  },
+  "postFixResidualObservations": {
+    "status": "open; runtime code not repaired during publication",
+    "reproducedDiagnostics": 5,
+    "staticOrInferenceOnlyBranches": 4,
+    "portableProbes": [
+      {
+        "path": "tools/audit-repros-2026-12-02.mjs",
+        "sha256": "c489b6e00872b043f70839efdeaf466d952e609eeaa87bb5c2905109907a9dc9",
+        "command": "node tools/audit-repros-2026-12-02.mjs",
+        "scope": "Portable synthetic diagnostic, not comprehensive integration proof.",
+        "observedWorkingTreeSha256": "37aaf11def1cd3f304991c7a212e636af12f59b9ffe47824973293f4d11c22ed",
+        "sha256Basis": "Published LF Git-blob bytes; the observed worktree digest is retained separately."
+      },
+      {
+        "path": "tools/audit-pdb-repros-2026-12-02.py",
+        "sha256": "f0f37970e17f93a99561897df1a5a95ab51d309e4f2aa361c650ee7e25a5f01b",
+        "command": "python tools/audit-pdb-repros-2026-12-02.py",
+        "scope": "Portable synthetic diagnostic, not comprehensive integration proof.",
+        "observedWorkingTreeSha256": "8dde63e0f696b7e33b412142333fd4bd674993f04edf7b9589e5b7a8c12ddf4a",
+        "sha256Basis": "Published LF Git-blob bytes; the observed worktree digest is retained separately."
+      }
+    ],
+    "observations": [
+      {
+        "id": "PF01",
+        "method": "source-extracted synthetic Node reproduction",
+        "probe": "empty-secure-token-replaces-valid-legacy",
+        "reproduced": true,
+        "observed": {
+          "currentAccessEmpty": true,
+          "legacyRemoved": true,
+          "legacyMigrated": false
+        }
+      },
+      {
+        "id": "PF02",
+        "method": "source-extracted synthetic Node reproduction",
+        "probe": "rejected-sketch-change-clears-unsaved-on-old-flush",
+        "reproduced": true,
+        "observed": {
+          "unsavedBeforeUnmount": true,
+          "newestElements": 129,
+          "restoredElements": 1,
+          "restoredOldScene": true,
+          "unsavedAfterRemount": false
+        }
+      },
+      {
+        "id": "PF09",
+        "method": "imported production capture/preview with synthetic bytes",
+        "probe": "worker-leading-BOM-changes-judge-comparison",
+        "reproduced": true,
+        "observed": {
+          "inputFirstCodePoint": 65279,
+          "capturedFirstCodePoint": 97,
+          "previewFirstCodePoint": 97,
+          "truncated": false,
+          "falseAccept": true,
+          "falseReject": true
+        }
+      },
+      {
+        "id": "PF03",
+        "method": "owned Python PDB wrapper diagnostic",
+        "probe": "pdb-partial-stderr-hides-location",
+        "reproduced": true,
+        "observed": {
+          "wireLine": "(Pdb) partial-log> <audit-owned-stderr-probe>(3)<module>()",
+          "productionLocationPrefixAccepted": false
+        }
+      },
+      {
+        "id": "PF07",
+        "method": "owned Python PDB wrapper diagnostic",
+        "probe": "pdb-source-limits-exceed-wire-fence",
+        "reproduced": true,
+        "observed": {
+          "rows": 140,
+          "valueLimitCharacters": 2000,
+          "wireBytes": 283665,
+          "lineCap": 262144,
+          "classification": "documented-refusal-or-graceful-truncation-policy-decision"
+        }
+      }
+    ],
+    "unreproducedOrSourceOnly": [
+      "PF04",
+      "PF05",
+      "PF06",
+      "PF08"
+    ],
+    "limit": "Five narrow controlled diagnostics do not establish full Tauri/WebView operation or all concurrent schedules."
+  },
+  "notEstablished": [
+    "Hosted GitHub CI or manual evidence/provenance dispatch.",
+    "Windows Authenticode publisher signing, catalog trust, reputation or independent reproducible builds.",
+    "Actual minimum Node/Rust execution or Linux build/runtime execution.",
+    "Actual WebView reload lifecycle and complete native IPC/race matrix.",
+    "New live judge contract/network campaign or universal traffic/renderer/asset closure.",
+    "Historical remote Git-object fetchability or retrospective provenance of older release binaries."
+  ],
+  "publicDocuments": {
+    "pathBase": "repository-root",
+    "postFixAudit": "docs/POST-FIX-AUDIT-2026-12-02.md",
+    "postFixAuditVietnamese": "docs/POST-FIX-AUDIT-2026-12-02.vi.md",
+    "implementationLedger": "AUDIT-FIXES.md",
+    "evidenceSummary": "docs/audit-evidence-2026-12-02.json"
+  }
+}

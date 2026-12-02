@@ -8,9 +8,9 @@ distributed under it (see README §License).
 
 ## Prerequisites
 
-- Node ≥ 22 (the VM-based test suites require `--experimental-vm-modules` on
+- Node 22 LTS ≥ 22.13.0 or Node ≥ 24.0.0 (the VM-based test suites require `--experimental-vm-modules` on
   some Node versions — the commands below carry the flag; keep it)
-- Rust stable + the Tauri v2 prerequisites for your OS (Windows: WebView2 +
+- Rust ≥ 1.90.0 + the Tauri v2 prerequisites for your OS (Windows: WebView2 +
   MSVC build tools — see [BUILDING.md](docs/BUILDING.md))
 - `npm ci` (not `npm install`) for a reproducible tree
 
@@ -26,20 +26,27 @@ embeds `../dist` and fails confusingly if it is absent or mid-write.
 ## The gate battery (all of it, real exit codes)
 
 ```
+node scripts/check-runtime.mjs
 npx tsc --noEmit
 node scripts/lint-i18n.mjs
 node scripts/lint-versions.mjs
 node --experimental-vm-modules scripts/test-tmath-md.mjs
 node --experimental-vm-modules tools/verify-session-integrity.mjs
 node --test scripts/security-markup.test.mjs
+node --test scripts/test-audit-infra.mjs
+node --experimental-vm-modules scripts/test-audit-shared.mjs
+node --experimental-vm-modules scripts/test-audit-frontend.mjs
+node scripts/test-audit-frontend-graph.mjs
 npx vite build
+node scripts/test-dist-closure.mjs
 node scripts/test-tmath-statement.mjs   # browser, offline fixture, system Chrome
 node scripts/test-tmath-boot.mjs        # browser, real boot path
+node scripts/test-audit-mermaid.mjs    # Mermaid math + Excalidraw conversion, offline
 node scripts/test-tmath-tools.mjs       # browser, the tools panel (5 blocks)
-npm audit --omit=dev                    # the documented advisory baseline must not grow
+npm audit --omit=dev --audit-level=high  # block production high/critical; service failure is failure
 # then, for Rust changes:
-cargo test -j 2                         # in src-tauri/
-cargo clippy -j 2 -- -D warnings        # warnings are failures
+cargo test --locked -j 2                         # in src-tauri/
+cargo clippy --locked -j 2 -- -D warnings        # warnings are failures
 ```
 
 Never trust a piped exit code (`cmd | tail; echo $?` reports *tail's* status).
@@ -55,7 +62,9 @@ Redirect to a file and read it.
   files are the classic miss (lint-versions once passed while they lagged;
   the law has since been tightened).
 - `security-markup` — guards the escape-first doctrine. If your change touches
-  HTML sinks, extend the suite in the same pass.
+  HTML sinks, extend the suite in the same pass. `text(key, vars)` accepts raw variables and escapes exactly once; direct `textContent`/title/ARIA setters use `t()`.
+
+The advisory policy uses an explicit production high/critical threshold, not a claimed historical baseline. CI checks report shape and the real exit status; low/moderate findings remain reviewable. Build/release evidence and publisher limits: [RELEASE-VERIFICATION.md](docs/RELEASE-VERIFICATION.md).
 
 ## Commit style
 
@@ -74,8 +83,9 @@ One concern per commit when practical. Prefixes:
 2. **The user's machine is the user's**: the in-app run path is sandboxed (a
    restricted LOW-integrity token, #159/#160) and says so; compile/debug and the
    distributed worker run at the user's own privilege; nothing phones home
-   except the judge API, the judge site's public profile pages, and gravatar.com
-   (own avatar). Any new network call means updating SECURITY.md **in the same
+   except the judge API, public judge profiles, gravatar.com (validated public
+   avatars), GitHub Releases (update checks), and the images/embeds inventoried
+   in SECURITY.md. Any new network call means updating SECURITY.md **in the same
    pass**.
 3. **Escape-first everywhere**: interpolated values pass `esc()`; URLs pass
    `safeUrl`; embeds are YouTube-only; DOMPurify is the final gate, not the

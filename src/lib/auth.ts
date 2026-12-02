@@ -11,6 +11,20 @@ import { secureDel, secureGet, securePut } from "./secure";
 import { shellInvoke } from "./transport";
 import { observeServerTime } from "./server-clock";
 
+// Normalize every ingress, including restored pairs, before arithmetic or persistence.
+function normalizedToken(value: unknown): TokenPair | null {
+  if (!value || typeof value !== "object") return null;
+  const t = value as TokenPair;
+  if (typeof t.access_token !== "string" || typeof t.refresh_token !== "string") return null;
+  const now = Date.now(), obtained = Number(t.obtained_at), expires = Number(t.access_expires_in), refresh = Number(t.refresh_expires_in);
+  return {
+    ...t,
+    obtained_at: Number.isFinite(obtained) && obtained > 0 && obtained <= now + 300_000 ? obtained : now,
+    access_expires_in: Number.isFinite(expires) && expires > 0 ? Math.min(expires, 604_800) : 3600,
+    refresh_expires_in: Number.isFinite(refresh) && refresh > 0 ? Math.min(refresh, 31_536_000) : 0,
+  };
+}
+
 const LS = "delcc-auth";
 const SEC_NAME = "auth";
 let cur: TokenPair | null = null;
@@ -33,7 +47,7 @@ try {
   if (parsed && typeof parsed === "object"
     && typeof (parsed as TokenPair).access_token === "string"
     && typeof (parsed as TokenPair).refresh_token === "string") {
-    cur = parsed as TokenPair;
+    cur = normalizedToken(parsed);
   }
 } catch { cur = null; }
 let sessionTokens = new Set(cur?.access_token ? [cur.access_token] : []);
@@ -50,18 +64,27 @@ export function initAuthStore(): Promise<void> {
       useShell = (await shellInvoke()) != null;
       if (!useShell) return; // dev fallback stays as documented
       const stored = await secureGet(SEC_NAME);
+      let restored: TokenPair | null = null;
       if (stored) {
-        try { cur = JSON.parse(stored) as TokenPair; } catch { cur = null; }
+        try { restored = normalizedToken(JSON.parse(stored)); } catch { /* preserve the legacy recovery copy */ }
+      }
+      if (restored) {
+        cur = restored;
         try { localStorage.removeItem(LS); } catch {}
       } else if (cur) {
-        // migrate the legacy plaintext copy, then delete it — one boot, no ceremony
+        // Invalid secure data is not authoritative over a valid legacy recovery
+        // record. Delete that record only after its replacement is durable.
         if (await securePut(SEC_NAME, JSON.stringify(cur))) {
           try { localStorage.removeItem(LS); } catch { /* ignore */ }
           logInfo("auth: token store migrated to the DPAPI secure store");
         }
       }
       if (cur?.access_token) sessionTokens = new Set([cur.access_token]);
-    })();
+    })().catch(e => {
+      storeInit = null;
+      useShell = null;
+      throw e;
+    });
   }
   return storeInit;
 }
@@ -78,7 +101,7 @@ function persist(t: TokenPair | null): Promise<boolean> {
       if (t) {
         const ok = await securePut(SEC_NAME, JSON.stringify(t));
         if (!ok) logError("auth: secure store write failed — session stays memory-only this boot");
-        try { localStorage.removeItem(LS); } catch { /* ignore */ }
+        if (ok) { try { localStorage.removeItem(LS); } catch { /* ignore */ } }
         return ok;
       }
       const del = await secureDel(SEC_NAME);
@@ -111,19 +134,7 @@ let saveKind: SaveKind = null;
 export function currentSaveKind(): SaveKind { return saveKind; }
 
 function save(t: TokenPair | null, kind: Exclude<SaveKind, null>): Promise<boolean> {
-  if (t) {
-    // pass #141 (wave-8 W8-L05): the pair's timing fields are server JSON. A
-    // nonnumeric/absurd access_expires_in used to ride straight into schedule() —
-    // `NaN * 1000` made the refresh delay NaN, and setTimeout(NaN) fires at 0: a tight
-    // refresh loop against the judge. Obtained_at must be a real timestamp too (the
-    // countdown anchors on it). Coerced once, at the single save() funnel.
-    const fix: Partial<TokenPair> = {};
-    if (t.obtained_at == null || !Number.isFinite(Number(t.obtained_at))) fix.obtained_at = Date.now();
-    const exp = Number(t.access_expires_in);
-    if (!Number.isFinite(exp) || exp <= 0) fix.access_expires_in = 3600;
-    else if (exp > 604_800) fix.access_expires_in = 604_800; // a week caps the timer math
-    if (Object.keys(fix).length) t = { ...t, ...fix };
-  }
+  t = normalizedToken(t);
   cur = t;
   if (t) sessionTokens.add(t.access_token);
   const done = persist(t);
@@ -142,7 +153,7 @@ function schedule() {
   if (!cur) return;
   // refresh 60s before access expiry, counted from when it was issued; floor 5s.
   const left = (cur.obtained_at ?? Date.now()) + cur.access_expires_in * 1000 - Date.now();
-  refreshTimer = window.setTimeout(() => { refreshTimer = null; void silentRefresh().catch(() => {}); }, Math.max(5_000, left - 60_000));
+  refreshTimer = window.setTimeout(() => { refreshTimer = null; void silentRefresh().catch(() => {}); }, Math.min(604_800_000, Math.max(5_000, Number.isFinite(left) ? left - 60_000 : 5_000)));
 }
 
 function retryLater() {

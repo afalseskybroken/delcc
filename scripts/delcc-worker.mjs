@@ -25,6 +25,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { createOutputCapture, outputPreview } from "./worker-output.mjs";
 
 const argFile = process.argv[2];
 const outIndex = process.argv.indexOf("--out");
@@ -43,22 +44,20 @@ const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "delcc-worker-"));
 
 const run = (cmd, args, input, timeoutMs) => new Promise((resolve) => {
   const child = spawn(cmd, args, { cwd: workDir, stdio: ["pipe", "pipe", "pipe"] });
-  let stdout = "", stderr = "", done = false;
-  // pass #78 (Sonnet S9): per-stream capture cap, 1 MiB — the same bound the CPH
-  // runner enforces (OUTPUT_CAP in src-tauri/src/cph.rs). Exceeding it leaves an
-  // explicit marker in the captured output, never a silent cut (honesty doctrine).
-  const OUTPUT_CAP = 1024 * 1024;
-  const TRUNCATION_MARK = "…[delcc-worker: output truncated at 1048576 bytes per stream]";
-  const capped = (s, chunk) => {
-    if (s.length >= OUTPUT_CAP) return s;
-    const next = s + chunk;
-    return next.length > OUTPUT_CAP ? next.slice(0, OUTPUT_CAP) + "\n" + TRUNCATION_MARK : next;
-  };
+  let done = false;
+  const stdout = createOutputCapture(), stderr = createOutputCapture();
   const timer = setTimeout(() => { if (!done) { done = true; child.kill("SIGKILL"); resolve({ kind: "timeout" }); } }, timeoutMs);
-  child.stdout.on("data", d => { stdout = capped(stdout, d); });
-  child.stderr.on("data", d => { stderr = capped(stderr, d); });
+  child.stdout.on("data", d => stdout.append(d));
+  child.stderr.on("data", d => stderr.append(d));
   child.on("error", (e) => { if (!done) { done = true; clearTimeout(timer); resolve({ kind: "spawn-error", stderr: String(e) }); } });
-  child.on("close", (code) => { if (!done) { done = true; clearTimeout(timer); resolve({ kind: "exit", code, stdout, stderr }); } });
+  child.on("close", (code) => {
+    if (!done) {
+      done = true; clearTimeout(timer);
+      const out = stdout.result(), err = stderr.result();
+      resolve({ kind: "exit", code, stdout: out.text, stderr: err.text,
+        stdoutTruncated: out.truncated, stderrTruncated: err.truncated });
+    }
+  });
   child.stdin.on("error", () => { /* EPIPE when the program exits early — stdout already has the answer */ });
   child.stdin.end(input ?? "");
 });
@@ -74,7 +73,7 @@ if (job.language === "cpp") {
   // on several MinGW distributions)
   const compile = await run(compiler, ["-O2", "-std=c++17", "-static", "-o", "job-bin", srcFile], "", 120_000);
   if (compile.kind !== "exit" || compile.code !== 0) {
-    results.cases.push({ case: "compile", verdict: "CE", detail: (compile.stderr || compile.detail || "").slice(0, 4000) });
+    results.cases.push({ case: "compile", verdict: "CE", detail: outputPreview(compile.stderr || compile.detail || "", 4000, compile.stderrTruncated) });
   } else {
     results.toolchain = `${compiler} (local)`;
     for (const [i, c] of job.cases.entries()) {
@@ -85,8 +84,10 @@ if (job.language === "cpp") {
       if (r.kind !== "exit") { results.cases.push({ case: c.name ?? String(i + 1), verdict: "RUNERR", detail: r.stderr }); continue; }
       const expected = c.expected == null ? null : normalize(c.expected);
       const got = normalize(r.stdout);
-      const verdict = r.code !== 0 ? `RTE(${r.code})` : expected == null ? "RAN" : got === expected ? "AC" : "WA";
-      results.cases.push({ case: c.name ?? String(i + 1), verdict, timeMs: ms, output: got.slice(0, 4000), stderr: r.stderr.slice(0, 2000) });
+      const verdict = r.code !== 0 ? `RTE(${r.code})` : r.stdoutTruncated || r.stderrTruncated ? "OLE" : expected == null ? "RAN" : got === expected ? "AC" : "WA";
+      results.cases.push({ case: c.name ?? String(i + 1), verdict, timeMs: ms,
+        output: outputPreview(got, 4000, r.stdoutTruncated), stderr: outputPreview(r.stderr, 2000, r.stderrTruncated),
+        stdoutTruncated: r.stdoutTruncated, stderrTruncated: r.stderrTruncated });
     }
   }
 } else {
@@ -100,8 +101,10 @@ if (job.language === "cpp") {
     if (r.kind !== "exit") { results.cases.push({ case: c.name ?? String(i + 1), verdict: "RUNERR", detail: r.stderr }); continue; }
     const expected = c.expected == null ? null : normalize(c.expected);
     const got = normalize(r.stdout);
-    const verdict = r.code !== 0 ? `RTE(${r.code})` : expected == null ? "RAN" : got === expected ? "AC" : "WA";
-    results.cases.push({ case: c.name ?? String(i + 1), verdict, timeMs: ms, output: got.slice(0, 4000), stderr: r.stderr.slice(0, 2000) });
+    const verdict = r.code !== 0 ? `RTE(${r.code})` : r.stdoutTruncated || r.stderrTruncated ? "OLE" : expected == null ? "RAN" : got === expected ? "AC" : "WA";
+    results.cases.push({ case: c.name ?? String(i + 1), verdict, timeMs: ms,
+      output: outputPreview(got, 4000, r.stdoutTruncated), stderr: outputPreview(r.stderr, 2000, r.stderrTruncated),
+      stdoutTruncated: r.stdoutTruncated, stderrTruncated: r.stderrTruncated });
   }
 }
 

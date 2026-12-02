@@ -9,9 +9,9 @@ bên dưới. Bản gốc tiếng Anh: [BUILDING.md](BUILDING.md).
 
 | Công cụ | Phiên bản | Ghi chú |
 |---|---|---|
-| Node.js | ≥ 20 (đã build với 22/24) | Vite 6 |
+| Node.js | 22 LTS ≥ 22.13.0 hoặc ≥ 24.0.0 | Gate dùng `node:module.stripTypeScriptTypes`; chạy `node scripts/check-runtime.mjs` |
 | npm | đi kèm Node | |
-| Rust | stable ≥ 1.80 | khuyến nghị `rustup` |
+| Rust | ≥ 1.90.0 | khuyến nghị `rustup` |
 | Webview nền tảng | xem dưới | Tauri dùng webview hệ thống |
 | Compiler C/C++ | chỉ để *sử dụng* CPH, không cần để build delcc | được dò từ PATH lúc chạy |
 
@@ -29,13 +29,12 @@ Ghi chú webview theo nền tảng:
 
 ```
 cd delcc   # the clone directory is named after the repo
-npm install
+npm ci
 npm run dev      # vite dev server — login/danh sách chạy trên trình duyệt thuần
 npm run build    # tsc + vite → dist/
 ```
 
-Chế độ trình duyệt thuần không mang được custom header cũng như nói chuyện với
-shell; view chi tiết, nộp bài và CPH cần build Tauri đầy đủ.
+Browser thuần dùng `fetch` và có thể đặt custom header khi server cho phép CORS. Nó không có bridge Tauri, DPAPI, proxy HTTP native hay runner CPH; khả năng gọi API phụ thuộc CORS của server.
 
 ## Build đầy đủ (Tauri)
 
@@ -57,7 +56,7 @@ Windows), tức là nơi profile và token sống. Đừng đổi tùy tiện.
 ### Windows (đường đã kiểm chứng)
 
 1. Cài VS Build Tools (workload C++) + Rust MSVC + Node.
-2. `npm install`, rồi `npm run tauri build`.
+2. `npm ci`, rồi `npm run tauri build`.
 3. Cargo build đầu tiên kéo ~400 crate; tính bằng phút, và **xác minh exit code
    thật** — xem cảnh báo pipe-eaten-exit ở mục versioning trong README. Một build
    "thành công" với chuỗi version sai là false positive do exit code bị pipe nuốt.
@@ -68,8 +67,7 @@ Windows), tức là nơi profile và token sống. Đừng đổi tùy tiện.
 - Rust CPH runner có đường unix (`process_group(0)`, readiness `poll(2)`, kill
   theo process-group `kill -KILL`) được viết để đúng, nhưng **chưa từng chạy trên
   máy unix thật**. Coi lần chạy CPH đầu tiên trên macOS/Linux là bài test. Cap
-  bộ nhớ Windows Job Object là Windows-only by design (`--features job-mem-cap`),
-  no-op ở nơi khác.
+  bộ nhớ Windows Job Object là chỉ áp dụng trên Windows, bật mặc định trong Cargo; không áp dụng ở nền tảng khác.
 - Ký/notarize bundle (macOS) chưa cấu hình; binary unsigned sẽ cần Gatekeeper
   exception.
 
@@ -96,6 +94,12 @@ tiêu đề client chính thức để dùng liền mạch).
 | Bộ | Lệnh |
 |---|---|
 | Type check | `npx tsc --noEmit` |
+| Node runtime | `node scripts/check-runtime.mjs` |
+| Hồi quy hạ tầng | `node --test scripts/test-audit-infra.mjs` |
+| Auth/storage/stream dùng chung | `node --experimental-vm-modules scripts/test-audit-shared.mjs` |
+| Vòng đời/dữ liệu frontend | `node --experimental-vm-modules scripts/test-audit-frontend.mjs` |
+| Regression graph | `node scripts/test-audit-frontend-graph.mjs` |
+| Bundle closure | `node scripts/test-dist-closure.mjs` — sau build |
 | Lệch khoá i18n (3 locale + interface Dict) | `node scripts/lint-i18n.mjs` |
 | Nhất quán phiên bản (manifests + tên release README) | `node scripts/lint-versions.mjs` |
 | Render markdown của đề bài | `node --experimental-vm-modules scripts/test-tmath-md.mjs` |
@@ -104,10 +108,15 @@ tiêu đề client chính thức để dùng liền mạch).
 | Bộ browser (statement) | `node scripts/test-tmath-statement.mjs` — fixture Vite offline, Chrome hệ thống |
 | Gate khởi động CSP (browser) | `node scripts/test-tmath-boot.mjs` |
 | Vòng đời panel Tools (browser) | `node scripts/test-tmath-tools.mjs` |
-| Advisory phụ thuộc | `npm audit --omit=dev` — baseline đã ghi không được tăng |
-| Test Rust | `cargo test -j 2` trong `src-tauri/` |
-| Lint Rust | `cargo clippy -j 2 -- -D warnings` — warning là lỗi |
+| Tương thích Mermaid/KaTeX (browser ngoại tuyến) | `node scripts/test-audit-mermaid.mjs` |
+| Advisory phụ thuộc | `npm audit --omit=dev --audit-level=high` — chặn high/critical production |
+| Test Rust | `cargo test --locked -j 2` trong `src-tauri/` |
+| Lint Rust | `cargo clippy --locked -j 2 -- -D warnings` — warning là lỗi |
 | Security markup | `node --test scripts/security-markup.test.mjs` |
+
+Policy advisory chặn high/critical production; low/moderate vẫn cần review. CI kiểm tra JSON và exit code thật bằng `scripts/check-advisory-policy.mjs`; lỗi dịch vụ hoặc báo cáo thiếu dữ liệu là gate thất bại. Không có policy “baseline không tăng” hay tuyên bố không có advisory hiện tại. Khi dịch vụ không truy cập được, trạng thái là chưa xác minh.
+
+Các ghi chú pass #75 và lỗi máy ngày 2026-10-25 dưới đây là lịch sử có ngày, không phải kết quả của checkout hiện tại. Các đường `tools/claude11/verify/*` đã bị xoá, không phải gate đang có.
 
 Ghi chú pass #75: các dòng phụ trước đây (transport-probe, công thức
 stop-semantics CPH, solve-jsdom) nằm dưới `tools/claude11/verify/` — payload
@@ -115,7 +124,7 @@ lane đó đã bị xoá; bộ i18n lint được vendor về `scripts/i18n-lint
 (`scripts/lint-i18n.mjs` là wrapper). Harness transport-probe vốn đã mục ruỗng
 (0/6 — fixture VM của nó từ chối `import "./applog"` của transport.ts).
 
-Caveat môi trường (ghi ngày 2026-10-25): trên máy dev hiện tại, binary g++ (MinGW)
+Caveat môi trường lịch sử (2026-10-25, máy/lần chạy đó): binary g++ (MinGW)
 khi bị spawn thì segfault và `python3` trên PATH là Store stub, nên các cph test
 cần g++/python thật sẽ đỏ ở đây. Bộ stop-semantics miễn nhiễm (fixture build bằng
 rustc). Kết quả đỏ chưa phải là regression của code cho đến khi bạn loại trừ
@@ -130,4 +139,14 @@ yếu tố máy.
    `node scripts/lint-versions.mjs` phân xử (nó đọc cả bảy; trí nhớ bạn thì không).
 4. Stage `../ship-staging/delcc-v<name>/`: binary, README.txt (EN+VI, what's-new,
    network use trung thực, limitations), `hash.txt` (SHA256 của exe + zip).
-5. Zip, ghi cả hai hash vào pass entry.
+5. Zip, ghi cả hai hash vào pass entry. Kèm commit nguồn đầy đủ, phiên bản
+   toolchain và bằng chứng build. Xem [kiểm tra phát hành](RELEASE-VERIFICATION.vi.md);
+   bằng chứng unsigned không xác thực publisher hay tính tái lập byte.
+
+## CI theo target và feature
+
+CI khai báo Windows default build/test/clippy, check không default và từng feature
+custom-protocol, fonts-enum, job-mem-cap, secure-store độc lập. Linux build-only
+cài prerequisite desktop Tauri rõ trong workflow rồi build --locked. Đây là check
+tương lai: sửa workflow ở Windows local không chứng minh Linux chạy được hay
+sandbox/runner Unix đúng. Xem RELEASE-VERIFICATION.vi.md cho job chứng cứ unsigned.

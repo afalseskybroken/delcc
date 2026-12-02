@@ -19,27 +19,32 @@ agent work mergeable. Human contributors: [CONTRIBUTING.md](CONTRIBUTING.md).
    private mirror. When code starts talking to anything new, update
    `docs/SECURITY.md` in the same pass — the network-surface list must stay
    complete and honest.
-4. **Escape-first everywhere.** Interpolated values go through `esc()`, URLs
-   through `safeUrl`, embeds are YouTube-only, DOMPurify is the final gate.
-   Untrusted local data (localStorage) is validated with caps on load.
+4. **Encode for the destination exactly once.** Localized HTML uses
+   `text(key, rawVars)`; do not pre-escape its interpolation values. Direct
+   `textContent`, title and ARIA sinks use raw `t()` translations. Other HTML
+   interpolation uses `esc()`, URLs use `safeUrl`, embeds are YouTube-only, and
+   DOMPurify is the final markup gate. Untrusted local data (localStorage) is
+   validated with caps on load.
 5. **Tokens never appear in logs, commits, or docs.** Diagnostics log message
    strings and status codes only.
 
 ## Build and gate discipline
 
-- Gate battery (all of it, every pass): `npx tsc --noEmit`,
-  `node scripts/lint-i18n.mjs`, `node scripts/lint-versions.mjs`,
-  `node --experimental-vm-modules scripts/test-tmath-md.mjs`,
-  `node --experimental-vm-modules tools/verify-session-integrity.mjs`,
-  `node --test scripts/security-markup.test.mjs`, then `npx vite build`,
-  then the browser suites (offline fixture, system Chrome):
-  `node scripts/test-tmath-statement.mjs`, `node scripts/test-tmath-boot.mjs`,
-  `node scripts/test-tmath-tools.mjs`, then `npm audit --omit=dev` (the
-  documented advisory baseline must not grow), then `cargo test` and
-  `cargo clippy -- -D warnings` (in `src-tauri/`) — the whole battery, frontend
-  and Rust, on every pass that could touch it. This is also the CI matrix;
-  a suite that is green locally but missing from `.github/workflows/ci.yml`
-  is a regression lock that does not exist.
+- The current gate commands and toolchain requirements live in
+  [BUILDING.md](docs/BUILDING.md) and the executable
+  [CI matrix](.github/workflows/ci.yml). Run the full affected battery on every
+  pass that could touch it: runtime capability, TypeScript, i18n, seven-file
+  versions, Markdown, session, semantic markup, infrastructure, shared,
+  frontend and graph regressions; then Vite, asset closure and all four offline
+  browser suites. Native changes also require locked build/test/clippy and
+  the relevant independent feature/platform checks. A local pass does not
+  establish an unexecuted hosted or minimum-version check. New regression locks
+  must be wired into CI.
+- The blocking dependency policy is production high/critical findings:
+  `npm audit --omit=dev --audit-level=high --json`, followed by
+  `scripts/check-advisory-policy.mjs` with the actual npm exit status. Service
+  failure or a malformed response fails the gate. Low/moderate findings remain
+  visible for review; there is no asserted historical no-growth baseline.
 - **Never trust a piped exit code.** `cmd | tail; echo $?` yields tail's
   status. Redirect to a file and read it. This exact trap has produced a false
   BUILD_OK and a hidden type error before.
@@ -71,8 +76,8 @@ agent work mergeable. Human contributors: [CONTRIBUTING.md](CONTRIBUTING.md).
   for old relay chunks).
 - Playwright-dependent suites run against an offline Vite fixture with
   system Chrome (`channel: "chrome"` — no browser downloads). The canonical
-  three are CI gates since #102/#144: `test-tmath-statement.mjs`,
-  `test-tmath-boot.mjs`, `test-tmath-tools.mjs`. The old solve-view suite was
+  four are CI gates: `test-tmath-statement.mjs`, `test-tmath-boot.mjs`,
+  `test-tmath-tools.mjs` and `test-audit-mermaid.mjs`. The old solve-view suite was
   dropped in #102 (frozen at a UI long gone) — do not resurrect it blindly.
   The tools suite pre-warms its lazy chunk trees with EXPLICIT entry-file
   URLs (a browser-native extensionless import re-resolves the whole tree

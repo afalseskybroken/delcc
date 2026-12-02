@@ -8,9 +8,9 @@ phối dưới giấy phép đó (xem README §giấy phép).
 
 ## Chuẩn bị
 
-- Node ≥ 22 (các bộ test dựa trên VM cần `--experimental-vm-modules` trên một
+- Node 22 LTS ≥ 22.13.0 hoặc Node ≥ 24.0.0 (các bộ test dựa trên VM cần `--experimental-vm-modules` trên một
   số bản Node — lệnh dưới đây đã kèm flag; giữ nguyên)
-- Rust stable + điều kiện tiên quyết của Tauri v2 cho hệ điều hành của bạn
+- Rust ≥ 1.90.0 + điều kiện tiên quyết của Tauri v2 cho hệ điều hành của bạn
   (Windows: WebView2 + MSVC — xem [BUILDING.vi.md](docs/BUILDING.vi.md))
 - `npm ci` (không phải `npm install`) để cây thư mục tái lập được
 
@@ -26,20 +26,27 @@ macro Rust `generate_context!` nhúng `../dist`, và sẽ lỗi khó hiểu nế
 ## Bộ gate (chạy hết, lấy exit code thật)
 
 ```
+node scripts/check-runtime.mjs
 npx tsc --noEmit
 node scripts/lint-i18n.mjs
 node scripts/lint-versions.mjs
 node --experimental-vm-modules scripts/test-tmath-md.mjs
 node --experimental-vm-modules tools/verify-session-integrity.mjs
 node --test scripts/security-markup.test.mjs
+node --test scripts/test-audit-infra.mjs
+node --experimental-vm-modules scripts/test-audit-shared.mjs
+node --experimental-vm-modules scripts/test-audit-frontend.mjs
+node scripts/test-audit-frontend-graph.mjs
 npx vite build
+node scripts/test-dist-closure.mjs
 node scripts/test-tmath-statement.mjs   # browser, fixture ngoại tuyến, Chrome hệ thống
 node scripts/test-tmath-boot.mjs        # browser, đường boot thật
+node scripts/test-audit-mermaid.mjs    # math Mermaid + chuyển Excalidraw, ngoại tuyến
 node scripts/test-tmath-tools.mjs       # browser, panel công cụ (5 khối)
-npm audit --omit=dev                    # baseline advisory đã ghi nhận không được tăng
+npm audit --omit=dev --audit-level=high  # chặn high/critical production; lỗi dịch vụ là thất bại
 # với thay đổi Rust:
-cargo test -j 2                         # trong src-tauri/
-cargo clippy -j 2 -- -D warnings        # warning là lỗi
+cargo test --locked -j 2                         # trong src-tauri/
+cargo clippy --locked -j 2 -- -D warnings        # warning là lỗi
 ```
 
 Tuyệt đối đừng tin exit code sau đường ống (`cmd | tail; echo $?` trả về exit
@@ -54,7 +61,9 @@ của *tail*). Redirect vào file rồi đọc file.
   đủ 7 file — gồm cả hai lock file (`Cargo.lock`, `package-lock.json`), điểm
   ra mất hay gần nhất.
 - `security-markup` — canh doctrine escape-first. Nếu thay đổi đụng vào các
-  điểm chèn HTML, mở rộng bộ test trong cùng pass.
+  điểm chèn HTML, mở rộng bộ test trong cùng pass. `text(key, vars)` nhận biến thô và escape đúng một lần; setter `textContent`/title/ARIA dùng `t()`.
+
+Policy advisory dùng ngưỡng high/critical production tường minh, không khẳng định baseline lịch sử. CI kiểm tra định dạng báo cáo và exit code thật; low/moderate vẫn phải được review. Bằng chứng build/phát hành và giới hạn publisher: [RELEASE-VERIFICATION.vi.md](docs/RELEASE-VERIFICATION.vi.md).
 
 ## Kiểu commit
 
@@ -73,8 +82,8 @@ Một vấn đề mỗi commit khi có thể. Prefix:
 2. **Máy của người dùng là của người dùng**: đường run trong app được sandbox
    (token LOW-integrity hạn chế, #159/#160) và nói rõ như vậy; compile/debug và
    worker phân tán chạy với quyền của chính người dùng; không thứ gì gọi về nhà
-   ngoài API của sàn, các trang profile công khai của sàn, và gravatar.com
-   (avatar của chính mình). Mọi lượt gọi mạng mới đồng nghĩa cập nhật SECURITY.md
+   ngoài API của sàn, profile công khai của sàn, gravatar.com (avatar công khai
+   đã validate), GitHub Releases (kiểm tra update), cùng ảnh/embed đã kê trong SECURITY.md. Mọi lượt gọi mạng mới đồng nghĩa cập nhật SECURITY.md
    **trong cùng pass**.
 3. **Escape-first ở mọi nơi**: giá trị nội suy đi qua `esc()`; URL đi qua
    `safeUrl`; embed chỉ YouTube; DOMPurify là cổng cuối, không phải cổng duy nhất.

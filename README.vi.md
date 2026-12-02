@@ -45,14 +45,17 @@ delcc khởi động một trong ba layout (`src/main.ts`):
 
 ```
 cd delcc              # thư mục clone mang tên repo
-npm install
+npm ci
 npm run dev          # chỉ frontend, chạy trên trình duyệt thường
 npm run tauri dev    # shell desktop đầy đủ (cần Rust — xem BUILDING.md)
 npm run tauri build  # bundle phát hành (MSI/NSIS trên Windows)
 ```
 
-Chế độ chỉ-frontend đủ cho đăng nhập và danh sách; shell desktop mới có custom
-headers, phần nộp bài, và trình chạy CPH cục bộ.
+Browser thuần dùng `fetch` trong giới hạn CORS của server. Shell desktop cung cấp proxy native, DPAPI và trình chạy CPH cục bộ. Toàn bộ gate/build cần Node 22 LTS ≥ 22.13.0 (hoặc Node ≥ 24.0.0), cộng Rust ≥ 1.90.0.
+
+## Kiểm tra bản tải về
+
+Trước khi chạy `delcc.exe`, đối chiếu SHA-256 đầy đủ với `hash.txt` của đúng bản phát hành. Hash chứng minh byte khớp bản ghi; nó không tự xác thực nhà phát hành. Hiện chưa cấu hình chữ ký publisher. Xem [hướng dẫn kiểm tra](docs/RELEASE-VERIFICATION.vi.md) và giới hạn bằng chứng nguồn/build ở đó.
 
 ## Tính năng hiện có (v0.3.61a-alpha)
 

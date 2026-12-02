@@ -44,12 +44,12 @@ maintainer                worker operator (you)           GitHub
    `job.json` names the source file it will compile/run. **The worker executes
    that code on your machine, unsandboxed — same as running it in a terminal
    yourself.** If you did not write the code and cannot read it, do not run the
-   job. This is the whole security model; there is nothing else protecting you.
+   job. The worker runs this code with your privileges; its byte/time limits are not a sandbox.
 2. Run it:
    ```
    node scripts/delcc-worker.mjs job.json --out results-<yourname>.json
    ```
-   Requirements: Node 18+, and your own toolchain (`g++` on PATH for cpp jobs,
+   Requirements: Node 22 LTS ≥ 22.13.0 or Node ≥ 24.0.0 for the repository toolchain, and your own toolchain (`g++` on PATH for cpp jobs,
    `python` for python jobs; override with `CXX` / `PYTHON` env vars).
 3. Commit `results-<yourname>.json` on the job branch and open a PR titled
    `results: <job name> — <your handle>`. The results file records verdicts,
@@ -57,16 +57,21 @@ maintainer                worker operator (you)           GitHub
 
 ### What the worker enforces (on your behalf, not the requester's)
 
-- **Time limit**: each case is killed at `timeLimitMs` (capped at 60 s) — the
-  cap lives in YOUR worker, so a job asking for an hour still dies at 60 s.
-- **Output cap**: 1 MiB per stream (stdout/stderr), the same bound the desktop
-  client's CPH runner enforces. Exceeding it leaves an explicit truncation
-  marker in the results file — never a silent cut.
-- **Memory**: not enforced by the Node worker (unlike the desktop client's
-  Windows Job Object). A runaway job is your Ctrl+C to stop, plus Task Manager.
-- **No network**: the worker never talks to the judge, Gravatar, or anything
-  else — input is the local job file, output is the local results file.
-- **No persistence**: each run compiles into a temp dir that is deleted after.
+- **Time limit**: each case has a wall-clock deadline capped at 60 s. On timeout
+  the Node worker terminates its immediate child. Descendant-process cleanup is
+  not established by this implementation; do not assume it is a process-tree sandbox.
+- **Output cap**: captures at most 1 MiB of raw bytes per stream, decoding the
+  retained prefix once. Exact-cap output is complete; only excess bytes set
+  stdoutTruncated/stderrTruncated. Final JSON previews retain up to 4,000 stdout
+  bytes / 2,000 stderr bytes plus an explicit truncation marker whenever capture
+  or preview clipped. A successful child with capture overflow yields OLE; an
+  already failing child stays RTE. Compiler diagnostics also mark clipped previews.
+- **Memory**: the Node worker does not impose a job memory limit.
+- **Network**: the orchestration itself uses local files and does not contact the
+  judge or coordinator. The code you execute retains your network access.
+- **Persistence**: the worker cleans its own temp directory on normal completion;
+  crashes, surviving descendants and code's writes outside it are not rolled back.
+
 
 ### The requester's side (writing a job)
 
@@ -94,5 +99,4 @@ treat cross-machine comparisons as directional).
 - [x] Inactive by default: nothing runs at boot, in the background, or on a schedule.
 
 ---
-*[VI — Tiếng Việt] mirrors of the main docs live alongside them; this file's
-Vietnamese translation is queued (see the repo's translation tracker).*
+Tiếng Việt: [DISTRIBUTED.vi.md](DISTRIBUTED.vi.md).

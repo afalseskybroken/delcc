@@ -219,11 +219,11 @@ export interface DebugSnapshot {
   overflow?: boolean;
 }
 
-export async function debugStart(langKey: string, binary: string, source: string, stdinText: string, std?: string): Promise<DebugSnapshot> {
+export async function debugStart(langKey: string, binary: string, source: string, stdinText: string, std?: string, requestId?: string): Promise<DebugSnapshot> {
   const inv = await invoke();
   if (!inv) throw new Error("Step-by-step needs the desktop shell — no local process access in a plain browser.");
   return (await inv("debug_start", {
-    req: { langKey, binary, source, stdinText, std: std || null },
+    req: { langKey, binary, source, stdinText, std: std || null, requestId: requestId ?? null },
   })) as unknown as DebugSnapshot;
 }
 
@@ -235,10 +235,12 @@ export async function debugStep(kind: "over" | "into" | "out" | "continue", step
   return (await inv("debug_step", { kind, steps })) as unknown as DebugSnapshot;
 }
 
-export async function debugStop(): Promise<boolean> {
+export async function debugStop(requestId?: string): Promise<boolean> {
   const inv = await invoke();
-  if (!inv) return false;
-  try { return (await inv("debug_stop", {})) as unknown as boolean; } catch { return false; }
+  if (!inv) throw new Error("Debug Stop needs the desktop shell.");
+  // false is a successful native response (including a pending pre-cancel), not
+  // a transport failure. The UI must retain ownership when IPC actually rejects.
+  return (await inv("debug_stop", { requestId: requestId ?? null })) as unknown as boolean;
 }
 
 // pass #134 (He: the footnote update dot): one read-only GET of delcc's own GitHub

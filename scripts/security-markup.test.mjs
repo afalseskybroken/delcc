@@ -58,24 +58,34 @@ assert.equal(hooked.__purifyStub.hooks, 0, 'hook registration is module-scope â€
 aboutChecked++;
 console.log('PASS S7 About-sanitizer fail-closed: '+aboutChecked+' production-function cases');
 
-// pass #141 (wave-8 W8-L02): the judge/user-controlled interpolation sites that reach
-// innerHTML carry esc() â€” source-shape tripwires (a dropped escape fails the suite).
-// The sites: the submission detail button (data-sub + its aria-label, judge IDs), the
-// contest tab label (server label verbatim), the AC-banner vars (server counts), and
-// the two confirm dialogs whose interpolated names are judge data (submit) / user
-// input (draft name).
+// A29: exercise actual production interpolation expressions. text() escapes t()
+// once; pre-escaping a variable displays entities and must fail this regression.
 const appSource = fs.readFileSync('src/tmath/app.ts','utf8');
 const solveSource = fs.readFileSync('src/tmath/solve.ts','utf8');
-let shapes=0;
-for (const [name, src, re] of [
-  ['submissions data-sub', appSource, /data-sub="\$\{esc\(s\.id\)\}"/],
-  ['submissions showDetails aria', appSource, /subs\.showDetails", \{ n: esc\(String\(s\.id\)\) \}\)/],
-  ['contest tab label', appSource, />\$\{esc\(this\.probLabel\(p, i\)\)\}</],
-  ['AC banner vars', appSource, /contests\.acBanner", \{ n: esc\(String\(workspace\.accepted_problem_count \?\? 0\)\), r: esc\(String\(workspace\.next_problem_requirement\)\) \}\)/],
-  ['submit confirm name', solveSource, /problem\.confirmBody", \{ name: esc\(String\(problem\.name \?\? args\.code\)\) \}\)/],
-  ['draft delete confirm name', solveSource, /drafts\.deleteConfirm", \{ name: esc\(d\.name\) \}\)/],
+const i18nFile='src/i18n/index.ts';
+const i18nAst=ts.createSourceFile(i18nFile,fs.readFileSync(i18nFile,'utf8'),ts.ScriptTarget.Latest,true);
+const translator=i18nAst.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='t');
+assert.ok(translator,'Missing production translator');
+const helpers=declaration('src/tmath/ui.ts','esc')+'\n'+translator.getText(i18nAst).replace(/^export\s+/,'')+'\n'+declaration('src/tmath/ui.ts','text');
+const escape=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+let semanticCases=0;
+for(const [file,key,template,vars] of [
+  ['src/tmath/app.ts','subs.showDetails','Details {n}',raw=>({s:{id:raw}})],
+  ['src/tmath/app.ts','contests.acBanner','{n} accepted; {r} required',raw=>({workspace:{accepted_problem_count:raw,next_problem_requirement:raw}})],
+  ['src/tmath/solve.ts','problem.confirmBody','Submit {name}?',raw=>({problem:{name:raw},args:{code:'fallback'}})],
+  ['src/tmath/solve.ts','drafts.deleteConfirm','Delete {name}?',raw=>({d:{name:raw}})],
 ]) {
-  assert.ok(re.test(src), 'escaped shape missing: '+name);
-  shapes++;
+  const sf=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true), calls=[];
+  const walk=n=>{if(ts.isCallExpression(n)&&n.expression.getText(sf)==='text'&&ts.isStringLiteral(n.arguments[0])&&n.arguments[0].text===key)calls.push(n.getText(sf));n.forEachChild(walk);};
+  walk(sf); assert.equal(calls.length,1,'Expected one production HTML translation call for '+key);
+  for(const raw of ['A & B',`\"><img src=x onerror='bad()'>`]) {
+    const context=vm.createContext({DICTS:{'en-US':{[key]:template}},current:'en-US',...vars(raw)});
+    vm.runInContext(ts.transpileModule(helpers+'\nglobalThis.actual='+calls[0]+';',{compilerOptions:{target:ts.ScriptTarget.ES2021}}).outputText,context);
+    assert.equal(context.actual,escape(template.replace(/\{[^}]+\}/g,()=>raw)),key+' must escape exactly once');
+    semanticCases++;
+  }
 }
-console.log('PASS W8-L02 innerHTML escape shapes: '+shapes+' sites');
+// Separate raw HTML attributes/labels still need their own escape.
+assert.match(appSource,/data-sub="\$\{esc\(s\.id\)\}"/);
+assert.match(appSource,/>\$\{esc\(this\.probLabel\(p, i\)\)\}</);
+console.log('PASS A29 HTML interpolation semantics: '+semanticCases+' cases + 2 raw-sink guards');

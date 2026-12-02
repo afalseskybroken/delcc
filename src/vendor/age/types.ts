@@ -59,6 +59,7 @@ export interface Settings {
 }
 
 export interface ParsedGraph {
+  error?: string;
   status: "OK" | "BAD";
   graph?: Graph;
 }
