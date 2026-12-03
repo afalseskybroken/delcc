@@ -15,7 +15,8 @@ import { observeServerTime } from "./server-clock";
 function normalizedToken(value: unknown): TokenPair | null {
   if (!value || typeof value !== "object") return null;
   const t = value as TokenPair;
-  if (typeof t.access_token !== "string" || typeof t.refresh_token !== "string") return null;
+  if (typeof t.access_token !== "string" || !t.access_token.trim()
+    || typeof t.refresh_token !== "string" || !t.refresh_token.trim()) return null;
   const now = Date.now(), obtained = Number(t.obtained_at), expires = Number(t.access_expires_in), refresh = Number(t.refresh_expires_in);
   return {
     ...t,

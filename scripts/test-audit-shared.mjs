@@ -106,8 +106,9 @@ test('A11/A24: failed auth-store initialization can retry instead of memoizing r
  let reads=0;const f=await fixture(['auth'],{stubs:{...authStubs(),'./transport':{shellInvoke:async()=>async()=>null},'./secure':{secureGet:async()=>{if(++reads===1)throw Error('fixture read failure');return JSON.stringify(token)},securePut:async()=>true,secureDel:async()=>true}}});
  await assert.rejects(f.get('auth').initAuthStore(),/fixture read failure/);await f.get('auth').initAuthStore();assert.equal(reads,2);assert.equal(f.get('auth').accessToken(),'fixture-access');
 });
-test('A11/A24: corrupt secure auth preserves valid legacy credentials until a durable replacement',async()=>{
- for(const stored of ['{','{}','null','[]'])for(const durable of [false,true]){
+test('A11/A24/PF01: corrupt or blank secure auth preserves valid legacy credentials until a durable replacement',async()=>{
+  const blank=[{access_token:'',refresh_token:''},{...token,access_token:''},{...token,refresh_token:' \t\r\n'},{...token,access_token:' \t\r\n'}];
+  for(const stored of ['{','{}','null','[]',...blank.map(value=>JSON.stringify(value))])for(const durable of [false,true]){
   const raw=JSON.stringify({...token,obtained_at:String(Date.now())}),storage=new Map([['delcc-auth',raw]]);const writes=[];
   const f=await fixture(['auth'],{storage,stubs:{...authStubs(stored),'./transport':{shellInvoke:async()=>async()=>null},'./secure':{secureGet:async()=>stored,securePut:async(_n,v)=>{writes.push(JSON.parse(v));return durable},secureDel:async()=>true}}});
   await f.get('auth').initAuthStore();assert.equal(f.get('auth').accessToken(),'fixture-access');assert.equal(writes.length,1);assert.equal(typeof writes[0].obtained_at,'number');
@@ -116,11 +117,34 @@ test('A11/A24: corrupt secure auth preserves valid legacy credentials until a du
  }
 });
 
+test('PF01: blank legacy credentials never become a session, while usable credentials preserve exact bytes',async()=>{
+ for(const pair of [{...token,access_token:''},{...token,refresh_token:' \t\n'}]){
+  const raw=JSON.stringify(pair),storage=new Map([['delcc-auth',raw]]);const f=await fixture(['auth'],{storage,stubs:authStubs()});
+  assert.equal(f.get('auth').getToken(),null);await f.get('auth').initAuthStore();assert.equal(storage.get('delcc-auth'),raw);
+ }
+ const exact={...token,access_token:' fixture-access ',refresh_token:' fixture-refresh '};const f=await fixture(['auth'],{stubs:authStubs()});
+ f.get('auth').seed(exact);assert.equal(f.get('auth').getToken().access_token,exact.access_token);assert.equal(f.get('auth').getToken().refresh_token,exact.refresh_token);
+});
+
+test('PF01: malformed secure profile tokens preserve a usable legacy profile until replacement is durable',async()=>{
+ const profile={id:'fixture',username:'fixture',locked:false,lockHash:null,savedPwEnc:null,needsReauth:false,token};
+ for(const bad of [{...token,access_token:''},{...token,refresh_token:' \t\n'}])for(const durable of [false,true]){
+  const raw=JSON.stringify([profile]),storage=new Map([['delcc-profiles',raw]]),writes=[];
+  const f=await fixture(['profiles','vault'],{storage,stubs:{'./transport':{shellInvoke:async()=>async()=>null},'./secure':{secureGet:async()=>JSON.stringify([{...profile,token:bad}]),securePut:async(_n,value)=>{writes.push(JSON.parse(value));return durable}}}});
+  const rows=await f.get('profiles').initProfiles();assert.equal(rows[0].token.access_token,token.access_token);assert.equal(writes.length,1);assert.equal(writes[0][0].token.refresh_token,token.refresh_token);
+  assert.equal(storage.get('delcc-profiles'),durable?undefined:raw);
+ }
+ const stored=JSON.stringify([{...profile,token:{...token,access_token:''}}]),writes=[];
+ const f=await fixture(['profiles','vault'],{stubs:{'./transport':{shellInvoke:async()=>async()=>null},'./secure':{secureGet:async()=>stored,securePut:async(...args)=>{writes.push(args);return true}}}});
+ const rows=await f.get('profiles').initProfiles();assert.equal(rows[0].id,profile.id);assert.equal(rows[0].token,null);assert.equal(rows[0].needsReauth,true);assert.equal(writes.length,0);
+});
+
 test('A22: debug request ownership survives shared-library and IPC forwarding',async()=>{
  const calls=[];const core={invoke:async(cmd,args)=>{calls.push([cmd,args]);return cmd==='debug_stop'?true:{}},Channel:class{}};
  const f=await fixture(['transport'],{core,globals:{window:{__TAURI_INTERNALS__:{}}}});
- await f.get('transport').debugStart('cpp','fixture-g++','int main(){}','','c++17','owned-request');await f.get('transport').debugStop('owned-request');
- assert.equal(calls[0][1].req.requestId,'owned-request');assert.equal(calls[1][1].requestId,'owned-request');
+  await f.get('transport').debugStart('cpp','fixture-g++','int main(){}','','c++17','owned-request');await f.get('transport').debugStep('over',3,'owned-request');await f.get('transport').debugStop('owned-request');
+  assert.equal(calls[0][1].req.requestId,'owned-request');assert.deepEqual(plain(calls[1]),['debug_step',{kind:'over',steps:3,requestId:'owned-request'}]);assert.equal(calls[2][1].requestId,'owned-request');
+  await f.get('transport').debugStep('into');assert.deepEqual(plain(calls[3]),['debug_step',{kind:'into',steps:1,requestId:null}]);
  const forwarding=[];const c=await fixture(['cph'],{stubs:{'./transport':Object.fromEntries(transportNames.map(n=>[n,n==='cphDetect'?async()=>[{lang_key:'cpp',binary:'fixture-g++'}]:n==='debugStart'?async(...args)=>{forwarding.push(args);return {}}:async()=>null]))}});
  await c.get('cph').detectOnce();await c.get('cph').debugStart('cpp','source','stdin','c++17','owned-request');assert.equal(forwarding[0][5],'owned-request');
 });

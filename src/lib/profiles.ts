@@ -44,7 +44,8 @@ export function initProfiles(): Promise<Profile[]> {
       try { legacyRaw = localStorage.getItem(LS); } catch { /* storage unavailable */ }
       useShell = (await shellInvoke()) != null;
       const stored = useShell ? await secureGet(SEC_NAME) : null;
-      let parsed: Profile[] = [], fromSecure = false;
+      let parsed: Profile[] = [], fromSecure = false, selected = false, secureNeedsRepair = false;
+      let secureRecovery: Profile[] | null = null;
       for (const candidate of [{ raw: stored, secure: true }, { raw: legacyRaw, secure: false }]) {
         if (!candidate.raw || candidate.raw.length > 2_000_000) continue;
         try {
@@ -53,16 +54,30 @@ export function initProfiles(): Promise<Profile[]> {
           const projected = sanitizeProfiles(value, true);
           // A nonempty junk array is corruption, not an intentional empty store.
           if (value.length > 0 && projected.length === 0) continue;
+          // A malformed credential must not make a secure copy authoritative over
+          // a usable legacy profile. Keep its identity/lock projection as a last
+          // resort if there is no valid fallback; never acknowledge it as durable.
+          if (candidate.secure && value.slice(0, 128).some(p => p && typeof p === "object"
+            && p.token != null && !validTokenPair(p.token))) {
+            secureRecovery = projected;
+            continue;
+          }
           parsed = projected;
           fromSecure = candidate.secure;
+          selected = true;
           break;
         } catch { /* a corrupt secure copy must not destroy the legacy fallback */ }
+      }
+      if (!selected && secureRecovery) {
+        parsed = secureRecovery;
+        fromSecure = true;
+        secureNeedsRepair = true;
       }
       // Migration runs on a bounded private projection BEFORE modern fields hide
       // its plaintext input. Conversion failure leaves both original stores intact.
       const changed = await migrateProfiles(parsed);
       const modern = sanitizeProfiles(parsed);
-      let durable = fromSecure && !changed;
+      let durable = fromSecure && !changed && !secureNeedsRepair;
       if (useShell) {
         if (changed || (!fromSecure && legacyRaw && modern.length)) durable = await securePut(SEC_NAME, JSON.stringify(modern));
         if (durable) {
@@ -131,7 +146,8 @@ function validTokenPair(v: unknown): boolean {
   if (v === null) return true;
   if (!v || typeof v !== "object") return false;
   const t = v as Record<string, unknown>;
-  return typeof t.access_token === "string" && typeof t.refresh_token === "string"
+  return typeof t.access_token === "string" && !!t.access_token.trim()
+    && typeof t.refresh_token === "string" && !!t.refresh_token.trim()
     && Number.isFinite(t.access_expires_in) && Number.isFinite(t.refresh_expires_in);
 }
 function sanitizeProfiles(parsed: unknown, legacy = false): Profile[] {
@@ -153,7 +169,7 @@ function sanitizeProfiles(parsed: unknown, legacy = false): Profile[] {
       locked: p.locked,
       lockHash: isLockHash(p.lockHash) ? p.lockHash : null,
       savedPwEnc: isEncBlob(p.savedPwEnc) ? p.savedPwEnc : null,
-      needsReauth: p.needsReauth === true,
+      needsReauth: p.needsReauth === true || (p.token != null && !validTokenPair(p.token)),
       token: validTokenPair(p.token) ? (p.token ?? null) : null,
     };
     if (legacy) {

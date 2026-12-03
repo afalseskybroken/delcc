@@ -14,6 +14,10 @@ type Scene = { version: 2; elements: readonly ExcalidrawElement[]; files: Binary
 let root: Root | null = null;
 let hostEl: HTMLElement | null = null;
 let generation = 0;
+// Recovery policy: retain one latest live snapshot by reference until this app
+// instance closes, including work above the durable limits. Do not copy/history
+// image payloads or replace rejected work with the previous persisted scene. The
+// user can reduce it or use Excalidraw's export before leaving the app.
 let latestScene: Scene | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let saveFailed = false;
@@ -72,9 +76,11 @@ function flushSave(): void {
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
   if (!latestScene) return;
   try {
-    const raw = JSON.stringify(latestScene);
+    const scene = normalizeSketchScene(latestScene);
+    if (!scene) throw new Error("scene recovery exceeds durable limits");
+    const raw = JSON.stringify(scene);
     if (raw.length > MAX_SCENE_CHARS) throw new Error("scene size limit");
-    if (latestScene.elements.some(e => e.type === "image" && !e.isDeleted && (!e.fileId || !latestScene!.files[e.fileId]))) throw new Error("missing image file");
+    if (scene.elements.some(e => e.type === "image" && !e.isDeleted && (!e.fileId || !scene.files[e.fileId]))) throw new Error("missing image file");
     localStorage.setItem(SCENE_KEY, raw);
     saveFailed = false;
   } catch { saveFailed = true; }
@@ -82,12 +88,18 @@ function flushSave(): void {
 }
 
 function scheduleSave(elements: readonly ExcalidrawElement[], files: BinaryFiles): void {
-  const scene = normalizeSketchScene({ elements, files });
-  if (!scene) { saveFailed = true; status(); return; }
-  latestScene = scene;
+  latestScene = { version: 2, elements, files };
   if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  if (!normalizeSketchScene(latestScene)) { saveFailed = true; status(); return; }
   saveTimer = setTimeout(flushSave, 500);
 }
+
+window.addEventListener("beforeunload", event => {
+  if (!saveFailed && !saveTimer) return;
+  flushSave();
+  if (saveFailed) { event.preventDefault(); event.returnValue = ""; }
+});
 
 // pass #164 (wave-11 W11-L18): the font loader's last-resort fallback is the esm.sh
 // CDN (verified in the installed chunk: ASSETS_FALLBACK_URL is pushed UNCONDITIONALLY

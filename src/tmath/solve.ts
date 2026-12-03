@@ -510,7 +510,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     if (!requestId || cancelStaleDebug(requestId)) return;
     debugBusy = true; controls();
     try {
-      const snap = await cph.debugStep(kind, stepCount());
+      const snap = await cph.debugStep(kind, stepCount(), requestId);
       if (cancelStaleDebug(requestId)) return;
       // pass #163 (wave-12 W12-23): a Stop may have intervened while this step awaited the
       // engine. Discard the late result — painting it would re-highlight the editor line
