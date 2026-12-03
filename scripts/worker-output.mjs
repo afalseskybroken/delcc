@@ -18,7 +18,7 @@ export function createOutputCapture(cap = OUTPUT_CAP) {
       const truncated = totalBytes > retainedBytes;
       const bytes = Buffer.concat(chunks, retainedBytes);
       // A cap ending inside UTF-8 must not invent a replacement character in a preview.
-      const text = new TextDecoder().decode(bytes, { stream: truncated });
+      const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes, { stream: truncated });
       return { text, retainedBytes, totalBytes, truncated };
     },
   };
@@ -28,6 +28,6 @@ export function outputPreview(value, limit, captureTruncated = false) {
   if (!Number.isSafeInteger(limit) || limit < 0) throw new Error("invalid preview cap");
   const bytes = Buffer.from(String(value ?? ""));
   const truncated = captureTruncated || bytes.length > limit;
-  const prefix = new TextDecoder().decode(bytes.subarray(0, limit), { stream: truncated });
+  const prefix = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.subarray(0, limit), { stream: truncated });
   return prefix + (truncated ? "\n" + TRUNCATION_MARK : "");
 }

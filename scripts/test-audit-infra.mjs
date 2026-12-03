@@ -53,6 +53,44 @@ test("A28: result previews retain their own truncation marker", () => {
   assert.equal(outputPreview("", 0, true), "\n" + TRUNCATION_MARK);
 });
 
+test("PF09: capture and preview preserve a leading BOM across byte boundaries and caps", () => {
+  const input = "\uFEFFanswer\n", bytes = Buffer.from(input);
+  for (const split of [1, 2, 3, bytes.length]) {
+    const capture = createOutputCapture();
+    for (let i = 0; i < bytes.length; i += split) capture.append(bytes.subarray(i, i + split));
+    assert.equal(capture.result().text, input);
+    assert.equal(capture.result().truncated, false);
+    assert.equal(outputPreview(capture.result().text, bytes.length), input);
+  }
+  for (const cap of [0, 1, 2, 3, 4]) {
+    const capture = createOutputCapture(cap); capture.append(bytes);
+    const expected = cap < 3 ? "" : cap === 3 ? "\uFEFF" : "\uFEFFa";
+    assert.equal(capture.result().text, expected);
+    assert.equal(outputPreview(input, cap), expected + "\n" + TRUNCATION_MARK);
+  }
+  const invalid = createOutputCapture(); invalid.append(Buffer.from([0xef, 0xbb]));
+  assert.equal(invalid.result().text, "\uFFFD", "complete malformed UTF-8 remains explicit");
+  assert.equal(outputPreview("\uFEFF\uFFFD", 20), "\uFEFF\uFFFD");
+});
+
+test("PF09: worker judgment distinguishes expected and actual BOM presence", () => temporary(dir => {
+  const source = path.join(dir, "fixture.mjs"), output = path.join(dir, "result.json"), job = path.join(dir, "job.json");
+  fs.writeFileSync(source, "process.stdin.pipe(process.stdout);");
+  const bom = "\uFEFFanswer\n", plain = "answer\n";
+  fs.writeFileSync(job, JSON.stringify({ language: "python", source, timeLimitMs: 5000, cases: [
+    { input: bom, expected: bom }, { input: bom, expected: plain },
+    { input: plain, expected: bom }, { input: plain, expected: plain },
+  ] }));
+  const run = spawnSync(process.execPath, [path.join(root, "scripts/delcc-worker.mjs"), job, "--out", output], {
+    cwd: dir, env: { ...process.env, PYTHON: process.execPath }, encoding: "utf8", timeout: 10000,
+  });
+  assert.equal(run.status, 1, run.stderr);
+  const rows = JSON.parse(fs.readFileSync(output, "utf8")).cases;
+  assert.deepEqual(rows.map(row => row.verdict), ["AC", "WA", "WA", "AC"]);
+  assert.deepEqual(rows.map(row => row.output.codePointAt(0)), [65279, 65279, 97, 97]);
+  assert.ok(rows.every(row => !row.stdoutTruncated));
+}));
+
 test("A28: trusted Node fixture exercises worker result serialization without a compiler", () => temporary(dir => {
   const source = path.join(dir, "fixture.mjs"), output = path.join(dir, "result.json"), job = path.join(dir, "job.json");
   fs.writeFileSync(source, `process.stdout.write(Buffer.alloc(${OUTPUT_CAP},65)); process.stdout.write('B'); process.stderr.write('é'.repeat(1100));`);
