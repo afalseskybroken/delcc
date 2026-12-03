@@ -201,6 +201,9 @@ export function openToolsPanel(): void {
   sketchPane.innerHTML = `<div class="tm-sketch-host" data-sketch-host></div>`;
   panel.appendChild(sketchPane);
   document.body.appendChild(panel);
+  const ownerPanel = panel;
+  const ownerGraphHost = ownerPanel.querySelector<HTMLElement>("[data-graph-host]")!;
+  const ownerSketchHost = ownerPanel.querySelector<HTMLElement>("[data-sketch-host]")!;
   // drag by the header — disabled while maximized (the panel is viewport-pinned then)
   const head = panel.querySelector<HTMLElement>("[data-tools-drag]")!;
   head.onpointerdown = e => {
@@ -277,12 +280,12 @@ export function openToolsPanel(): void {
     // AGE's animation loop kept rendering into a detached canvas at 90 FPS with its
     // window keydown listener still attached. Both unmounts are dynamic imports so the
     // lazy chunks stay lazy.
-    void import("../vendor/age").then(m => m.unmountAge()).catch(() => {});
-    void import("./sketch").then(m => m.unmountSketch()).catch(() => {});
+    void import("../vendor/age").then(m => m.unmountAge(ownerGraphHost)).catch(() => {});
+    void import("./sketch").then(m => m.unmountSketch(ownerSketchHost)).catch(() => {});
     window.removeEventListener("resize", reclamp);
     panelResizeCleanups.splice(0).forEach(f => f());
-    panel?.remove();
-    panel = null;
+    ownerPanel.remove();
+    if (panel === ownerPanel) { panel = null; pushAge = null; pushSketch = null; }
   };
   panel.querySelector<HTMLElement>("[data-tools-min]")!.onclick = () => panel!.classList.toggle("minimized");
   // pass #107 (Official parity): maximize pins the panel to the viewport; the glyph flips
@@ -321,16 +324,19 @@ export function openToolsPanel(): void {
   // the wire alone never mounted the canvas; it sat empty until the first Draw click
   if (active === "graph") pushAge();
   let sketchMounted = false;
+  let sketchDisposed = false;
+  panelResizeCleanups.push(() => { sketchDisposed = true; });
   pushSketch = (): void => {
-    void import("./sketch").then((m) => {
+    void import("./sketch").then(async (m) => {
+      if (sketchDisposed || panel !== ownerPanel || !ownerPanel.isConnected) return;
       const dark = document.documentElement.classList.contains("dark");
-      if (!sketchMounted) { void m.mountSketch(panel!.querySelector<HTMLElement>("[data-sketch-host]")!, dark); sketchMounted = true; }
-      else { void m.updateSketchTheme(dark); }
+      if (!sketchMounted) { await m.mountSketch(ownerSketchHost, dark); if (!sketchDisposed) sketchMounted = true; }
+      else await m.updateSketchTheme(dark);
     }).catch((e) => {
-      const h = panel!.querySelector<HTMLElement>("[data-sketch-host]");
-      if (h) h.textContent = "sketch mount failed: " + String(e);
+      if (!sketchDisposed && panel === ownerPanel) ownerSketchHost.textContent = "sketch mount failed: " + String(e);
     });
   };
+
 }
 
 // ---------- calculator wiring ----------
@@ -967,7 +973,7 @@ function wireGraph(root: HTMLElement): () => void {
   // touchpad's tiny two-finger scroll stream = pan) and this badge returns it to the
   // identity view. The title reuses the plot's reset key.
   root.querySelector<HTMLButtonElement>("[data-graph-zoom-reset]")!.onclick = () => {
-    void import("../vendor/age").then(m => { m.resetGraphView?.(); }).catch(() => {});
+    void import("../vendor/age").then(m => { if (!disposed && root.isConnected) m.resetGraphView?.(); }).catch(() => {});
   };
   const ageData = (): import("../vendor/age").AgeData => ({
     edgesText: edges.value,
@@ -978,19 +984,11 @@ function wireGraph(root: HTMLElement): () => void {
     lock: root.querySelector<HTMLInputElement>("[data-graph-lock]")?.checked ?? false,
     dark: document.documentElement.classList.contains("dark"),
   });
-  const updateStats = (): void => {
-    let maxId = 0, m = 0;
-    for (const line of edges.value.split(/\n+/)) {
-      const parts = line.trim().split(/\s+/).filter(Boolean);
-      if (!parts.length) continue;
-      const u = parseInt(parts[0] ?? "", 10), v = parseInt(parts[1] ?? "", 10);
-      if (!Number.isFinite(u) || !Number.isFinite(v)) continue;
-      m++;
-      maxId = Math.max(maxId, u, v);
-    }
-    stats.textContent = t("tools.graphStats", { n: String(maxId), m: String(m) });
-  };
   let mounted = false;
+  let disposed = false;
+  let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+  const graphHost = root.querySelector<HTMLElement>("[data-graph-host]")!;
+  panelResizeCleanups.push(() => { disposed = true; if (resizeTimer) clearTimeout(resizeTimer); });
   // pass #130 (T2, He: "AGE just refused to load, out of the blue, no repro"): the mount
   // was a bare `void import(...).then(...)` — a failed chunk load or a throwing
   // mountAge/updateAge died as an UNHANDLED rejection the app never showed, which is
@@ -1013,34 +1011,27 @@ function wireGraph(root: HTMLElement): () => void {
     if (errBox) { errBox.hidden = true; errBox.textContent = ""; }
   };
   const push = (): void => {
+    if (disposed || !root.isConnected) return;
     void import("../vendor/age").then((age) => {
-      if (!mounted) {
-        try {
-          age.mountAge(root.querySelector<HTMLElement>("[data-graph-host]")!, ageData());
-        } catch (e) { ageFail("mount", e); return; }
+      if (disposed || !root.isConnected) return;
+      try {
+        const first = !mounted;
+        const counts = first ? age.mountAge(graphHost, ageData()) : age.updateAge(ageData(), graphHost);
         mounted = true;
+        if (counts) stats.textContent = t("tools.graphStats", { n: counts.nodes, m: counts.edges });
         ageOk();
-        // pass #115: the first parse can race the panel layout — nodes get placed for a
-        // stale canvas size, then clamped into the top-left corner (resetPos only
-        // clamps, it never re-centers). One settled re-measure + re-parse places the
-        // graph for the real box.
-        window.dispatchEvent(new Event("resize"));
-        setTimeout(() => { window.dispatchEvent(new Event("resize")); push(); }, 250);
-      } else {
-        try {
-          age.updateAge(ageData());
-        } catch (e) { ageFail("update", e); return; }
-        ageOk();
-      }
-    }).catch((e) => ageFail("chunk-load", e));
+        if (first) {
+          window.dispatchEvent(new Event("resize"));
+          resizeTimer = setTimeout(() => { resizeTimer = null; if (!disposed && root.isConnected) { window.dispatchEvent(new Event("resize")); push(); } }, 250);
+        }
+      } catch (e) { ageFail(mounted ? "update" : "mount", e); }
+    }).catch((e) => { if (!disposed) ageFail("chunk-load", e); });
   };
-  root.querySelector<HTMLButtonElement>("[data-graph-draw]")!.onclick = () => { updateStats(); push(); };
-  edges.onchange = () => { updateStats(); push(); };
-  roots.onchange = push; // pass #114: roots/isolated change re-parses (tree depth-start)
-  relabel.onchange = push; // pass #114: displayed relabel
-  for (const box of ["[data-graph-directed]", "[data-graph-tree]", "[data-graph-lock]"]) {
-    root.querySelector<HTMLInputElement>(box)!.onchange = push;
-  }
-  updateStats();
+  root.querySelector<HTMLButtonElement>("[data-graph-draw]")!.onclick = push;
+  edges.onchange = push;
+  roots.onchange = push;
+  relabel.onchange = push;
+  for (const box of ["[data-graph-directed]", "[data-graph-tree]", "[data-graph-lock]"]) root.querySelector<HTMLInputElement>(box)!.onchange = push;
+
   return push; // the tab switch and the reopen path call this on first show
 }

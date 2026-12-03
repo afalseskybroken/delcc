@@ -4,6 +4,9 @@
   "version": "0.3.61-alpha",
   "type": "module",
   "license": "PolyForm-Noncommercial-1.0.0",
+  "engines": {
+    "node": "^22.13.0 || >=24.0.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
@@ -33,6 +36,7 @@
   },
   "overrides": {
     "lodash-es": "^4.18.1",
-    "nanoid": "^5.1.16"
+    "nanoid": "^5.1.16",
+    "katex": "$katex"
   }
 }

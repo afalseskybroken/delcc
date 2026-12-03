@@ -1,3 +1,4 @@
+import { graphInputProblem, graphSizeProblem } from "./graphLimits";
 import { ParsedGraph } from "../types";
 import { padNode, sortNodes } from "./utils";
 
@@ -41,6 +42,8 @@ export function parseGraphInputParentChild(
   nodeLabels: string,
   testCaseNumber: number,
 ): ParsedGraph {
+  const budgetError = graphInputProblem(roots, parent, child, labels, nodeLabels);
+  if (budgetError) return { status: "BAD", error: budgetError };
   const p = parent
     .trim()
     .split(/\s+/)
@@ -89,10 +92,9 @@ export function parseGraphInputParentChild(
   for (let i = 0; i < edgeCnt; i++) {
     const pi = padNode(p[i], testCaseNumber, "parentChild");
     const ci = padNode(c[i], testCaseNumber, "parentChild");
-    if (pi === ci && !nodeSeen.has(pi)) {
-      nodeSeen.add(pi);
-      nodes.push(pi);
-      adj.set(pi, []);
+    // Equal endpoints consistently declare an isolated vertex (legacy sentinel).
+    if (pi === ci) {
+      if (!nodeSeen.has(pi)) { nodeSeen.add(pi); nodes.push(pi); adj.set(pi, []); }
     } else {
       if (!nodeSeen.has(pi)) {
         nodeSeen.add(pi);
@@ -156,6 +158,8 @@ export function parseGraphInputParentChild(
     }
   }
 
+  const sizeError = graphSizeProblem(nodes.length, edges.length);
+  if (sizeError) return { status: "BAD", error: sizeError };
   return {
     status: "OK",
     graph: {
@@ -175,6 +179,8 @@ export function parseGraphInputEdges(
   nodeLabels: string,
   testCaseNumber: number,
 ): ParsedGraph {
+  const budgetError = graphInputProblem(roots, input, nodeLabels);
+  if (budgetError) return { status: "BAD", error: budgetError };
   const leetcodes = new Array<string[]>();
 
   const raw = input
@@ -236,11 +242,9 @@ export function parseGraphInputEdges(
     } else if (e.length <= 3) {
       const pu = padNode(e[0], testCaseNumber, "edges");
       const pv = padNode(e[1], testCaseNumber, "edges");
-      if (pu === pv && !nodeSeen.has(pu)) {
-        nodeSeen.add(pu);
-        nodes.push(pu);
-        adjSeen.set(pu, new Set());
-        adj.set(pu, []);
+      // Equal endpoints always mean isolation; actual loops are not drawn.
+      if (pu === pv) {
+        if (!nodeSeen.has(pu)) { nodeSeen.add(pu); nodes.push(pu); adjSeen.set(pu, new Set()); adj.set(pu, []); }
       } else {
         if (!nodeSeen.has(pu)) {
           nodeSeen.add(pu);
@@ -317,6 +321,8 @@ export function parseGraphInputEdges(
     }
   }
 
+  const sizeError = graphSizeProblem(nodes.length, edges.length);
+  if (sizeError) return { status: "BAD", error: sizeError };
   return {
     status: "OK",
     graph: {

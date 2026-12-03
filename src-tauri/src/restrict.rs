@@ -229,13 +229,13 @@ pub fn restricted_child_main(child_line: &str) -> i32 {
 /// the #182 fix's own bug, caught by the containment test (the wave-16 P1).
 /// FAIL-CLOSED (the W11-02 doctrine): an already-existing dir is refused (it
 /// cannot be proven labeled), never reused.
-pub fn create_dir_low(path: &std::path::Path) -> Result<(), String> {
+pub fn create_dir_low(path: &std::path::Path) -> Result<(), String> { create_dir_labeled(path,"S:(ML;;NW;;;LW)") }
+fn create_dir_labeled(path:&std::path::Path,label:&str)->Result<(),String> {
     use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
     use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
-    const SDDL_LOW_LABEL: &str = "S:(ML;;NW;;;LW)";
     unsafe {
-        let mut sddl_w = wide(SDDL_LOW_LABEL);
+        let mut sddl_w = wide(label);
         let mut sd: *mut std::ffi::c_void = std::ptr::null_mut();
         if ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl_w.as_mut_ptr(), 1, &mut sd, std::ptr::null_mut(),
@@ -285,6 +285,75 @@ mod tests {
 #[cfg(all(test, windows))]
 mod sandbox_label_tests {
     use super::*;
+
+    fn current_integrity_rid()->u32 {
+        use windows_sys::Win32::Security::{GetTokenInformation,GetSidSubAuthority,GetSidSubAuthorityCount};
+        unsafe {
+            let mut token:HANDLE=std::ptr::null_mut();
+            assert_ne!(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&mut token),0);
+            let mut bytes=0;
+            let _=GetTokenInformation(token,TokenIntegrityLevel,std::ptr::null_mut(),0,&mut bytes);
+            let mut buffer=vec![0usize;(bytes as usize).div_ceil(std::mem::size_of::<usize>())];
+            assert_ne!(GetTokenInformation(token,TokenIntegrityLevel,buffer.as_mut_ptr().cast(),bytes,&mut bytes),0);
+            let label=&*buffer.as_ptr().cast::<TOKEN_MANDATORY_LABEL>();
+            let count=*GetSidSubAuthorityCount(label.Label.Sid);
+            let rid=*GetSidSubAuthority(label.Label.Sid,u32::from(count-1));
+            CloseHandle(token);rid
+        }
+    }
+    #[test]
+    #[ignore = "isolated LOW-token fixture; invoked only by low_child_cannot_write_medium_target"]
+    fn low_token_write_fixture() {
+        let low=std::path::PathBuf::from(std::env::var_os("DELCC_MIC_LOW").expect("fixture-only environment"));
+        let medium=std::path::PathBuf::from(std::env::var_os("DELCC_MIC_MEDIUM").unwrap());
+        std::fs::write(low.join("started.txt"),b"helper entered before restriction").unwrap();
+        self_restrict().expect("production self-restriction");
+        let rid=current_integrity_rid();
+        eprintln!("MIC helper after restriction: integrity_rid={rid}; LOW target={}; Medium target={}",low.display(),medium.display());
+        assert_eq!(rid,4096,"helper must actually have LOW integrity");
+        std::fs::write(low.join("integrity.txt"),rid.to_string()).unwrap();
+        std::fs::write(low.join("allowed.txt"),b"LOW write succeeds").unwrap();
+        let error=std::fs::write(medium.join("denied.txt"),b"must not publish").unwrap_err();
+        assert_eq!(error.kind(),std::io::ErrorKind::PermissionDenied);
+        std::fs::write(low.join("result.txt"),b"low=4096 low_write=true medium_write_denied=true").unwrap();
+    }
+    #[test]
+    fn low_child_cannot_write_medium_target() {
+        use std::process::Stdio;
+        let base=std::env::temp_dir().join(format!("delcc-mic-negative-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&base);std::fs::create_dir_all(&base).unwrap();
+        let low=base.join("low");let medium=base.join("medium");
+        create_dir_low(&low).expect("LOW target creation");
+        create_dir_labeled(&medium,"S:(ML;;NW;;;ME)").expect("Medium target creation");
+        std::fs::write(medium.join("control.txt"),b"unrestricted control can write").unwrap();
+        let exe=std::env::current_exe().unwrap();
+        // Preopened diagnostics survive the child's token lowering. A fixture that
+        // never reaches the LOW write must expose its launch/restriction failure.
+        let log_path=base.join("helper.log");
+        let log=std::fs::OpenOptions::new().create_new(true).append(true).open(&log_path).unwrap();
+        // Record the inherited discretionary permissions and the actual mandatory
+        // labels before interpreting a denied write as MIC enforcement.
+        let mut labels=crate::cph::new_cmd("icacls");
+        labels.arg(&base).arg("/t").stdin(Stdio::null())
+            .stdout(Stdio::from(log.try_clone().unwrap())).stderr(Stdio::from(log.try_clone().unwrap()));
+        let labels_status=crate::process::status(&mut labels,std::time::Duration::from_secs(3)).expect("bounded MIC label diagnostics");
+        assert!(labels_status.success(),"icacls must read the fixture's labels and access preconditions");
+        let mut cmd=crate::cph::new_cmd(exe.to_str().unwrap());
+        cmd.args(["--exact","restrict::sandbox_label_tests::low_token_write_fixture","--ignored","--nocapture"])
+            .env("DELCC_MIC_LOW",&low).env("DELCC_MIC_MEDIUM",&medium)
+            .stdin(Stdio::null()).stdout(Stdio::from(log.try_clone().unwrap())).stderr(Stdio::from(log));
+        let (mut child,job)=crate::cph::spawn_tracked_suspended(&mut cmd,None).expect("isolated MIC helper starts contained");
+        let status=child.wait_for(std::time::Duration::from_secs(10));
+        if let Some(job)=job { let _=job.terminate();drop(job); }
+        let observed=std::fs::read_to_string(low.join("result.txt")).unwrap_or_default();
+        let rid=std::fs::read_to_string(low.join("integrity.txt")).unwrap_or_default();
+        let entered=low.join("started.txt").is_file();
+        let diagnostic=std::fs::read_to_string(&log_path).unwrap_or_default();
+        let _=std::fs::remove_dir_all(&base);
+        let status=status.expect("bounded MIC helper exit");
+        assert!(status.success(),"MIC helper failed: {status}; entered={entered}, observed integrity={rid}, result={observed}; diagnostic={diagnostic}");
+        assert_eq!(observed,"low=4096 low_write=true medium_write_denied=true");
+    }
 
     /// pass #186 (the wave-16 P1): the LABEL-EXISTENCE test — create_dir_low must
     /// actually install the no-write-up mandatory label, proven by the icacls

@@ -7,16 +7,16 @@
 // writes its own harness page (deleted in finally), kills its vite tree.
 // Usage: PLAYWRIGHT_MODULE="D:\\txploitd\\pw-standalone\\node_modules\\playwright" node scripts/probe-sketch.mjs
 import { spawn } from "node:child_process";
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { createProbeHarness } from "./probe-harness.mjs";
 
-const PW = process.env.PLAYWRIGHT_MODULE ?? "D:\\txploitd\\pw-standalone\\node_modules\\playwright";
+const PW = process.env.PLAYWRIGHT_MODULE;
 const PORT = process.env.PROBE_PORT ?? "5273";
 const OUT = "probe-out";
 mkdirSync(OUT, { recursive: true });
 
-const HARNESS = "probe-harness.html";
-writeFileSync(HARNESS, `<!doctype html>
+const harness = createProbeHarness(process.cwd(), `<!doctype html>
 <html><head><meta charset="utf-8"><title>delcc tools probe</title></head>
 <body><div id="app"></div>
 <script type="module">
@@ -40,6 +40,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 let exitCode = 0;
 let fail = null;
 let histAfterCheck = null; // { chips, clearChip } — filled by the calc section
+let browser = null;
 try {
   let ready = false;
   for (let i = 0; i < 60 && !ready; i++) {
@@ -49,16 +50,16 @@ try {
   if (!ready) throw new Error("vite dev server did not start:\n" + viteOut.join(""));
   console.log("[probe] vite up");
 
-  const { chromium } = await import(pathToFileURL(PW + "/index.mjs").href);
+  const { chromium } = await import(PW ? pathToFileURL(PW + "/index.mjs").href : "playwright");
   // the ms-playwright cache is empty on this box and Edge is absent — drive system
   // Chrome instead of downloading a pinned chromium (same engine, fine for a probe)
-  const browser = await chromium.launch({ channel: process.env.PROBE_CHANNEL ?? "chrome" });
+  browser = await chromium.launch({ channel: process.env.PROBE_CHANNEL ?? "chrome" });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on("pageerror", e => errors.push("pageerror: " + e.message));
   page.on("response", r => { if (r.status() === 404 && !r.url().includes("favicon")) errors.push("404: " + r.url()); });
 
-  await page.goto(`http://localhost:${PORT}/probe-harness.html`, { waitUntil: "domcontentloaded" });
+  await page.goto(`http://localhost:${PORT}/${harness.name}`, { waitUntil: "domcontentloaded" });
   const panel = page.locator(".tm-tools-panel");
   await panel.waitFor({ state: "visible", timeout: 15000 });
   console.log("[probe] panel open");
@@ -271,12 +272,12 @@ try {
   if (!bytes.editorMounted || bytes.editorCount !== 1 || !/2/.test(bytes.detail ?? "")) fail = "hex editor ghost/stale: " + JSON.stringify(bytes);
   if (errors.length) console.log("[probe] page errors:\n" + errors.slice(0, 12).join("\n"));
   else console.log("[probe] no console/page errors");
-  await browser.close();
 } catch (e) {
   console.error("[probe] FAIL:", e.message ?? e);
   fail = String(e.message ?? e);
 } finally {
-  try { rmSync(HARNESS); } catch { /* already gone */ }
+  if (browser) await browser.close().catch(() => {});
+  try { harness.remove(); } catch (error) { fail ||= String(error.message ?? error); }
   if (vite.pid && process.platform === "win32") {
     spawn("taskkill", ["/PID", String(vite.pid), "/T", "/F"], { stdio: "ignore" });
   } else {

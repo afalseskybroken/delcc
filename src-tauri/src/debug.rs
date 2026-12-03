@@ -20,7 +20,8 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{ChildStdin, Stdio};
+use crate::process::ManagedChild as Child;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -264,8 +265,11 @@ fn find_gdb_candidates(compiler: &str) -> Vec<(PathBuf, bool)> {
 /// (pass #142, wave-8 W8-07). Returns (path, version string) or an honest error naming
 /// what was probed and what was refused.
 pub fn find_gdb(compiler: &str, compiler_trusted: bool, consent: &dyn Fn(&str) -> bool) -> Result<(PathBuf, String), String> {
+    find_gdb_from_candidates(find_gdb_candidates(compiler),compiler_trusted,consent,&|path|crate::cph::probe_with_limit(path,&["--version"],crate::cph::PROBE_TIMEOUT,crate::cph::PROBE_CAP))
+}
+fn find_gdb_from_candidates(candidates:Vec<(PathBuf,bool)>,compiler_trusted:bool,consent:&dyn Fn(&str)->bool,probe:&dyn Fn(&str)->Option<(bool,String)>)->Result<(PathBuf,String),String> {
     let mut probed: Vec<String> = Vec::new();
-    for (cand, sibling) in find_gdb_candidates(compiler) {
+    for (cand, sibling) in candidates {
         if !cand.is_file() {
             continue;
         }
@@ -278,7 +282,7 @@ pub fn find_gdb(compiler: &str, compiler_trusted: bool, consent: &dyn Fn(&str) -
         // pass #142 (wave-8 W8-07): the probe rides the shared deadline+cap runner — a
         // hung gdb can no longer pin the debug start, a flooding one cannot balloon
         // memory. Success required (probe_one's doctrine — #141).
-        let Some((ok, combined)) = crate::cph::probe_with_limit(&path_str, &["--version"], crate::cph::PROBE_TIMEOUT, crate::cph::PROBE_CAP) else {
+        let Some((ok, combined)) = probe(&path_str) else {
             probed.push(format!("{path_str} (spawn failed)"));
             continue;
         };
@@ -376,9 +380,10 @@ const OUTPUT_WATCH_INTERVAL: Duration = Duration::from_millis(500);
 // file, so this is a never-case in practice — the belt to that brace.
 const OUTPUT_WATCH_GRACE: Duration = Duration::from_secs(10);
 
-fn spawn_output_watcher(out_path: PathBuf, engine_pid: u32, overflow: std::sync::Arc<std::sync::atomic::AtomicBool>, shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+fn spawn_output_watcher(out_path: PathBuf, engine_pid: u32, overflow: std::sync::Arc<std::sync::atomic::AtomicBool>, shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>, terminate:Box<dyn Fn()->bool+Send>) {
     use std::sync::atomic::Ordering;
     std::thread::spawn(move || {
+        let _=engine_pid;
         let started = std::time::Instant::now();
         while !shutdown.load(Ordering::SeqCst) {
             std::thread::sleep(OUTPUT_WATCH_INTERVAL);
@@ -394,7 +399,7 @@ fn spawn_output_watcher(out_path: PathBuf, engine_pid: u32, overflow: std::sync:
                         // the next interval instead of retiring with the tree alive.
                         // The success breaks the loop; the failure keeps watching
                         // until the session ends or the kill lands.
-                        if crate::cph::kill_tree_reported(engine_pid) {
+                        if terminate() {
                             break;
                         }
                     }
@@ -470,12 +475,13 @@ pub struct Session {
     child: Child,
     stdin: Option<ChildStdin>,
     rx: BoundedRecv<ReaderLine>,
-    dir: PathBuf,
     out_path: PathBuf,
     seq: i32,
     events: VecDeque<String>, // pass #156: bounded at DEBUG_EVENTS_CAP, drop-oldest
     overflow: std::sync::Arc<std::sync::atomic::AtomicBool>,
     watcher_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    shutdown_done: bool,
     #[cfg(windows)]
     _job: Option<crate::cph::job::Job>,
     /// Held for the whole session: while you debug, cph_run/cph_compile stay refused
@@ -483,15 +489,18 @@ pub struct Session {
     _guard: crate::cph::JobGuard,
 }
 
-impl Drop for Session {
-    fn drop(&mut self) {
-        use std::sync::atomic::Ordering;
-        self.watcher_stop.store(true, Ordering::SeqCst);
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
+impl Session {
+    fn shutdown(&mut self)->Result<(),String> {
+        if self.shutdown_done { return Ok(()); }
+        self.shutdown_done=true;
+        self.cancel.store(true,std::sync::atomic::Ordering::SeqCst);
+        self.watcher_stop.store(true,std::sync::atomic::Ordering::SeqCst);
+        #[cfg(windows)] if let Some(job)=self._job.take() { let _=job.terminate(); drop(job); }
+        #[cfg(not(windows))] crate::cph::kill_tree(self.child.id());
+        self.child.terminate_and_wait().map(|_|()).map_err(|e|format!("debug termination: {e}"))
     }
 }
+impl Drop for Session { fn drop(&mut self) { if let Err(e)=self.shutdown() { eprintln!("delcc: {e}"); } } }
 
 /// One session slot, either engine. Dispatch lives in step()/stop_session().
 enum Engine {
@@ -499,30 +508,9 @@ enum Engine {
     Pdb(PdbSession),
 }
 
-impl Engine {
-    fn child_mut(&mut self) -> &mut Child {
-        match self {
-            Engine::Gdb(s) => &mut s.child,
-            Engine::Pdb(s) => &mut s.child,
-        }
-    }
-}
 
 static SESSION: Mutex<Option<Engine>> = Mutex::new(None);
 
-// pass #144 (wave-8 W8-L16): set by stop_session BEFORE it tries the session lock.
-// The step paths hold that lock through their waits — without this flag a Stop during
-// a long in-flight step parked behind the mutex until the 30 s STEP_TIMEOUT expired.
-// The wait loops poll it in small slices and unwind early, releasing the lock for
-// stop_session, which then kills the engine tree as usual.
-/// F3c (the Gemini audit): the interrupt reset, callable from the debug-start
-/// flow BEFORE the compile phase — the old in-function reset discarded a Stop
-/// issued while prepare() was still running.
-pub fn reset_interrupt() {
-    INTERRUPT.store(false, std::sync::atomic::Ordering::SeqCst);
-}
-
-static INTERRUPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const RECV_SLICE: Duration = Duration::from_millis(100);
 
 enum RecvOutcome<T> {
@@ -559,50 +547,45 @@ impl<T> BoundedRecv<T> {
 
 /// Polite shutdown per engine, then Drop cleans up.
 /// Used by debug_stop, by debug_start's self-heal, and by the app's own job slot rules.
-pub fn stop_session() -> bool {
-    // pass #144 (W8-L16): the interrupt goes up first — an in-flight step unwinds on
-    // its next 100 ms slice and releases the SESSION lock for the stop below.
-    INTERRUPT.store(true, std::sync::atomic::Ordering::SeqCst);
-    let mut slot = match SESSION.lock() {
-        Ok(s) => s,
-        Err(_) => return false,
-    };
-    match slot.take() {
-        Some(mut engine) => {
-            match &mut engine {
-                Engine::Gdb(s) => {
-                    if let Some(stdin) = s.stdin.as_mut() {
-                        let _ = writeln!(stdin, "0-gdb-exit");
-                        let _ = stdin.flush();
-                    }
-                }
-                Engine::Pdb(s) => {
-                    if let Some(stdin) = s.stdin.as_mut() {
-                        // pdb's quit — the wrapper then exits; the tree-kill below is the belt
-                        let _ = writeln!(stdin, "q");
-                        let _ = stdin.flush();
-                    }
-                }
-            }
-            let child = engine.child_mut();
-            let deadline = Instant::now() + Duration::from_millis(1500);
-            while Instant::now() < deadline {
-                match child.try_wait() {
-                    Ok(Some(_)) => break,
-                    Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-                    Err(_) => break,
-                }
-            }
-            let pid = child.id();
-            let _ = child.kill();
-            let _ = child.wait();
-            if pid != 0 {
-                crate::cph::kill_tree(pid); // belt and suspenders: the inferior, not just the engine
-            }
-            true
-        }
-        None => false,
+pub fn stop_session(request:Option<&str>) -> Result<bool,String> {
+    let mut slot=SESSION.lock().map_err(|_| "debug session lock poisoned")?;
+    let matches=slot.as_ref().is_some_and(|engine| match engine { Engine::Gdb(s)=>s._guard.matches_request(request), Engine::Pdb(s)=>s._guard.matches_request(request) });
+    if !matches { return Ok(false); }
+    let mut engine=slot.take().expect("matched session");
+    match &mut engine { Engine::Gdb(s)=>s.shutdown()?, Engine::Pdb(s)=>s.shutdown()? }
+    Ok(true)
+}
+
+fn mi_exit(record:&str)->(bool,Option<i32>) {
+    let value=parse_mi(record);
+    let reason=value.as_ref().and_then(|v|v.get("reason")).and_then(MiVal::as_str);
+    match reason {
+        Some("exited-normally")=>(true,Some(0)),
+        Some("exited-signalled")=>(true,Some(-1)),
+        Some("exited")=>{
+            let code=value.as_ref().and_then(|v|v.get("exit-code")).and_then(MiVal::as_str)
+                .and_then(|s| if s.starts_with('0') && s.len()>1 { i32::from_str_radix(s,8).ok() } else { s.parse().ok() });
+            (true,code)
+        },
+        _=>(false,None),
     }
+}
+
+fn decode_output(bytes:&[u8], truncated:bool)->String {
+    let mut end=bytes.len();
+    if truncated {
+        // Only trim an incomplete final code point; genuine invalid bytes retain
+        // the same lossy decoding policy as program output elsewhere.
+        let start=end.saturating_sub(4);
+        for i in (start..end).rev() {
+            if bytes[i] & 0xc0 != 0x80 {
+                let width=match bytes[i] { 0xc2..=0xdf=>2, 0xe0..=0xef=>3, 0xf0..=0xf4=>4, _=>1 };
+                if end-i<width && bytes[i+1..].iter().all(|b| b & 0xc0==0x80) { end=i; }
+                break;
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
 }
 
 impl Session {
@@ -646,7 +629,7 @@ impl Session {
         self.send(&format!("{tok}{cmd}"))?;
         let deadline = Instant::now() + timeout;
         loop {
-            match self.rx.recv_sliced(deadline, &INTERRUPT) {
+            match self.rx.recv_sliced(deadline, &self.cancel) {
                 RecvOutcome::Got(ReaderLine(LineKind::Result(Some(t), class, values))) if t == tok => {
                     if class == "error" {
                         return Err(format!("gdb: {values}"));
@@ -692,7 +675,7 @@ impl Session {
             if let Some(raw) = next_queued_stop(&mut self.events) {
                 return Ok(raw);
             }
-            match self.rx.recv_sliced(deadline, &INTERRUPT) {
+            match self.rx.recv_sliced(deadline, &self.cancel) {
                 RecvOutcome::Got(ReaderLine(LineKind::Event(raw))) if raw.starts_with("*stopped,") => return Ok(raw),
                 RecvOutcome::Got(ReaderLine(LineKind::Event(_))) => {} // non-stop notification — keep waiting
                 RecvOutcome::Got(ReaderLine(LineKind::Eof)) | RecvOutcome::Disconnected => {
@@ -733,15 +716,7 @@ impl Session {
             }
             Err(_) => return (String::new(), false),
         }
-        let mut end = bytes.len().min(OUTPUT_SNAPSHOT_CAP);
-        // don't split a UTF-8 codepoint
-        while end > 0 && (bytes[end - 1] & 0xC0) == 0x80 {
-            end -= 1;
-        }
-        if truncated && end > 0 && (bytes[end - 1] & 0x80) != 0 {
-            end -= 1;
-        }
-        let mut s = String::from_utf8_lossy(&bytes[..end]).into_owned();
+        let mut s = decode_output(&bytes, truncated);
         if truncated {
             s.push_str("\n…(output so far, truncated)");
         }
@@ -751,14 +726,7 @@ impl Session {
     fn snapshot(&mut self, stop_raw: &str) -> Result<DebugSnapshot, String> {
         let (output, output_truncated) = self.read_output();
         let stopped_v = stop_raw.strip_prefix("*stopped,").unwrap_or("");
-        let exited = stopped_v.contains("exited-normally") || stopped_v.contains("exited-signalled");
-        let exit_code = if stopped_v.contains("exited-normally") {
-            Some(0)
-        } else if let Some(v) = parse_mi(stopped_v) {
-            v.get("reason").and_then(|r| r.as_str()).and_then(|r| r.strip_prefix("exited-signalled")).map(|_| -1)
-        } else {
-            None
-        };
+        let (exited,exit_code)=mi_exit(stopped_v);
         if exited {
             return Ok(DebugSnapshot {
                 line: None,
@@ -884,13 +852,8 @@ pub fn start(params: StartParams, consent: &dyn Fn(&str) -> bool) -> Result<Debu
 }
 
 fn start_gdb(params: StartParams, consent: &dyn Fn(&str) -> bool) -> Result<DebugSnapshot, String> {
-    // self-heal: one session at a time — an abandoned one is stopped first
-    stop_session();
-    // F3c (the Gemini audit): the INTERRUPT reset moved OUT of start_gdb — it now
-    // happens in debug_start_blocking BEFORE prepare(), so a Stop issued during the
-    // compile phase is no longer discarded here. The startup checks below still
-    // catch it (the publication re-check from pass #187 depends on the flag being
-    // the stop's word, not this function's reset).
+    let cancel=params.guard.cancellation();
+    if cancel.load(std::sync::atomic::Ordering::SeqCst) { let _=std::fs::remove_dir_all(&params.dir);return Err("debug start was cancelled".into()); }
     let (gdb_path, ver) = match find_gdb(&params.compiler_binary, params.compiler_trusted, consent) {
         Ok(gv) => gv,
         // F3b (the Gemini audit): the find failure after stop_session leaked
@@ -923,12 +886,12 @@ fn start_gdb(params: StartParams, consent: &dyn Fn(&str) -> bool) -> Result<Debu
     // pass #142 (wave-8 W8-10): the engine is created SUSPENDED, assigned to its
     // KILL_ON_JOB_CLOSE job, then resumed — the old spawn-then-track window let a fast
     // gdb spawn the inferior before containment landed (the inferior inherited no job).
-    #[cfg(all(windows, feature = "job-mem-cap"))]
+    #[cfg(windows)]
     let (mut child, attached) = match crate::cph::spawn_tracked_suspended(&mut cmd, None) {
         Ok(pair) => pair,
         Err(e) => return Err(cleanup(format!("spawn gdb: {e}"))),
     };
-    #[cfg(all(windows, feature = "job-mem-cap"))]
+    #[cfg(windows)]
     let job = params.job.or(attached);
     #[cfg(unix)]
     {
@@ -938,14 +901,12 @@ fn start_gdb(params: StartParams, consent: &dyn Fn(&str) -> bool) -> Result<Debu
         // guarantee the normal capture path has had since pass #96.
         cmd.process_group(0);
     }
-    #[cfg(not(all(windows, feature = "job-mem-cap")))]
-    let mut child = match cmd.spawn() {
+    #[cfg(not(windows))]
+    let mut child = match crate::process::spawn(&mut cmd) {
         Ok(c) => c,
         Err(e) => return Err(cleanup(format!("spawn gdb: {e}"))),
     };
-    #[cfg(not(all(windows, feature = "job-mem-cap")))]
-    #[cfg(windows)]
-    let job = params.job.or_else(|| crate::cph::job::Job::track(&child));
+    child.cleanup_dir(dir.clone());
     let stdout = child.stdout.take().ok_or("gdb stdout")?;
     let stdin = child.stdin.take().ok_or("gdb stdin")?;
     let (tx, rx) = mpsc::channel();
@@ -955,18 +916,24 @@ fn start_gdb(params: StartParams, consent: &dyn Fn(&str) -> bool) -> Result<Debu
     let overflow = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     // pass #142 (W8-08): the watcher needs the engine pid and the output path before
     // both move into the Session.
-    spawn_output_watcher(out_path.clone(), child.id(), overflow.clone(), watcher_stop.clone());
+    let engine_pid=child.id();
+    #[cfg(windows)]
+    let terminate:Box<dyn Fn()->bool+Send>={ let owned=job.clone(); Box::new(move ||owned.as_ref().is_some_and(|j|j.terminate())) };
+    #[cfg(not(windows))]
+    let terminate:Box<dyn Fn()->bool+Send>=Box::new(move ||crate::cph::kill_tree_reported(engine_pid));
+    spawn_output_watcher(out_path.clone(), engine_pid, overflow.clone(), watcher_stop.clone(),terminate);
 
     let mut s = Session {
         child,
         stdin: Some(stdin),
         rx: BoundedRecv { rx, pending },
-        dir,
         out_path,
         seq: 0,
         events: VecDeque::new(),
         overflow,
         watcher_stop,
+        cancel:cancel.clone(),
+        shutdown_done:false,
         #[cfg(windows)]
         _job: job,
         _guard: params.guard,
@@ -1006,26 +973,16 @@ fn start_gdb(params: StartParams, consent: &dyn Fn(&str) -> bool) -> Result<Debu
     let stop_raw = s.wait_stopped(STEP_TIMEOUT)?;
     let snap = s.snapshot(&stop_raw)?;
 
-    // pass #164 (wave-11 W11-L08): the publication point re-checks the interrupt.
-    // A Stop landing anywhere during the startup round-trips (teardown, spawn,
-    // handshake, the initial wait) leaves INTERRUPT raised; publishing after it
-    // would resurrect a session the user already killed from a view that can no
-    // longer see one. The flag stays raised through the swallowed Interrupted
-    // outcomes (query_locals returns data, not Result), so this check is the one
-    // atomic gate: hold the lock only AFTER the check — stop_session takes the
-    // same lock, so a Stop racing the publish either takes the slot first (the
-    // normal path) or the check below sees the raised flag and unwinds.
-    if INTERRUPT.load(std::sync::atomic::Ordering::SeqCst) {
+    // A request-owned Stop remains authoritative throughout startup. Publication
+    // checks that same token again under SESSION so a late start cannot resurrect
+    // the cancelled owner or inherit cancellation from a different request.
+    if cancel.load(std::sync::atomic::Ordering::SeqCst) {
         let _ = stop_inner(&mut s);
         return Err("the session was stopped during startup".into());
     }
     let mut slot = SESSION.lock().map_err(|_| "debug session lock poisoned")?;
-    // SW-N1 (the wave-16 adjudication): the re-check UNDER the lock — stop_session
-    // sets INTERRUPT then takes the lock; a stop landing between the startup check
-    // above and this publication took the empty slot and its stop was swallowed.
-    // The re-check makes the stop's interrupt authoritative: the late publication
-    // cleans up instead of resurrecting a session the user stopped.
-    if INTERRUPT.load(std::sync::atomic::Ordering::SeqCst) {
+    // Stop signals the owner token before waiting for this lock.
+    if cancel.load(std::sync::atomic::Ordering::SeqCst) {
         let _ = stop_inner(&mut s);
         return Err("the session was stopped during startup".into());
     }
@@ -1052,59 +1009,34 @@ fn stop_inner(s: &mut Session) -> Result<(), String> {
 /// SEVERAL engine steps — the slider's count rides `steps` (clamped 1..=20). The loop
 /// repeats the same engine step and breaks early when the program exits, returning the
 /// LAST snapshot; intermediate locations are deliberately not rendered (skipping is the
-/// feature), the final location/locals/output are. A mid-loop engine error (the common
-/// one: the program just exited) is swallowed in favor of the last good snapshot; an
-/// error on the very first step propagates exactly as before. `continue` is FORCED to
+/// feature), the final location/locals/output are. Every engine error propagates;
+/// a normal program exit returns its terminal snapshot. `continue` is FORCED to
 /// a single engine step: N>1 continues would silently skip N breakpoints, which is
 /// nobody's mental model of "steps per click".
-pub fn step(kind: &str, steps: u32) -> Result<DebugSnapshot, String> {
-    if !matches!(kind, "over" | "into" | "out" | "continue") {
-        return Err(format!("unknown step kind '{kind}'"));
-    }
-    let steps = if kind == "continue" { 1 } else { steps.clamp(1, 20) };
-    let mut slot = SESSION.lock().map_err(|_| "debug session lock poisoned")?;
-    match slot.as_mut() {
-        Some(Engine::Gdb(s)) => {
-            let exec = match kind {
-                "over" => "-exec-next",
-                "into" => "-exec-step",
-                "out" => "-exec-finish",
-                _ => "-exec-continue",
-            };
-            let mut last: Option<DebugSnapshot> = None;
-            for _ in 0..steps {
-                // F3a (the Gemini audit): the mid-loop failure PROPAGATES — the
-                // old last.ok_or(e) returned the stale snapshot from step 1 with
-                // exited:false, masking the dead session behind an honest-looking
-                // frame. The UI gets the real error; Stop is still there.
-                let stop_raw = s.transact(exec, STEP_TIMEOUT).and_then(|_| s.wait_stopped(STEP_TIMEOUT))?;
-                let snap = s.snapshot(&stop_raw)?;
-                let exited = snap.exited;
-                last = Some(snap);
-                if exited {
-                    break;
-                }
-            }
-            last.ok_or_else(|| "debug step produced no stop".into())
-        }
-        Some(Engine::Pdb(s)) => {
-            let mut last: Option<DebugSnapshot> = None;
-            for _ in 0..steps {
-                match s.step(kind) {
-                    Ok(snap) => {
-                        let exited = snap.exited;
-                        last = Some(snap);
-                        if exited {
-                            break;
-                        }
-                    }
-                    Err(e) => return last.ok_or(e),
-                }
-            }
-            last.ok_or_else(|| "debug step produced no stop".into())
-        }
-        None => Err("no debug session is running".into()),
-    }
+fn collect_steps(mut count:u32, mut step:impl FnMut()->Result<DebugSnapshot,String>)->Result<DebugSnapshot,String> {
+    let mut last=None;
+    while count>0 { let snapshot=step()?; let exited=snapshot.exited; last=Some(snapshot); if exited {break;} count-=1; }
+    last.ok_or_else(||"debug step produced no stop".into())
+}
+fn with_step_session<T,R>(slot:&Mutex<Option<T>>, request:Option<&str>, accepts:impl FnOnce(&T,Option<&str>)->bool, action:impl FnOnce(&mut T)->Result<R,String>)->Result<R,String> {
+    let mut slot=slot.lock().map_err(|_|"debug session lock poisoned")?;
+    let session=slot.as_mut().ok_or("no debug session is running")?;
+    if !accepts(session,request) { return Err("debug step owner is missing, stale or cancelled".into()); }
+    action(session)
+}
+pub fn step(kind: &str, steps: u32, request:Option<&str>) -> Result<DebugSnapshot, String> {
+    if !matches!(kind,"over"|"into"|"out"|"continue") {return Err(format!("unknown step kind '{kind}'"));}
+    let steps=if kind=="continue" {1} else {steps.clamp(1,20)};
+    with_step_session(&SESSION,request,|engine,request| match engine {
+        Engine::Gdb(s)=>s._guard.matches_step_request(request),
+        Engine::Pdb(s)=>s._guard.matches_step_request(request),
+    },|engine| match engine {
+        Engine::Gdb(s)=>{
+            let exec=match kind {"over"=>"-exec-next","into"=>"-exec-step","out"=>"-exec-finish",_=>"-exec-continue"};
+            collect_steps(steps,|| {let stop=s.transact(exec,STEP_TIMEOUT).and_then(|_|s.wait_stopped(STEP_TIMEOUT))?;s.snapshot(&stop)})
+        },
+        Engine::Pdb(s)=>collect_steps(steps,||s.step(kind)),
+    })
 }
 
 // ---------- pass #124: the python lane (pdb) ----------
@@ -1120,25 +1052,29 @@ pub struct PdbSession {
     child: Child,
     stdin: Option<ChildStdin>,
     rx: BoundedRecv<String>,
-    dir: PathBuf,
     out_path: PathBuf,
     stderr_tail: std::collections::VecDeque<String>, // debuggee stderr (tracebacks…) — display, capped
     overflow: std::sync::Arc<std::sync::atomic::AtomicBool>,
     watcher_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    shutdown_done: bool,
     #[cfg(windows)]
     _job: Option<crate::cph::job::Job>,
     _guard: crate::cph::JobGuard,
 }
 
-impl Drop for PdbSession {
-    fn drop(&mut self) {
-        use std::sync::atomic::Ordering;
-        self.watcher_stop.store(true, Ordering::SeqCst);
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
+impl PdbSession {
+    fn shutdown(&mut self)->Result<(),String> {
+        if self.shutdown_done { return Ok(()); }
+        self.shutdown_done=true;
+        self.cancel.store(true,std::sync::atomic::Ordering::SeqCst);
+        self.watcher_stop.store(true,std::sync::atomic::Ordering::SeqCst);
+        #[cfg(windows)] if let Some(job)=self._job.take() { let _=job.terminate(); drop(job); }
+        #[cfg(not(windows))] crate::cph::kill_tree(self.child.id());
+        self.child.terminate_and_wait().map(|_|()).map_err(|e|format!("debug termination: {e}"))
     }
 }
+impl Drop for PdbSession { fn drop(&mut self) { if let Err(e)=self.shutdown() { eprintln!("delcc: {e}"); } } }
 
 /// The wrapper: JSON string literals are valid Python string literals for every escape
 /// we emit, so paths ride without quoting hazards. `Pdb(stdin=sys.__stdin__)` is the
@@ -1203,6 +1139,73 @@ fn spawn_line_reader(
 
 const PDB_TAIL_LINES: usize = 60;
 const PDB_TAIL_BYTES: usize = 32 * 1024;
+const PDB_LOCALS_REPLY: &str = "__DELCC_LOCALS_JSON_v1__:";
+const PDB_LOCALS_ERROR: &str = "__DELCC_LOCALS_ERROR_v1__:";
+
+fn push_pdb_tail(tail: &mut VecDeque<String>, mut line: String) {
+    while !tail.is_empty()
+        && (tail.len() >= PDB_TAIL_LINES
+            || tail.iter().map(|l| l.len() + 1).sum::<usize>() + line.len() + 1 > PDB_TAIL_BYTES)
+    {
+        tail.pop_front();
+    }
+    truncate_tail_bytes(&mut line, PDB_TAIL_BYTES);
+    tail.push_back(line);
+}
+
+fn pdb_locals_command() -> String {
+    // PDB's p command quotes JSON using Python repr. A fixed exec command emits
+    // one explicitly marked reply; target logs, including JSON-looking text, are
+    // never mistaken for that reply. Evaluation errors also get a marked result.
+    const EXPR: &str = "__import__('json').dumps([[str(k), type(v).__name__, repr(v)[:2000]] for k, v in sorted(locals().items(), key=lambda i: str(i[0]))[:200]])";
+    let script = format!(
+        "try:\n print({PDB_LOCALS_REPLY:?} + {EXPR}, file=__import__('sys').stderr)\nexcept __import__('builtins').BaseException:\n print({PDB_LOCALS_ERROR:?} + 'evaluation failed', file=__import__('sys').stderr)"
+    );
+    format!("!exec({})", serde_json::to_string(&script).expect("fixed PDB command string"))
+}
+
+fn parse_pdb_locals_reply(line: &str) -> Result<Option<(Vec<DebugLocal>, bool)>, String> {
+    if line.starts_with(PDB_LOCALS_ERROR) {
+        return Err("pdb locals evaluation failed".into());
+    }
+    let Some(payload) = line.strip_prefix(PDB_LOCALS_REPLY) else { return Ok(None); };
+    // read_line_capped retains at most LINE_CAP bytes. A marked frame reaching
+    // that fence is incomplete/oversized, not a successful partial locals reply.
+    if line.len() >= LINE_CAP { return Err("pdb locals protocol: oversized reply".into()); }
+    let rows: Vec<[String; 3]> = serde_json::from_str(payload)
+        .map_err(|_| "pdb locals protocol: malformed JSON reply".to_string())?;
+    let mut truncated = rows.len() > 200;
+    let mut locals = Vec::new();
+    let mut running = 0usize;
+    for [name, kind, value] in rows.into_iter().take(200) {
+        let cost = name.len() + kind.len() + value.len() + 24;
+        if running + cost > LOCALS_JSON_CAP { truncated = true; break; }
+        running += cost;
+        locals.push(DebugLocal { name, kind, value });
+    }
+    Ok(Some((locals, truncated)))
+}
+
+fn receive_pdb_locals(
+    receiver: &BoundedRecv<String>,
+    cancel: &std::sync::atomic::AtomicBool,
+    tail: &mut VecDeque<String>,
+    deadline: Instant,
+) -> Result<(Vec<DebugLocal>, bool), String> {
+    loop {
+        match receiver.recv_sliced(deadline, cancel) {
+            RecvOutcome::Got(raw) => {
+                let line = raw.trim_start_matches("(Pdb) ").trim_end();
+                if line.is_empty() { continue; }
+                if let Some(reply) = parse_pdb_locals_reply(line)? { return Ok(reply); }
+                push_pdb_tail(tail, line.to_string());
+            }
+            RecvOutcome::TimedOut => return Err("pdb locals reply timed out".into()),
+            RecvOutcome::Disconnected => return Err("pdb locals protocol disconnected".into()),
+            RecvOutcome::Interrupted => return Err("pdb locals query cancelled by Stop".into()),
+        }
+    }
+}
 
 // pass #163 (wave-12 W12-06): truncate a String to at most `cap` BYTES, on a CHAR
 // BOUNDARY. A plain `truncate(cap)` panics when cap lands mid-codepoint, and pdb stderr
@@ -1248,21 +1251,8 @@ impl PdbSession {
         stdin.flush().map_err(|e| format!("pdb flush: {e}"))
     }
 
-    fn push_tail(&mut self, mut line: String) {
-        // pass #142 (W8-09): byte-capped as well as line-capped — sixty 2 MB lines were a
-        // 120 MB tail. The FRONT is dropped first (the newest traceback text wins).
-        while !self.stderr_tail.is_empty()
-            && (self.stderr_tail.len() >= PDB_TAIL_LINES
-                || self.stderr_tail.iter().map(|l| l.len() + 1).sum::<usize>() + line.len() + 1 > PDB_TAIL_BYTES)
-        {
-            self.stderr_tail.pop_front();
-        }
-        // pass #157 (wave-11 W11-L05): a single line larger than the whole tail budget
-        // used to be admitted whole after the front-drop — the cap was violated by the
-        // very line it should have bounded. Truncate it to the budget (char-boundary-safe,
-        // pass #163/W12-06 — a mid-codepoint byte truncate would panic and poison the mutex).
-        truncate_tail_bytes(&mut line, PDB_TAIL_BYTES);
-        self.stderr_tail.push_back(line);
+    fn push_tail(&mut self, line: String) {
+        push_pdb_tail(&mut self.stderr_tail, line);
     }
 
     /// Reads stderr lines until the next location line — a stop. Ok(None) = the stream
@@ -1270,7 +1260,7 @@ impl PdbSession {
     fn wait_location(&mut self, timeout: Duration) -> Result<Option<(u32, Option<String>)>, String> {
         let deadline = Instant::now() + timeout;
         loop {
-            match self.rx.recv_sliced(deadline, &INTERRUPT) {
+            match self.rx.recv_sliced(deadline, &self.cancel) {
                 RecvOutcome::Got(raw) => {
                     let line = raw.trim_end().to_string();
                     if let Some((n, func)) = parse_pdb_location(&line) {
@@ -1295,53 +1285,14 @@ impl PdbSession {
     /// and repr strings cut at 2000 chars each — so a frame with pathological values
     /// cannot serialize an unbounded line; the reader's line cap and the JSON cap here
     /// are the second and third fences.
-    fn query_locals(&mut self) -> (Vec<DebugLocal>, bool) {
-        // pass #156 (wave-11 W11-09): the [:200] slice moved INSIDE the comprehension's
-        // source — the old shape converted repr(v) for EVERY local, then sliced, so a
-        // frame with many members paid unbounded Python-side evaluation before any
-        // limit applied (the auditor measured 205 __repr__ calls for a 200-row result).
-        // repr(v) itself still fully evaluates per value — a pathological __repr__ is
-        // unbounded Python and cannot be capped from Rust; disclosed, not hidden.
-        const EXPR: &str = "__import__('json').dumps([[str(k), type(v).__name__, repr(v)[:2000]] for k, v in sorted(locals().items(), key=lambda i: str(i[0]))[:200]])";
-        if self.send(&format!("p {EXPR}")).is_err() {
-            return (Vec::new(), false);
+    fn query_locals(&mut self) -> Result<(Vec<DebugLocal>, bool), String> {
+        if self.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("pdb locals query cancelled by Stop".into());
         }
-        let deadline = Instant::now() + STEP_TIMEOUT;
-        let mut locals = Vec::new();
-        let mut truncated = false;
-        // pass #142 (W8-09): the running cost is incremental (the old loop re-summed
-        // every prior local per row), and the wrapper's own answer is pre-bounded
-        // (PdbSession::LOCALS_EXPR caps count and repr length at the source).
-        let mut running = 0usize;
-        loop {
-            match self.rx.recv_sliced(deadline, &INTERRUPT) {
-                RecvOutcome::Got(raw) => {
-                    let line = raw.trim_start_matches("(Pdb) ").trim_end().to_string();
-                    if line.is_empty() {
-                        continue;
-                    }
-                    if let Ok(rows) = serde_json::from_str::<Vec<Vec<String>>>(&line) {
-                        for row in rows {
-                            if row.len() != 3 {
-                                continue;
-                            }
-                            let cost = row[0].len() + row[1].len() + row[2].len() + 24;
-                            if running + cost > LOCALS_JSON_CAP {
-                                truncated = true;
-                                break;
-                            }
-                            running += cost;
-                            locals.push(DebugLocal { name: row[0].clone(), kind: row[1].clone(), value: row[2].clone() });
-                        }
-                        return (locals, truncated);
-                    }
-                    self.push_tail(line); // not the answer — keep for display
-                }
-                RecvOutcome::TimedOut => return (locals, true),
-                RecvOutcome::Disconnected => return (locals, false),
-                RecvOutcome::Interrupted => return (locals, false),
-            }
-        }
+        // Source row/value bounds still precede repr evaluation; a pathological
+        // __repr__ can run arbitrary Python, so the owned deadline/Stop remains live.
+        self.send(&pdb_locals_command()).map_err(|e| format!("pdb locals send failed: {e}"))?;
+        receive_pdb_locals(&self.rx, &self.cancel, &mut self.stderr_tail, Instant::now() + STEP_TIMEOUT)
     }
 
     fn read_output(&self) -> (String, bool) {
@@ -1368,7 +1319,8 @@ impl PdbSession {
         (String::from_utf8_lossy(&bytes[..bytes.len().min(OUTPUT_SNAPSHOT_CAP)]).into_owned(), truncated)
     }
 
-    fn snapshot(&mut self, line: Option<u32>, function: Option<String>) -> DebugSnapshot {
+    fn snapshot(&mut self, line: Option<u32>, function: Option<String>) -> Result<DebugSnapshot, String> {
+        let (locals, locals_truncated) = self.query_locals()?;
         let (mut output, output_truncated) = self.read_output();
         if !self.stderr_tail.is_empty() {
             let tail: String = self.stderr_tail.drain(..).collect::<Vec<_>>().join("\n");
@@ -1379,8 +1331,7 @@ impl PdbSession {
                 output.push_str(&tail);
             }
         }
-        let (locals, locals_truncated) = self.query_locals();
-        DebugSnapshot { line, function, locals, locals_truncated, output, output_truncated, exited: false, exit_code: None, overflow: false }
+        Ok(DebugSnapshot { line, function, locals, locals_truncated, output, output_truncated, exited: false, exit_code: None, overflow: false })
     }
 
     fn exited_snapshot(&mut self) -> DebugSnapshot {
@@ -1408,20 +1359,17 @@ impl PdbSession {
             "out" => "r", // pdb's return = finish the current frame
             _ => "c",
         };
-        if self.send(cmd).is_err() {
-            return Ok(self.exited_snapshot());
-        }
+        self.send(cmd)?;
         match self.wait_location(STEP_TIMEOUT)? {
-            Some((line, function)) => Ok(self.snapshot(Some(line), function)),
+            Some((line, function)) => self.snapshot(Some(line), function),
             None => Ok(self.exited_snapshot()), // the wrapper is gone — the program finished or quit
         }
     }
 }
 
 fn start_pdb(params: StartParams) -> Result<DebugSnapshot, String> {
-    // self-heal: one session at a time — an abandoned one is stopped first
-    stop_session();
-    INTERRUPT.store(false, std::sync::atomic::Ordering::SeqCst);
+    let cancel=params.guard.cancellation();
+    if cancel.load(std::sync::atomic::Ordering::SeqCst) { let _=std::fs::remove_dir_all(&params.dir);return Err("debug start was cancelled".into()); }
     let dir = params.dir.clone();
     let in_path = dir.join("stdin.txt");
     let out_path = dir.join("stdout.txt");
@@ -1439,26 +1387,24 @@ fn start_pdb(params: StartParams) -> Result<DebugSnapshot, String> {
         .stdout(Stdio::from(out_file))
         .stderr(Stdio::piped());
     // pass #142 (wave-8 W8-10): the same suspended → assign → resume order as the gdb lane.
-    #[cfg(all(windows, feature = "job-mem-cap"))]
+    #[cfg(windows)]
     let (mut child, attached) = match crate::cph::spawn_tracked_suspended(&mut cmd, None) {
         Ok(pair) => pair,
         Err(e) => return Err(cleanup(format!("spawn python: {e}"))),
     };
-    #[cfg(all(windows, feature = "job-mem-cap"))]
+    #[cfg(windows)]
     let job = params.job.or(attached);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0); // pass #144 (W8-L18): same group discipline as the gdb lane
     }
-    #[cfg(not(all(windows, feature = "job-mem-cap")))]
-    let mut child = match cmd.spawn() {
+    #[cfg(not(windows))]
+    let mut child = match crate::process::spawn(&mut cmd) {
         Ok(c) => c,
         Err(e) => return Err(cleanup(format!("spawn python: {e}"))),
     };
-    #[cfg(not(all(windows, feature = "job-mem-cap")))]
-    #[cfg(windows)]
-    let job = params.job.or_else(|| crate::cph::job::Job::track(&child));
+    child.cleanup_dir(dir.clone());
     let stderr = child.stderr.take().ok_or("python stderr")?;
     let stdin = child.stdin.take().ok_or("python stdin")?;
     let (tx, rx) = mpsc::channel();
@@ -1466,16 +1412,22 @@ fn start_pdb(params: StartParams) -> Result<DebugSnapshot, String> {
     let watcher_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     spawn_line_reader(stderr, tx, pending.clone(), watcher_stop.clone());
     let overflow = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    spawn_output_watcher(out_path.clone(), child.id(), overflow.clone(), watcher_stop.clone());
+    let engine_pid=child.id();
+    #[cfg(windows)]
+    let terminate:Box<dyn Fn()->bool+Send>={ let owned=job.clone(); Box::new(move ||owned.as_ref().is_some_and(|j|j.terminate())) };
+    #[cfg(not(windows))]
+    let terminate:Box<dyn Fn()->bool+Send>=Box::new(move ||crate::cph::kill_tree_reported(engine_pid));
+    spawn_output_watcher(out_path.clone(), engine_pid, overflow.clone(), watcher_stop.clone(),terminate);
     let mut s = PdbSession {
         child,
         stdin: Some(stdin),
         rx: BoundedRecv { rx, pending },
-        dir,
         out_path,
         stderr_tail: std::collections::VecDeque::new(),
         overflow,
         watcher_stop,
+        cancel:cancel.clone(),
+        shutdown_done:false,
         #[cfg(windows)]
         _job: job,
         _guard: params.guard,
@@ -1483,36 +1435,26 @@ fn start_pdb(params: StartParams) -> Result<DebugSnapshot, String> {
     // the initial stop: set_step parks on the draft's first executable line
     match s.wait_location(STEP_TIMEOUT)? {
         Some((line, function)) => {
-            let snap = s.snapshot(Some(line), function);
+            let snap = s.snapshot(Some(line), function)?;
             // pass #164 (W11-L08): the same publication-point re-check as the gdb lane.
             // The pdb lane has no stop_inner (that is the gdb engine's helper): the
             // polite quit + the tree kill inline, exactly what stop_session does.
-            if INTERRUPT.load(std::sync::atomic::Ordering::SeqCst) {
+            if cancel.load(std::sync::atomic::Ordering::SeqCst) {
                 if let Some(stdin) = s.stdin.as_mut() {
                     let _ = writeln!(stdin, "q");
                     let _ = stdin.flush();
                 }
-                let pid = s.child.id();
-                let _ = s.child.kill();
-                let _ = s.child.wait();
-                if pid != 0 {
-                    crate::cph::kill_tree(pid);
-                }
+                s.shutdown()?;
                 return Err("the session was stopped during startup".into());
             }
             let mut slot = SESSION.lock().map_err(|_| "debug session lock poisoned")?;
             // SW-N1 (the wave-16 adjudication): the same re-check as the gdb lane.
-            if INTERRUPT.load(std::sync::atomic::Ordering::SeqCst) {
+            if cancel.load(std::sync::atomic::Ordering::SeqCst) {
                 if let Some(stdin) = s.stdin.as_mut() {
                     let _ = writeln!(stdin, "q");
                     let _ = stdin.flush();
                 }
-                let pid = s.child.id();
-                let _ = s.child.kill();
-                let _ = s.child.wait();
-                if pid != 0 {
-                    crate::cph::kill_tree(pid);
-                }
+                s.shutdown()?;
                 return Err("the session was stopped during startup".into());
             }
             *slot = Some(Engine::Pdb(s));
@@ -1536,6 +1478,121 @@ fn start_pdb(params: StartParams) -> Result<DebugSnapshot, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queued_step_rejects_replacement_before_any_engine_action() {
+        // The worker is held before production admission while A is replaced by B.
+        let slot=std::sync::Arc::new(Mutex::new(Some(("A",0))));
+        let barrier=std::sync::Arc::new(std::sync::Barrier::new(2));
+        let worker_slot=slot.clone(); let worker_barrier=barrier.clone();
+        let worker=std::thread::spawn(move || {
+            worker_barrier.wait();
+            with_step_session(&worker_slot,Some("A"),|s,id|Some(s.0)==id,|s|{s.1+=1;Ok(())})
+        });
+        *slot.lock().unwrap()=Some(("B",0));
+        barrier.wait();
+        assert!(worker.join().unwrap().unwrap_err().contains("stale"));
+        assert_eq!(*slot.lock().unwrap(),Some(("B",0)));
+        with_step_session(&slot,Some("B"),|s,id|Some(s.0)==id,|s|{s.1+=1;Ok(())}).unwrap();
+        assert_eq!(*slot.lock().unwrap(),Some(("B",1)));
+        assert!(with_step_session(&slot,None,|s,id|Some(s.0)==id,|_|Ok(())).is_err());
+    }
+
+    fn pdb_test_receiver(lines: &[String]) -> BoundedRecv<String> {
+        let (tx, rx) = mpsc::channel();
+        for line in lines { tx.send(line.clone()).unwrap(); }
+        BoundedRecv { rx, pending: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(lines.len())) }
+    }
+
+    #[test]
+    fn pdb_locals_frames_preserve_quotes_unicode_and_ordinary_logs() {
+        let payload = serde_json::to_string(&vec![
+            ["quoted", "str", "both ' and \" quotes"],
+            ["text", "str", "héllo😀"],
+        ]).unwrap();
+        let receiver = pdb_test_receiver(&[
+            "ordinary program stderr".into(),
+            "[[\"JSON-looking\",\"program\",\"log\"]]".into(),
+            format!("(Pdb) {PDB_LOCALS_REPLY}{payload}"),
+        ]);
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let mut tail = VecDeque::new();
+        let (locals, truncated) = receive_pdb_locals(&receiver, &cancel, &mut tail, Instant::now() + Duration::from_secs(1)).unwrap();
+        assert!(!truncated); assert_eq!(locals.len(), 2);
+        assert_eq!(locals[0].value, "both ' and \" quotes"); assert_eq!(locals[1].value, "héllo😀");
+        assert_eq!(tail.len(), 2); assert_eq!(tail[0], "ordinary program stderr");
+        assert!(tail[1].contains("JSON-looking"));
+        let command = pdb_locals_command();
+        assert!(command.starts_with("!exec(")); assert!(command.contains(PDB_LOCALS_REPLY));
+        assert!(command.contains(PDB_LOCALS_ERROR)); assert!(command.contains("repr(v)[:2000]"));
+        assert!(command.contains("[:200]"));
+    }
+
+    #[test]
+    fn pdb_locals_malformed_oversized_and_evaluation_errors_fail_promptly() {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        for (line, expected) in [
+            (format!("{PDB_LOCALS_REPLY}[broken"), "malformed JSON"),
+            (format!("{PDB_LOCALS_REPLY}[[\"only\",\"two\"]]"), "malformed JSON"),
+            (format!("{PDB_LOCALS_REPLY}{}", "x".repeat(LINE_CAP)), "oversized reply"),
+            (format!("{PDB_LOCALS_ERROR}evaluation failed"), "evaluation failed"),
+        ] {
+            let receiver = pdb_test_receiver(&[line]);
+            let mut tail = VecDeque::new(); let started = Instant::now();
+            let error = receive_pdb_locals(&receiver, &cancel, &mut tail, Instant::now() + STEP_TIMEOUT).err().expect("marked bad reply is an error");
+            assert!(error.contains(expected), "{error}"); assert!(started.elapsed() < Duration::from_secs(1));
+            assert!(tail.is_empty(), "malformed protocol is not displayed as a program log");
+        }
+        let many = vec![["n", "int", "7"]; 201];
+        let (locals, truncated) = parse_pdb_locals_reply(&format!("{PDB_LOCALS_REPLY}{}", serde_json::to_string(&many).unwrap())).unwrap().unwrap();
+        assert!(truncated); assert_eq!(locals.len(), 200);
+        let value = "v".repeat(2000); let wide = vec![["n", "str", value.as_str()]; 64];
+        let (locals, truncated) = parse_pdb_locals_reply(&format!("{PDB_LOCALS_REPLY}{}", serde_json::to_string(&wide).unwrap())).unwrap().unwrap();
+        assert!(truncated); assert!(locals.iter().map(|v|v.name.len()+v.kind.len()+v.value.len()+24).sum::<usize>() <= LOCALS_JSON_CAP);
+    }
+
+    #[test]
+    fn pdb_locals_disconnect_timeout_and_stop_are_distinct_errors() {
+        let mut tail = VecDeque::new();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let disconnected = pdb_test_receiver(&[]);
+        assert!(receive_pdb_locals(&disconnected, &cancel, &mut tail, Instant::now() + STEP_TIMEOUT).err().unwrap().contains("disconnected"));
+        let (_tx, rx) = mpsc::channel();
+        let pending = BoundedRecv { rx, pending: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)) };
+        assert!(receive_pdb_locals(&pending, &cancel, &mut tail, Instant::now()).err().unwrap().contains("timed out"));
+        cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(receive_pdb_locals(&pending, &cancel, &mut tail, Instant::now() + STEP_TIMEOUT).err().unwrap().contains("cancelled by Stop"));
+    }
+
+    #[test]
+    fn unicode_tail_and_nonzero_mi_exits_are_preserved() {
+        for text in ["é","ok😀","界","ascii"] { assert_eq!(decode_output(text.as_bytes(),false),text); }
+        assert_eq!(decode_output(&[b'x',0xf0,0x9f],true),"x");
+        assert_eq!(mi_exit("reason=\"exited\",exit-code=\"017\""),(true,Some(15)));
+        assert_eq!(mi_exit("reason=\"exited\",exit-code=\"bad\""),(true,None));
+        assert_eq!(mi_exit("reason=\"breakpoint-hit\""),(false,None));
+    }
+    #[test]
+    fn later_batch_failure_never_returns_a_stale_success() {
+        for error in ["injected timeout", "injected interruption", "injected overflow"] {
+        let mut calls=0;
+        let result=collect_steps(3,|| {calls+=1;if calls==2 {return Err(error.into());}
+            Ok(DebugSnapshot {line:Some(1),function:None,locals:Vec::new(),locals_truncated:false,output:String::new(),output_truncated:false,exited:false,exit_code:None,overflow:false})});
+        assert_eq!(result.err().as_deref(),Some(error));assert_eq!(calls,2);
+        }
+        let mut calls = 0;
+        let terminal = collect_steps(20, || { calls += 1; Ok(DebugSnapshot {line:None,function:None,locals:Vec::new(),locals_truncated:false,output:String::new(),output_truncated:false,exited:true,exit_code:Some(0),overflow:false}) }).unwrap();
+        assert!(terminal.exited); assert_eq!(calls, 1);
+    }
+    #[test]
+    fn receiver_observes_only_its_own_cancellation_token() {
+        let (_tx,rx)=mpsc::channel::<()>();
+        let receiver=BoundedRecv {rx,pending:std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0))};
+        let owner=std::sync::atomic::AtomicBool::new(false);
+        assert!(matches!(receiver.recv_sliced(Instant::now(),&owner),RecvOutcome::TimedOut));
+        owner.store(true,std::sync::atomic::Ordering::SeqCst);
+        assert!(matches!(receiver.recv_sliced(Instant::now()+STEP_TIMEOUT,&owner),RecvOutcome::Interrupted));
+    }
 
     #[test]
     fn truncate_tail_bytes_never_splits_a_codepoint() {
@@ -1613,17 +1670,15 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let out = dir.join("stdout.txt");
         std::fs::write(&out, "").unwrap();
-        let mut child = crate::cph::new_cmd("cmd")
-            .args(["/c", "ping", "-n", "60", "127.0.0.1"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("the sacrificial engine spawns");
+        let mut command=crate::cph::new_cmd("cmd");
+        command.args(["/c","ping","-n","60","127.0.0.1"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        let (mut child,job)=crate::cph::spawn_tracked_suspended(&mut command,None).expect("the sacrificial engine spawns in an owned Job");
+        let job=job.expect("owned test tree Job");
         let pid = child.id();
         let overflow = std::sync::Arc::new(AtomicBool::new(false));
         let shutdown = std::sync::Arc::new(AtomicBool::new(false));
-        spawn_output_watcher(out.clone(), pid, overflow.clone(), shutdown.clone());
+        let watched_job=job.clone();
+        spawn_output_watcher(out.clone(), pid, overflow.clone(), shutdown.clone(),Box::new(move ||watched_job.terminate()));
         // grow the watched file past the 32 MiB cap — the watcher's next poll kills
         let mut f = std::fs::OpenOptions::new().append(true).open(&out).unwrap();
         let chunk = vec![b'x'; 1024 * 1024];
@@ -1642,6 +1697,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         shutdown.store(true, Ordering::SeqCst);
+        let _=job.terminate(); drop(job);
         let _ = child.kill();
         let _ = child.wait();
         let _ = std::fs::remove_dir_all(&dir);
@@ -1664,17 +1720,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let out = dir.join("stdout.txt");
-        let mut child = crate::cph::new_cmd("cmd")
-            .args(["/c", "ping", "-n", "60", "127.0.0.1"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("the sacrificial engine spawns");
+        let mut command=crate::cph::new_cmd("cmd");
+        command.args(["/c","ping","-n","60","127.0.0.1"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        let (mut child,job)=crate::cph::spawn_tracked_suspended(&mut command,None).expect("the sacrificial engine spawns in an owned Job");
+        let job=job.expect("owned test tree Job");
         let pid = child.id();
         let overflow = std::sync::Arc::new(AtomicBool::new(false));
         let shutdown = std::sync::Arc::new(AtomicBool::new(false));
-        spawn_output_watcher(out.clone(), pid, overflow.clone(), shutdown.clone());
+        let watched_job=job.clone();
+        spawn_output_watcher(out.clone(), pid, overflow.clone(), shutdown.clone(),Box::new(move ||watched_job.terminate()));
         // the file does not exist yet — two-plus watcher ticks ride out the gap
         assert!(!out.exists());
         std::thread::sleep(Duration::from_millis(1200));
@@ -1697,6 +1751,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         shutdown.store(true, Ordering::SeqCst);
+        let _=job.terminate(); drop(job);
         let _ = child.kill();
         let _ = child.wait();
         let _ = std::fs::remove_dir_all(&dir);
@@ -1717,19 +1772,18 @@ mod tests {
         std::fs::write(&compiler, b"not a real compiler").unwrap();
         let sibling = dir.join("gdb.exe");
         std::fs::write(&sibling, b"not a real gdb").unwrap();
-        let compiler_str = compiler.to_string_lossy().to_string();
         let sibling_str = sibling.to_string_lossy().to_string();
         let asked: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());
         let count = |p: &str| {
             asked.borrow_mut().push(p.to_string());
             true
         };
-        let _ = find_gdb(&compiler_str, true, &count);
+        let _ = find_gdb_from_candidates(vec![(sibling.clone(),true)], true, &count, &|_|None);
         assert!(
             !asked.borrow().iter().any(|p| p == &sibling_str),
             "a trusted compiler's sibling is auto-trusted — consent is never consulted"
         );
-        let _ = find_gdb(&compiler_str, false, &count);
+        let _ = find_gdb_from_candidates(vec![(sibling.clone(),true)], false, &count, &|_|None);
         assert!(
             asked.borrow().iter().any(|p| p == &sibling_str),
             "the sibling of an untrusted compiler rides the consent gate"

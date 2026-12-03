@@ -113,11 +113,11 @@ export function renderSettings(host: HTMLElement, prefs: Preferences, onChange: 
     const state = host.querySelector<HTMLElement>(`[data-tc-state="${l.key}"]`);
     let detected: CphToolchain | undefined;
     const paint = () => {
-      if (toolchainOverride(l.key)) { if (state) state.textContent = text("settings.tcManual"); return; }
+      if (toolchainOverride(l.key)) { if (state) state.textContent = t("settings.tcManual"); return; }
       if (detected) {
-        if (state) state.textContent = text("settings.tcAutoDetected", { path: detected.binary });
+        if (state) state.textContent = t("settings.tcAutoDetected", { path: detected.binary });
         input.placeholder = detected.binary;
-      } else if (state) state.textContent = text("settings.tcNoneDetected");
+      } else if (state) state.textContent = t("settings.tcNoneDetected");
     };
     paint();
     input.onchange = () => { setToolchainOverride(l.key, input.value); paint(); };

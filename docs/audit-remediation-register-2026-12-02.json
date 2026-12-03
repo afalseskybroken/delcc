@@ -1,0 +1,2007 @@
+{
+  "schemaVersion": 1,
+  "kind": "unsigned-public-remediation-register",
+  "date": "2026-12-02",
+  "auditedBaseCommit": "ad564ead98f01d672d030f66b01ded327d744a75",
+  "applicationVersion": "0.3.61-alpha",
+  "entryFieldSemantics": {
+    "body": "Original acceptance and fix vector, preserved verbatim as an obligation; imperative acceptance wording is not a claim that the criterion was met.",
+    "implementation": "The earlier implementation/adjudication state plus open followups from the post-fix review. Scoped passes do not establish global closure.",
+    "effort": "Original planning estimate for one familiar maintainer including targeted checks and excluding external waits; not measured labor.",
+    "originalAuditEvidenceClassification": "Attributed original-audit classification, not a new reproduction claim."
+  },
+  "counts": {
+    "total": 95,
+    "fixes": 63,
+    "hardening": 2,
+    "verification": 29,
+    "maintenance": 1,
+    "originalEntriesWithPostFixFollowups": 10
+  },
+  "originalRegisterIntegrity": {
+    "sha256": "4b0410804274ea0f6ec488b4442a669da5b938158e3ce40e0859814f5cf38fa3",
+    "bodiesPreservedVerbatim": true,
+    "bodyWordCountRange": {
+      "minimum": 68,
+      "maximum": 91
+    }
+  },
+  "publicDocuments": {
+    "pathBase": "repository-root",
+    "postFixAudit": "docs/POST-FIX-AUDIT-2026-12-02.md",
+    "postFixAuditVietnamese": "docs/POST-FIX-AUDIT-2026-12-02.vi.md",
+    "implementationLedger": "AUDIT-FIXES.md",
+    "evidenceSummary": "docs/audit-evidence-2026-12-02.json"
+  },
+  "limits": [
+    "This unsigned register is a public planning and adjudication record, not an independent certification.",
+    "All 95 original IDs remain present; new PF and PUB identifiers are separate followups, not silently substituted original entries.",
+    "Original verification branches retain their explicit uncertainty even where newer scoped evidence exists.",
+    "No final publication commit, hosted CI result, signing proof or complete real WebView/race proof is asserted."
+  ],
+  "entries": [
+    {
+      "id": "FX-A01",
+      "originalFinding": "A01",
+      "owner": "native",
+      "kind": "fix",
+      "severity": "high",
+      "difficulty": "medium",
+      "effort": "8–16h",
+      "vector": "job-owned-cancellation",
+      "title": "GDB startup cancellation ownership",
+      "body": "Allocate a cancellation owner for the incoming request before any awaited preparation, and keep outgoing-engine teardown from signalling that owner. Carry it through compile, handshake and publication instead of clearing or reusing a process-wide flag. Stop must cancel the pending owner even while SESSION is empty; teardown must still terminate the outgoing tree. Close with the extracted regression and a real C++ GDB startup, plus barrier-controlled Stops during teardown, compilation, handshake and publication that prevent late sessions and release all owned resources.",
+      "bodyWordCount": 82,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass; PF04 consent cancellation open",
+        "currentState": "partial-implementation-with-open-post-fix-followups",
+        "openFollowups": [
+          "PF04"
+        ],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A02a",
+      "originalFinding": "A02",
+      "owner": "native",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "medium",
+      "effort": "4–8h",
+      "vector": "atomic-publication",
+      "title": "Atomic DPAPI blob publication",
+      "body": "Replace secure.rs:127's destination-truncating write with a uniquely named, create_new temporary file in the same secure directory. Write the complete encrypted blob, sync it, close its handle, and publish using a Windows replacement primitive whose existing-destination behavior is explicitly tested. Share the operation lock with deletion and remove abandoned temporary files on failure. Close with injected encryption/write/sync/replacement failures and crash checkpoints proving the previously readable blob survives until successful publication, with the next read yielding a complete old or new value.",
+      "bodyWordCount": 80,
+      "originalAuditEvidenceClassification": "confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A02b",
+      "originalFinding": "A02",
+      "owner": "native",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "2–4h",
+      "vector": "linearized-store-operations",
+      "title": "Delete and put concurrency",
+      "body": "Remove the exists-before-remove check at secure.rs:163–164. Attempt removal directly, treat NotFound as success, and return other filesystem failures explicitly. Serialize put publication and delete through the same secure-store operation mutex so their ordering has a documented linearization point; avoid independently locking just the precheck. Close with barrier-controlled delete/delete and put/delete tests covering both orders, missing files and permission failures. Sequential deletion of an already absent file already succeeds, so the regression must exercise concurrency rather than merely repeat that existing behavior.",
+      "bodyWordCount": 81,
+      "originalAuditEvidenceClassification": "conditional",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A03",
+      "originalFinding": "A03",
+      "owner": "native",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "low",
+      "effort": "2–4h",
+      "vector": "candidate-fallback",
+      "title": "Alternate executable candidate fallback",
+      "body": "Replace the loop-wide resolve_in_path(bin)? at cph.rs:796 with a missing-candidate continue. Preserve resolution pinning, successful-version requirements and the bounded probe for each candidate that actually exists. Factor resolution/probing behind test callbacks or isolated fixtures so tests do not mutate global PATH or execute installed tools. Close with cases where only clang++ exists, only python exists, the primary probe fails, and every candidate is absent; assert the supported fallback is attempted and returned, while unrelated languages remain rejected.",
+      "bodyWordCount": 76,
+      "originalAuditEvidenceClassification": "confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A04",
+      "originalFinding": "A04",
+      "owner": "native",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "1–2h",
+      "vector": "spawn-error-contract",
+      "title": "Missing session directory error",
+      "body": "Populate result.spawn_err before the missing-directory return at cph.rs:1768–1770, using a stable diagnostic identifying the missing session directory. Keep the run refused and route the failure through run_one's existing spawn-error handling. Add an owned-directory fixture removed immediately before capture, plus the existing no-cwd shape, and assert neither path launches user code. Close when the response contains the specific host preparation failure, capture_failed is true, and the result no longer resembles an unexplained runtime error from the submitted program.",
+      "bodyWordCount": 77,
+      "originalAuditEvidenceClassification": "confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A12",
+      "originalFinding": "A12",
+      "owner": "native",
+      "kind": "fix",
+      "severity": "high",
+      "difficulty": "medium",
+      "effort": "8–16h",
+      "vector": "framed-PDB-JSON",
+      "title": "PDB locals JSON protocol",
+      "body": "Change the locals command to write the JSON array directly to the dedicated protocol stderr, for example through an explicit print/write operation, rather than PDB's p command that wraps its string result in Python repr. Preserve row, value, line and total-byte caps, and make malformed protocol replies explicit failures instead of silently waiting for the full query timeout. Close with real supported Python sessions containing numeric, quoted and Unicode locals: startup and each step must return promptly with parsed values, plus bounded malformed/oversized-reply regressions.",
+      "bodyWordCount": 84,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass; PF03 protocol and PF07 budget open",
+        "currentState": "partial-implementation-with-open-post-fix-followups",
+        "openFollowups": [
+          "PF03",
+          "PF07"
+        ],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A13",
+      "originalFinding": "A13",
+      "owner": "native",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "2–4h",
+      "vector": "UTF8-boundaries",
+      "title": "GDB trailing Unicode output",
+      "body": "Correct debug.rs:736–744 so a complete read does not discard trailing UTF-8 continuation bytes. Decode complete buffers unchanged with the established lossy policy; apply boundary repair only when the byte cap genuinely cuts a character. Prefer one shared, tested decoding helper where both debugger lanes need identical semantics. Close with the existing é/emoji reproductions, complete two-, three- and four-byte endings, cuts at every byte near the 64 KiB boundary, and genuinely invalid UTF-8; assert exact retained text and truthful truncation flags.",
+      "bodyWordCount": 80,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A14a",
+      "originalFinding": "A14",
+      "owner": "native",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "low",
+      "effort": "2–4h",
+      "vector": "PDB-error-propagation",
+      "title": "Python batch error propagation",
+      "body": "Make the PDB branch at debug.rs:1101 propagate a later step error instead of converting it to the last successful snapshot. Preserve the already-correct GDB propagation and the rule that Continue executes once regardless of the requested batch size. Add a scripted engine fixture whose first step succeeds and second step returns timeout, interruption or overflow. Close when each batch returns the actual error, no stale exited:false frame is reported as successful, and genuine normal exits still stop batching with the final exit snapshot.",
+      "bodyWordCount": 83,
+      "originalAuditEvidenceClassification": "confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A14b",
+      "originalFinding": "A14",
+      "owner": "native",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "medium",
+      "effort": "4–8h",
+      "vector": "pending-start-cancellation",
+      "title": "Python early Stop ownership",
+      "body": "Replace the unconditional reset after stop_session at debug.rs:1423–1424 with the request-owned cancellation protocol in FX-A01/FX-A22. Register the incoming owner before preparation; outgoing teardown may signal its own owner only, and no later reset may erase a Stop. Check cancellation before spawning Python and again under the publication lock. Close with deterministic barriers around teardown, preparation, spawn and publication: Stop must prevent or terminate that request, release its JobGuard and directory, and leave the next independent start usable.",
+      "bodyWordCount": 77,
+      "originalAuditEvidenceClassification": "conditional",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A22",
+      "originalFinding": "A22",
+      "owner": "native",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "medium",
+      "effort": "6–12h",
+      "vector": "cancellable-start-contract",
+      "title": "Backend contract for cancellable pending debug",
+      "body": "Give debug_start a cancellation owner before preparation begins, identified consistently through compile, engine startup and publication. Make the existing stop commands cancel that pending owner even when SESSION is still empty, and prevent a late successful response from resurrecting cancelled work. Keep this backend contract shared with A01/A14 rather than layering another global reset. Close with held-preparation and publication-barrier tests showing bounded cancellation, released JobGuard and directory ownership, and a usable subsequent start. Frontend Stop availability and disposal wiring remain the frontend-owned portion of A22.",
+      "bodyWordCount": 85,
+      "originalAuditEvidenceClassification": "confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass; PF04 consent and PF05 step owner open",
+        "currentState": "partial-implementation-with-open-post-fix-followups",
+        "openFollowups": [
+          "PF04",
+          "PF05"
+        ],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A26a",
+      "originalFinding": "A26",
+      "owner": "native",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "low",
+      "effort": "3–6h",
+      "vector": "portable-return-contract",
+      "title": "Non-Windows kill result type",
+      "body": "Return the actual success/failure boolean from the non-Windows kill command branch at cph.rs:79–84, including a false result on launch or unsuccessful status. Preserve process-group addressing and incorporate the bounded termination behavior from A32 rather than leaving an unbounded status call. Close the immediate type defect with the exact selected-body metadata probe, then add a build-only Linux/macOS check with declared desktop prerequisites. Claim platform support only after the full target check completes; the standalone probe alone proves the corrected return contract.",
+      "bodyWordCount": 80,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented; Windows checks pass; Unix build unexecuted",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A26b",
+      "originalFinding": "A26",
+      "owner": "native",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "medium",
+      "effort": "6–12h",
+      "vector": "feature-cfg-coherence",
+      "title": "Windows feature dependency coherence",
+      "body": "Make the direct Windows API dependency available to always-built Windows code, and keep Job tracking available wherever debugger fields and cleanup require it. Gate optional memory-limit enforcement consistently instead of removing the entire job module while Windows-only consumers still reference it. Update feature declarations, imports and fallback construction together. Close with default, no-default-features, and each advertised individual-feature build after RC.EXE is correctly provisioned. The previous no-default-features attempt stopped in resource compilation, so retain that result as blocked until application typechecking actually runs.",
+      "bodyWordCount": 82,
+      "originalAuditEvidenceClassification": "confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A27a",
+      "originalFinding": "A27",
+      "owner": "native",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "2–4h",
+      "vector": "canonical-path-scope",
+      "title": "Canonical API path boundary",
+      "body": "Construct the request URL once, reject parse failures, and admit its canonical path only when it equals /api/v3 or begins /api/v3/. Send that same validated URL rather than reconstructing a second string. Retain the fixed HTTPS judge origin and normal query behavior. Close with table-driven encoded-dot, mixed-separator, sibling-prefix and valid nested-path cases, including /api/v30 and /api/v3extra. Tests must show refusal before transport invocation; this repairs a same-origin path-scope gap and does not retroactively establish cross-origin SSRF.",
+      "bodyWordCount": 76,
+      "originalAuditEvidenceClassification": "confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A27b",
+      "originalFinding": "A27",
+      "owner": "native",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "medium",
+      "effort": "4–8h",
+      "vector": "explicit-IPv6-prefix-policy",
+      "title": "IPv6 classifier adjudication",
+      "body": "Replace the overbroad compatibility predicate with explicit intended prefix classifications, including mapped, compatible, translated, NAT64 and 6to4 forms where an embedded IPv4 address is defined. Route those embedded values through the existing IPv4 gate and state the policy for other special-purpose ranges. Close with exact expanded-segment tests for both disputed ::ffff examples, private/public embedded values and adjacent prefixes, and correct both historical explanations. Treat translator reachability as a separate optional network investigation; pure classifier closure must not be labeled an SSRF exploit reproduction.",
+      "bodyWordCount": 83,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A27c",
+      "originalFinding": "A27",
+      "owner": "native",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "medium",
+      "effort": "6–12h",
+      "vector": "whole-operation-DNS-deadline",
+      "title": "DNS deadline and worker ownership",
+      "body": "Start a whole-operation deadline before asset resolution and carry the remaining budget through redirects, connection and body reads. Wrap existing blocking DNS behind a bounded semaphore, retaining its permit inside the worker until the OS lookup actually finishes; a timed-out JoinHandle does not cancel that work. Return a distinct resolution timeout and avoid publishing an expired result into the client cache. Close with an injected held resolver proving timely rejection, bounded outstanding workers, no late cache publication, and unchanged all-address validation and connection pinning.",
+      "bodyWordCount": 84,
+      "originalAuditEvidenceClassification": "conditional",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass; PF08 late cache publication open",
+        "currentState": "partial-implementation-with-open-post-fix-followups",
+        "openFollowups": [
+          "PF08"
+        ],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A32a",
+      "originalFinding": "A32",
+      "owner": "native",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "high",
+      "effort": "16–32h",
+      "vector": "owned-handle-termination",
+      "title": "Bounded process termination and reaping",
+      "body": "Centralize termination around owned process/Job handles, record peak memory before closing the Job, and trigger that fallback before waiting. Replace unchecked kill-then-wait calls with deadline-based try_wait/reaping; bound any external taskkill fallback itself and surface termination-unverified errors when control fails. Retain cleanup ownership through a bounded reaper instead of abandoning active children. Close with injected kill refusal, hung taskkill and suspended-child fixtures across capture, probe and debugger teardown, verifying deadlines, released job slots and descendant cleanup without claiming every observed host denial was an application failure.",
+      "bodyWordCount": 85,
+      "originalAuditEvidenceClassification": "conditional",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass; PF06 exit cleanup follow-up open",
+        "currentState": "partial-implementation-with-open-post-fix-followups",
+        "openFollowups": [
+          "PF06"
+        ],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A32b",
+      "originalFinding": "A32",
+      "owner": "native",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "medium",
+      "effort": "4–8h",
+      "vector": "hermetic-process-tests",
+      "title": "Hermetic native process tests",
+      "body": "Refactor debug.rs:1708–1737 to inject candidate discovery and probe callbacks, preventing the provenance test from falling through to installed PATH debuggers. Keep separate integration tests for real process probing, with unique owned fixtures, outer deadlines and verified descendant cleanup. Exercise cph.rs:629 termination through injected success, refusal and timeout outcomes so deadline assertions do not require a cooperating taskkill. Close when unit tests are deterministic under empty, duplicate and hostile PATH values, and process-test failures terminate cleanly while retaining the original tree-death assertions.",
+      "bodyWordCount": 81,
+      "originalAuditEvidenceClassification": "confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-native-go-flags",
+      "originalFinding": "open questions; cph.rs:2089–2090",
+      "owner": "native",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "low",
+      "effort": "2–4h",
+      "vector": "Go-CLI-fixture",
+      "title": "Adjudicate Go debug argument order",
+      "body": "Adjudicate cph.rs:2089–2090 using an argument-recorder fixture and an installed supported Go toolchain, with downloads disabled and a tiny dependency-free program. Compare the current go -gcflags … build ordering against build-subcommand flag placement; preserve stdout, stderr, exit status and the actual argument vector. If confirmed, move build ahead of its flags and add the fixture as a regression before exercising debugger startup separately. Close this branch with a recorded CLI result or an explicit unavailable-toolchain limitation; the estimate covers adjudication, not a presumed exploit or full debugger repair.",
+      "bodyWordCount": 87,
+      "originalAuditEvidenceClassification": "unverified",
+      "implementation": {
+        "ledgerState": "argv corrected/unit pass; real Go unavailable",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-native-gdb-exit",
+      "originalFinding": "open questions; debug.rs:754–807",
+      "owner": "native",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "3–6h",
+      "vector": "MI-terminal-records",
+      "title": "Adjudicate nonzero GDB exits",
+      "body": "Run an owned program returning nonzero under a supported GDB and retain its actual MI stop record before changing debug.rs:754–807. Confirm whether reason=exited and its exit-code follow the suspected path into live-frame handling. If so, parse terminal reasons structurally, decode the documented code representation and skip frame/locals queries after exit; lock that record into a fixture test. Close with an observed terminal snapshot carrying the correct code and released session ownership. The current evidence proves a source omission, not a completed GDB integration reproduction.",
+      "bodyWordCount": 84,
+      "originalAuditEvidenceClassification": "unverified",
+      "implementation": {
+        "ledgerState": "functionally fixed; real GDB exit7+owner release pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-native-drop",
+      "originalFinding": "open questions; A32",
+      "owner": "native",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "4–8h",
+      "vector": "teardown-fault-injection",
+      "title": "Adjudicate debugger directory cleanup ordering",
+      "body": "Fault-inject startup and step failures while an owned inferior holds stdout.txt, then observe debug.rs:486–493 and 1133–1140 through Job closure and directory removal. Establish whether a residual directory actually survives after bounded process termination; retain handle and cleanup-error diagnostics. If confirmed, route teardown through the A32 owner and remove temporary files after the inferior tree releases them, with bounded retry ownership. Close with a reproducible leak plus regression, or a documented negative result. This estimate covers adjudication; the source ordering alone does not establish an observed leak.",
+      "bodyWordCount": 86,
+      "originalAuditEvidenceClassification": "unverified",
+      "implementation": {
+        "ledgerState": "mitigation implemented; historical leak reproduction open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-native-sandbox-negative",
+      "originalFinding": "W17-4/W17-6/W17-12",
+      "owner": "native",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "6–12h",
+      "vector": "MIC-negative-integration",
+      "title": "Verify LOW-child versus Medium-target enforcement",
+      "body": "Add an isolated helper using restrict.rs's production self-restriction path; never lower the shared test runner's token. Verify LOW token integrity, successful writing inside its LOW corner, and denied writing to an owned Medium-labeled target that an unrestricted control helper can write. Read labels through native APIs rather than localized icacls output, and bound helper cleanup. Close with retained token/label preconditions and both write outcomes on supported Windows. This adjudicates the missing negative test; existing label presence, normal-user compile/debug and absent network-jail disclosures remain distinct.",
+      "bodyWordCount": 84,
+      "originalAuditEvidenceClassification": "unverified",
+      "implementation": {
+        "ledgerState": "strict behavior pass in approved context; native SACL readback open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-native-test-host",
+      "originalFinding": "A32; W17-14",
+      "owner": "native",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "4–8h",
+      "vector": "host-process-control-diagnostics",
+      "title": "Adjudicate failed or stalled native gates",
+      "body": "Preserve the 44-OK/two-failed/two-interrupted native result and taskkill exit-1 diagnostics. On a supported runner, compare termination through the creator's existing Child handle with PID-based taskkill under the same token, retaining error codes and an outer cleanup owner. Do not change assertions merely to make this host green. Close with an identified host restriction or reproducible application defect, explicit pass/fail/skip accounting, and verified fixture cleanup. Default compilation and clippy already pass; they do not adjudicate these process-control failures or complete the interrupted suite.",
+      "bodyWordCount": 81,
+      "originalAuditEvidenceClassification": "unverified",
+      "implementation": {
+        "ledgerState": "current suite passes; original host cause unresolved",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-native-integration",
+      "originalFinding": "native coverage limits",
+      "owner": "native",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "high",
+      "effort": "12–24h",
+      "vector": "native-contract-integration",
+      "title": "Verify real native end-to-end contracts",
+      "body": "After dependent fixes, exercise real Tauri IPC/WebView2, supported GDB/PDB startup and stepping, DPAPI failure recovery, cancellation and restricted execution using tiny owned fixtures. Keep judge/network activity mocked or explicitly outside this local validation, and record toolchain versions, feature selection, bounded durations and cleanup results. Include Windows default features plus the platform/build matrix where prerequisites exist. Close with evidence for each claimed contract and explicit unavailable cases; parser tests and extracted probes remain useful but cannot stand in for a full native session. The estimate covers verification work, excluding external setup waits.",
+      "bodyWordCount": 91,
+      "originalAuditEvidenceClassification": "unverified",
+      "implementation": {
+        "ledgerState": "real GDB/PDB pass; Tauri/WebView and race matrix open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A05a",
+      "originalFinding": "A05",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "1–2h",
+      "vector": "localization-contract",
+      "title": "Remove double escaping in localized HTML",
+      "body": "Pass raw problem names into the HTML translation helper and let that helper escape interpolation once. Remove the premature `esc(problem.name)` in the solve confirmation without weakening the helper's escaping contract. Add a focused rendering fixture with ampersands, angle brackets, quotes, Unicode, and literal entity text; verify the visible name matches the original while markup stays inert. Close when confirmation output contains neither doubled entities nor interpreted user markup.",
+      "bodyWordCount": 68,
+      "originalAuditEvidenceClassification": "confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A05b",
+      "originalFinding": "A05",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "2–4h",
+      "vector": "text-sink-contract",
+      "title": "Use raw translations for text sinks",
+      "body": "Replace HTML-oriented translation results at `textContent`, title, and ARIA assignments with the raw translation helper. Cover the enumerated settings, application, and community call sites, while retaining escaped translation output where HTML construction actually requires it. Add fixtures for toolchain paths and translated variables containing ampersands, quotes, and literal entity strings. Close when all listed text sinks display original characters and the adjacent HTML-sink tests still reject injected markup.",
+      "bodyWordCount": 68,
+      "originalAuditEvidenceClassification": "confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A06",
+      "originalFinding": "A06",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "high",
+      "difficulty": "high",
+      "effort": "8–16h",
+      "vector": "session-generation",
+      "title": "Bind identity and profile commits to one session",
+      "body": "Capture immutable session generation and credential ownership before `identify()` and login completion start. Revalidate after every await, including after `Promise.allSettled`, and commit identity plus profile credentials only from that same captured session. Do not combine a retained fulfilled identity with a freshly read token. Extend the integrated shell fixture with A's completed `/me`, pending bootstrap, then switch to B. Close when stale A cannot change B's identity, profile, credentials, or completion state.",
+      "bodyWordCount": 72,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A07",
+      "originalFinding": "A07",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "medium",
+      "effort": "4–8h",
+      "vector": "draft-versioning",
+      "title": "Restore failed-save recovery before persisted drafts",
+      "body": "Load and validate the newest in-memory recovery version on remount before accepting an older persisted store. Associate recovery and successful persistence with a revision or equivalent ownership marker; clear recovery only after that exact or newer content is durably saved. Preserve failed data through navigation and subsequent failed writes. Extend quota fixtures across OLD persisted, NEW unsaved, remount, and later save. Close when NEW reopens and no older completion deletes its recovery copy.",
+      "bodyWordCount": 73,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A08",
+      "originalFinding": "A08",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "high",
+      "effort": "8–16h",
+      "vector": "scene-persistence",
+      "title": "Persist sketch image files with scene elements",
+      "body": "Persist a versioned scene containing validated elements and their referenced `BinaryFiles`, and restore both through Excalidraw's supported scene/file interfaces. Bound total bytes and file count, report save failures, and preserve the previous valid scene until replacement succeeds. If image persistence is intentionally unsupported, disable image insertion explicitly instead of silently losing bytes. Close with image paste/import, navigate away/back, application restart, missing-file, corrupt-record, and storage-failure fixtures that verify visible recovery behavior.",
+      "bodyWordCount": 70,
+      "originalAuditEvidenceClassification": "source-confirmed-contract",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass; PF02 overflow recovery open",
+        "currentState": "partial-implementation-with-open-post-fix-followups",
+        "openFollowups": [
+          "PF02"
+        ],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A09",
+      "originalFinding": "A09",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "high",
+      "effort": "8–16h",
+      "vector": "route-lifecycle",
+      "title": "Make route dispatch and disposers generation-owned",
+      "body": "Snapshot route, query, container, and render generation once, then dispatch through mutually exclusive branches with explicit returns. After awaited handlers, check ownership before publishing DOM or a disposer. Keep each adapter's cleanup local until the owning render commits it; stale work must dispose only its own resources. Extend the delayed-contests versus homework fixture and navigation variants. Close when stale handlers cannot mount into detached content, overwrite the live disposer, or leave live resources unowned.",
+      "bodyWordCount": 74,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A10a",
+      "originalFinding": "A10",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "low",
+      "effort": "2–3h",
+      "vector": "capacity-accounting",
+      "title": "Count imported cases exactly once",
+      "body": "Enforce pool capacity using the actual resulting array length or an immutable starting count plus accepted count, never both a growing array and `added`. Define duplicate and invalid-row accounting so skipped rows do not consume slots, and preserve accurate accepted/skipped reporting. Add imports of forty unique cases into an empty pool, partially full pools, duplicates, and over-capacity files. Close when every available slot fills exactly once without exceeding forty cases or silently dropping valid rows.",
+      "bodyWordCount": 75,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A10b",
+      "originalFinding": "A10",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "1–2h",
+      "vector": "import-schema",
+      "title": "Preserve valid empty standard input",
+      "body": "Validate imported stdin as a bounded string that may be empty, matching the editor and exporter contracts. Keep rejection of missing, non-string, and oversized inputs separate from valid zero-length content. Check any shared case sanitizer follows the same rule so this fix survives the A23 boundary change. Close with export/import round trips for empty stdin, newline-only stdin, normal text, missing input, and oversized data, confirming empty cases retain their expected output and settings.",
+      "bodyWordCount": 73,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A11",
+      "originalFinding": "A11",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "high",
+      "effort": "8–16h",
+      "vector": "migration-ordering",
+      "title": "Migrate bounded legacy profiles before sanitizing",
+      "body": "Introduce a bounded legacy-aware load stage that retains only fields required for migration, then transform credentials and lock information before applying the current profile schema. Persist the converted record before deleting its legacy representation; make retries idempotent and avoid logging sensitive values. Preserve the old record on conversion or write failure. Close with locked, saved-password, mixed-version, corrupt, quota-failure, and repeated-startup fixtures. Verify local lock/password continuity without claiming any change to server authentication.",
+      "bodyWordCount": 72,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass; PF01 empty-token recovery open",
+        "currentState": "partial-implementation-with-open-post-fix-followups",
+        "openFollowups": [
+          "PF01"
+        ],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A15",
+      "originalFinding": "A15",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "medium",
+      "effort": "4–6h",
+      "vector": "persistence-schema",
+      "title": "Align draft save and load size contracts",
+      "body": "Use one explicit size policy for draft creation, saving, recovery, and loading. Reject an oversized new save before reporting success while retaining its editable/recoverable content, and provide recovery or export for oversized records already stored rather than silently dropping them. Apply the rule equally to main and named drafts. Close with boundary-minus-one, exact-boundary, boundary-plus-one, multibyte text, reload, and quota fixtures proving that acknowledged saves always reload or produce an explicit recoverable error.",
+      "bodyWordCount": 72,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A16a",
+      "originalFinding": "A16",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "medium",
+      "effort": "3–5h",
+      "vector": "async-mount-ownership",
+      "title": "Cancel stale lazy sketch mounts",
+      "body": "Capture a sketch mount generation and root reference before awaiting the component import. After resolution, render only if both still own the mounted host; invalidate the generation during unmount and replacement. Return or await `mountSketch()` through the tools import chain so actual failures reach its existing error handling. Extend the delayed-import fixture across unmount and remount. Close when stale completion neither dereferences a null root nor renders into a replacement scene, with no unhandled rejection.",
+      "bodyWordCount": 75,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A16b",
+      "originalFinding": "A16",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "medium",
+      "effort": "3–6h",
+      "vector": "async-mount-ownership",
+      "title": "Guard late AGE imports and scheduled pushes",
+      "body": "Add a per-panel generation or disposed flag around AGE import completion, host lookup, mount/update, and the delayed resize/reparse callback. Track and clear the callback timer on disposal, and prevent stale imports from publishing mounted state or errors into another panel. This branch is source-confirmed and needs its own deferred-import reproduction. Close with dispose-before-import, rapid remount, tab navigation, and timer-after-dispose fixtures showing no detached mount, resurrection, stale update, or leaked global listener.",
+      "bodyWordCount": 71,
+      "originalAuditEvidenceClassification": "source-confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A17",
+      "originalFinding": "A17",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "medium",
+      "effort": "3–5h",
+      "vector": "background-view-ownership",
+      "title": "Keep background indexing out of active solve views",
+      "body": "Capture the list view's generation and normalized query when warming the problem index. On completion, refresh only that same list view, or update its list model without rebuilding the route. A shared `problems` route name is insufficient because solve views also use it with a code query. Close with a delayed-index fixture that opens a problem, edits code, changes transient stdin, and starts a run before completion; all live editor state and run ownership must survive.",
+      "bodyWordCount": 76,
+      "originalAuditEvidenceClassification": "source-confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A18",
+      "originalFinding": "A18",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "medium",
+      "effort": "5–8h",
+      "vector": "submit-context",
+      "title": "Keep late legacy submissions in their original context",
+      "body": "Capture immutable problem, contest, part, view generation, and session ownership for submission and pass that context explicitly into polling. Recheck ownership after submission resolves and before UI, notification, or polling side effects. Navigation may retain a detached result only through an intentional owner-specific path. Extend the public-A to contest-B fixture, same-code/different-contest case, session switch, and disposal variants. Close when A's completion never updates B or polls A's ID through B's endpoint.",
+      "bodyWordCount": 71,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A19",
+      "originalFinding": "A19",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "high",
+      "effort": "8–12h",
+      "vector": "run-lifecycle",
+      "title": "Retain run ownership while legacy CPH changes problems",
+      "body": "Give each CPH batch immutable problem/case ownership and a run generation. On problem change, cancel and settle the outgoing batch or detach it explicitly while preserving the backend busy state; do not merely reset `running`. Guard every result, control, and cleanup continuation against its owner. Add delayed execution and cancellation fixtures with a problem switch and attempted second run. Close when stale results cannot enter the new pool and the UI never advertises idle while execution remains owned.",
+      "bodyWordCount": 78,
+      "originalAuditEvidenceClassification": "source-confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A20a",
+      "originalFinding": "A20",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "1–2h",
+      "vector": "filter-semantics",
+      "title": "Separate submission ID search from problem-text filtering",
+      "body": "Normalize the query into an explicit ID-search or text-search mode once. For ID mode, skip problem-name/code refinement and apply exact ID matching after any required response normalization; retain unrelated scope and user restrictions. Extend the extracted refinement fixture with the matching numeric ID on an unrelated problem, a wrong ID, textual problem search, and digit-containing codes. Close when ID searches return their matching row without broadening non-ID queries or bypassing intentional filters.",
+      "bodyWordCount": 72,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A20b",
+      "originalFinding": "A20",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "1–2h",
+      "vector": "pagination-contract",
+      "title": "Pass correct totals to the contest submissions pager",
+      "body": "Make the pager contract explicit about total rows versus current-page rows, then pass the corresponding value from contest submissions. Prefer a typed total/page-size contract if several callers currently infer meaning differently. Clamp the page after filtering or refreshed data reduces available pages. Close with zero, one, twenty, twenty-one, forty, and forty-five-row fixtures, including page three at size twenty. Next must disable at the actual last page and navigation must not create avoidable empty pages.",
+      "bodyWordCount": 74,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A20c",
+      "originalFinding": "A20",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "1–2h",
+      "vector": "scope-normalization",
+      "title": "Canonicalize the public-practice scope alias",
+      "body": "Normalize `public_practice` to the canonical public scope before constructing request parameters, selected options, and form state. Keep compatibility at the URL boundary so existing profile links still work, but use one internal value everywhere afterward. Add fixtures for both public spellings, global scope, profile-link navigation, and an unchanged form submission. Close when the select displays Public for a public request and submitting the existing form cannot silently broaden that request to Global.",
+      "bodyWordCount": 72,
+      "originalAuditEvidenceClassification": "source-confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A21a",
+      "originalFinding": "A21",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "medium",
+      "effort": "3–5h",
+      "vector": "shortcut-routing",
+      "title": "Assign F11 to one active command owner",
+      "body": "Resolve F11 ownership centrally before any capture-phase fullscreen action. When the active debugger owns the key, dispatch the appropriate step command and suppress fullscreen; otherwise retain the documented fullscreen behavior. Preserve modifier distinctions and avoid relying on a later bubbling handler to undo a capture action. Close with key-routing fixtures for debugger active/inactive, Shift+F11, focused editor, and alternate layouts, asserting exactly one intended action per keypress and no duplicate stepping or fullscreen transition.",
+      "bodyWordCount": 73,
+      "originalAuditEvidenceClassification": "source-confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A21b",
+      "originalFinding": "A21",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "medium",
+      "effort": "3–5h",
+      "vector": "focus-scoped-shortcuts",
+      "title": "Scope AGE undo to the active graph",
+      "body": "Gate graph undo on active tool and graph focus ownership, not simply on the existence of a mounted window listener. Exempt input, textarea, select, contenteditable, and nested editor surfaces using the event path where appropriate. Hide/show transitions must update ownership; full unmount must still remove listeners. Close with hidden-graph calculator editing, sketch undo, editable descendants, Ctrl/Meta variants, and active graph undo fixtures proving that each key affects only its intended surface.",
+      "bodyWordCount": 71,
+      "originalAuditEvidenceClassification": "source-confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A23a",
+      "originalFinding": "A23",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "medium",
+      "effort": "4–8h",
+      "vector": "storage-validation",
+      "title": "Validate and cap stored cases at the shared loader",
+      "body": "Make `loadCases()` the shared bounded schema boundary for every caller, including export and import. Validate array length, row objects, unique safe IDs, bounded strings, finite permitted time limits, and valid empty stdin. Handle corrupt rows predictably and preserve recoverable raw data when rewriting would destroy it. Close with null entries, primitives, duplicate IDs, oversized rows/pools, malformed time limits, mixed valid rows, and export fixtures. No caller should crash or bypass validation by rereading storage directly.",
+      "bodyWordCount": 75,
+      "originalAuditEvidenceClassification": "partly-reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A23b",
+      "originalFinding": "A23",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "low",
+      "effort": "2–4h",
+      "vector": "attribute-sinks",
+      "title": "Remove raw stored values from legacy HTML attributes",
+      "body": "Build legacy case rows with DOM APIs and assign identifiers/time limits through properties or `setAttribute`, or consistently escape every attribute interpolation if HTML templates remain. Treat the shared sanitizer as defense in depth, not permission to leave raw sinks. Add local-storage fixtures containing quotes, angle brackets, malformed numeric values, and event-attribute text; assert inert markup and correct row identity. Closure concerns corrupted or modified same-origin storage; imported IDs are regenerated, and remote XSS/CSP bypass remain unproven.",
+      "bodyWordCount": 76,
+      "originalAuditEvidenceClassification": "conditional-storage-ingress",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A33a",
+      "originalFinding": "A33",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "medium",
+      "effort": "6–10h",
+      "vector": "algorithm-budgets",
+      "title": "Bound graph work and remove recursive DFS dependence",
+      "body": "Replace the unconditional bipartite recursion with an iterative traversal and validate explicit node, edge, input-byte, and work budgets before graph construction or analysis. Avoid repeated adjacency-array copying where high degree makes preparation quadratic. Choose limits from supported interactive workloads and show a useful refusal without replacing the current graph. Close with long paths, stars, dense/parallel-edge inputs, budget boundaries, and responsive cancellation checks. The observed sixteen-thousand-node failure is a Node measurement; determine supported WebView behavior separately.",
+      "bodyWordCount": 75,
+      "originalAuditEvidenceClassification": "isolated-reproduction",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A33b",
+      "originalFinding": "A33",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "medium",
+      "effort": "3–5h",
+      "vector": "graph-input-semantics",
+      "title": "Define self-loops independently of declaration order",
+      "body": "Choose and document whether repeated endpoints represent a real loop, an isolated-vertex sentinel, or invalid input, then enforce the same meaning regardless of whether the vertex was seen earlier. Prefer the already-supported single-vertex declaration for isolation if loops are retained. Apply the policy consistently to edge and parent-child parsers and drawing/analysis assumptions. Close with first-seen and predeclared loops, roots, weighted variants, and repeated declarations producing identical graph semantics or the same explicit error.",
+      "bodyWordCount": 73,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A33c",
+      "originalFinding": "A33",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "2–4h",
+      "vector": "single-model-statistics",
+      "title": "Derive graph statistics from the parsed model",
+      "body": "Return node and edge counts from the same successful parsed graph supplied to AGE and use those counts for the badge. Include root/isolated declarations, string identifiers, sparse numbers, parallel edges, and the final self-loop policy. Avoid maintaining a second parseInt-based interpretation in the tools panel. Close by replaying all five existing mismatch fixtures and adding invalid input plus relabel changes; counts must describe the displayed model and relabeling must not change graph cardinality.",
+      "bodyWordCount": 73,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A33d",
+      "originalFinding": "A33",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "medium",
+      "effort": "3–5h",
+      "vector": "parse-error-propagation",
+      "title": "Surface parse failure without clearing the graph",
+      "body": "Preserve parser status and diagnostic information through the embed bridge instead of converting `BAD` into a successful default graph. Retain the last valid graph when practical, visibly mark invalid current input, and clear the error only after a valid update. Decide the empty-input behavior explicitly so it remains distinguishable from malformed text. Close with `1 2 3 4`, a valid-to-invalid-to-valid sequence, initial invalid input, and intentional clearing. The existing reproduction proves the fallback branch, not integrated presentation.",
+      "bodyWordCount": 77,
+      "originalAuditEvidenceClassification": "wrapper-reproduction",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A34a",
+      "originalFinding": "A34",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "1–3h",
+      "vector": "renderer-transform",
+      "title": "Restore renderer stroke width from a stable value",
+      "body": "Capture the logical width before assigning the scaled underlying width and restore that captured value in a finally block, or keep logical renderer state independent of the forwarding getter. Extend the existing two-stroke and EBCC half-edge fixtures across several scales and thrown stroke calls. Close when repeated strokes retain equal physical widths and leave logical state unchanged. EBCC is not exposed by the compact embed; ordinary default shapes reset width, so preserve that reachability qualification.",
+      "bodyWordCount": 75,
+      "originalAuditEvidenceClassification": "dormant-reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A34b",
+      "originalFinding": "A34",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "medium",
+      "effort": "4–6h",
+      "vector": "generator-budgets",
+      "title": "Validate generator size before allocating candidate pairs",
+      "body": "Validate vertex count, requested edge count, connectedness feasibility, and explicit resource limits before enumerating candidate pairs. Where supported workloads need sparse large graphs, sample edges without constructing every possible pair and handle duplicate rejection with bounded work. Preserve distribution expectations explicitly rather than silently changing generator semantics. Close with zero edges, impossible connected graphs, invalid counts, near-complete graphs, and maximum permitted inputs. The generator UI is not mounted by the compact embed; require these checks before re-exposing it.",
+      "bodyWordCount": 78,
+      "originalAuditEvidenceClassification": "dormant-source-confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A34c",
+      "originalFinding": "A34",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "medium",
+      "effort": "4–8h",
+      "vector": "identity-encoding",
+      "title": "Separate internal graph identity from user labels",
+      "body": "Represent testcase/format ownership as structured metadata or a reversible encoding instead of inferring it by stripping user characters. Preserve original display labels, and sort nodes without reapplying the first node's inferred prefix to unrelated label keys. Close with leading and embedded rho/dot characters, mixed numeric/string labels, multiple testcases, and label lookup round trips. Missing separate labels are reproduced in a vendor-only path; the compact embed still has a smaller reachable display-identity limitation, which should also be covered.",
+      "bodyWordCount": 77,
+      "originalAuditEvidenceClassification": "qualified-reproduction",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A24",
+      "originalFinding": "A24",
+      "owner": "infra",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "1–2h",
+      "vector": "token-timing",
+      "title": "normalize token timing before scheduling",
+      "body": "Normalize obtained_at into a finite numeric local timestamp before storing it, including restored credentials; never retain a numeric-looking string after merely validating Number(value). Reject or replace implausible timestamps and clamp the final timer delay to a documented finite range. Add targeted fake-clock cases for numeric strings, missing values, extreme future dates, expired tokens and ordinary refresh rotation. Confirm that malformed persisted timing cannot create an immediate repeated refresh loop or postpone renewal indefinitely.",
+      "bodyWordCount": 73,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass; PF01 credential-ingress follow-up open",
+        "currentState": "partial-implementation-with-open-post-fix-followups",
+        "openFollowups": [
+          "PF01"
+        ],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A25a",
+      "originalFinding": "A25",
+      "owner": "infra",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "1–2h",
+      "vector": "stream-open",
+      "title": "handle native stream-open rejection at the caller",
+      "body": "Keep F7's native rejection behavior and handle the rejected promise in the Submissions consumer. Start or retain fallback polling, record a bounded diagnostic without credentials, and suppress UI writes after disposal. Do not retry capacity errors in a tight loop or reopen a browser stream inside Tauri. Cover rejected capacity, header timeout, transport failure and disposal-before-rejection with a stubbed bridge; verify there is no unhandled rejection and no browser fetch.",
+      "bodyWordCount": 70,
+      "originalAuditEvidenceClassification": "source-confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A25b",
+      "originalFinding": "A25",
+      "owner": "infra",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "medium",
+      "effort": "2–4h",
+      "vector": "stream-liveness",
+      "title": "aggregate health across all requested stream scopes",
+      "body": "Track pending, ready and down status separately for each required stream scope. Suspend fallback polling only when every scope needed by the displayed view is healthy; resume it when any required scope is unavailable. Keep health state tied to the view generation and remove it on disposal. Exercise both event orders for public-ready/participation-down, a rejected second open, two successful opens and late callbacks from an old view, checking that partial coverage never silences fallback.",
+      "bodyWordCount": 74,
+      "originalAuditEvidenceClassification": "source-confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A25c1",
+      "originalFinding": "A25",
+      "owner": "infra",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "medium",
+      "effort": "2–4h",
+      "vector": "browser-stream-bounds",
+      "title": "enforce browser line and complete-frame limits",
+      "body": "Apply explicit per-line and per-frame byte limits while parsing browser SSE, aligned with the disclosed native policy or a separately documented browser policy. Check complete frames before dispatch, rather than checking only the unconsumed tail after dispatching blocks. Bound accumulated data lines and preserve streaming UTF-8 decoding across chunk boundaries. Add synthetic streams containing oversized complete frames, an unterminated line, many data lines and split multibyte characters; no oversized payload should reach a handler.",
+      "bodyWordCount": 74,
+      "originalAuditEvidenceClassification": "reproduced-complete-frame",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A25c2",
+      "originalFinding": "A25",
+      "owner": "infra",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "1–2h",
+      "vector": "browser-stream-cleanup",
+      "title": "cancel browser readers on every terminal path",
+      "body": "Give the browser stream a single terminal cleanup path that aborts fetch, cancels or releases its reader as appropriate, and prevents further callbacks. Invoke it for size refusal, HTTP refusal, read failure, caller close and normal completion, with down notification emitted at most once. Retain abort semantics that suppress expected cancellation errors. Use a synthetic live ReadableStream to verify underlying cancellation after an oversized frame and after close, including close while a read is pending.",
+      "bodyWordCount": 75,
+      "originalAuditEvidenceClassification": "reproduced-missing-cancel",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A25d",
+      "originalFinding": "A25",
+      "owner": "infra",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "medium",
+      "effort": "3–5h",
+      "vector": "legacy-verdict-stream",
+      "title": "route the legacy verdict watcher through bounded transport",
+      "body": "Replace the legacy verdict watcher's independent direct-fetch parser with the shared bounded submission-stream transport, adapting participation scope without changing the documented endpoint. Preserve REST as the authoritative verdict source, the existing timeout and polling fallback, and cancellation when another problem or session takes ownership. Test stream-ready, update bursts, native rejection, no bridge, oversized input and terminal verdict disposal. Confirm baseplate and WIP no longer create an unbounded desktop browser stream outside native stream accounting.",
+      "bodyWordCount": 74,
+      "originalAuditEvidenceClassification": "source-confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-A25e-OWNER",
+      "originalFinding": "A25; C6",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "medium",
+      "difficulty": "medium",
+      "effort": "3–6h",
+      "vector": "native-stream-ownership",
+      "title": "Verify heartbeat-only stream ownership and close its lifecycle gap",
+      "body": "Verify the dropped-webview case with a controlled stream that emits ready once and heartbeats afterward, recording registry ownership across reload and destruction. The current send-failure cleanup cannot observe channel loss while only comments arrive. If ownership survives, cancel owner-associated entries at the supported webview/window lifecycle boundary and retain send-failure cleanup as a second defense. Close this branch with a lifecycle regression test and measured slot release; do not promote the unexecuted four-reload scenario into a reproduced incident.",
+      "bodyWordCount": 77,
+      "originalAuditEvidenceClassification": "conditional-source",
+      "implementation": {
+        "ledgerState": "lifecycle fix/unit pass; heartbeat-only reload measurement open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A28a",
+      "originalFinding": "A28",
+      "owner": "infra",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "medium",
+      "effort": "2–4h",
+      "vector": "worker-output-bytes",
+      "title": "enforce worker output limits in bytes",
+      "body": "Count stdout and stderr as byte buffers while consuming child-process output, with separate documented limits per stream. Avoid treating JavaScript string length as UTF-8 byte length or decoding independently in a way that corrupts split characters. Retain only the permitted bytes while continuing to drain or deliberately terminate the producer according to policy. Test ASCII, multibyte text, invalid UTF-8 and simultaneous stdout/stderr overflow; verify both stored output size and the resulting truncation state.",
+      "bodyWordCount": 73,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass; PF09 BOM preservation open",
+        "currentState": "partial-implementation-with-open-post-fix-followups",
+        "openFollowups": [
+          "PF09"
+        ],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A28b",
+      "originalFinding": "A28",
+      "owner": "infra",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "1–2h",
+      "vector": "worker-truncation-marker",
+      "title": "report truncation independently of retained length",
+      "body": "Track whether output bytes were discarded instead of inferring truncation from the final retained string length. Emit the documented marker or an explicitly versioned structured truncation flag whenever data was lost, including when retained output ends exactly at the cap. Distinguish an exact-cap complete stream from a cap-plus-one stream, and define whether marker bytes sit outside the raw-output budget. Add boundary cases at cap-minus-one, cap and cap-plus-one for each stream and verify deterministic result serialization.",
+      "bodyWordCount": 75,
+      "originalAuditEvidenceClassification": "reproduced",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-A28-DESCENDANTS",
+      "originalFinding": "A28",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "2–4h",
+      "vector": "worker-process-lifecycle",
+      "title": "descendant survival after timeout remains UNREPRODUCED",
+      "body": "Keep the process-tree timeout allegation as a verification branch until a controlled descendant-survival probe is stable. Require a readiness signal proving the descendant exists before the timeout starts, identify processes using creation identity rather than PID alone, and clean up owned processes in a finally path. Record parent and descendant exit observations separately. Only a confirmed survival result justifies designing process-group or Job Object termination; otherwise close the allegation as unsubstantiated with the failed reproduction evidence retained.",
+      "bodyWordCount": 77,
+      "originalAuditEvidenceClassification": "unreproduced",
+      "implementation": {
+        "ledgerState": "UNREPRODUCED; no invented descendant-death guarantee",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A29a",
+      "originalFinding": "A29",
+      "owner": "infra",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "1–2h",
+      "vector": "version-consistency-gate",
+      "title": "make the version gate enforce all seven files",
+      "body": "Extend lint-versions to read both package-lock root version positions and the delcc-app package entry in Cargo.lock, in addition to its existing manifests and README headings. Keep the human release-name conversion distinct from machine semver. Add isolated fixture mutations that change each checked field individually, including each lockfile, and require a nonzero exit with a specific diagnostic. Update the gate description only after those sensitivity checks prove the documented seven-file contract is enforced.",
+      "bodyWordCount": 72,
+      "originalAuditEvidenceClassification": "reproduced-negative-gate",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A29b",
+      "originalFinding": "A29",
+      "owner": "infra",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "medium",
+      "effort": "2–4h",
+      "vector": "security-test-oracle",
+      "title": "replace escaping shape assertions with output checks",
+      "body": "Replace assertions that require esc() inside text() interpolation arguments with checks of actual rendered output and safe DOM structure. Preserve meaningful sink checks where values genuinely need escaping, but stop encoding one particular implementation spelling as the security oracle. Cover ampersands, quotes, angle brackets, malicious markup and translated interpolation, checking that text displays once and creates no injected elements or attributes. A correct single-escape fix must pass; dropping required escaping must still fail.",
+      "bodyWordCount": 73,
+      "originalAuditEvidenceClassification": "source-confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A29c",
+      "originalFinding": "A29",
+      "owner": "infra",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "medium",
+      "effort": "2–4h",
+      "vector": "advisory-ci-policy",
+      "title": "define and enforce the advisory baseline policy",
+      "body": "Decide whether the project promises no high-severity production advisories or no growth from an accepted baseline. Align CI, BUILDING and CONTRIBUTING with that choice. For a baseline policy, compare normalized advisory identifiers and affected dependency paths against a reviewed snapshot, and treat an unavailable audit service as unavailable evidence rather than a clean result. Test the comparison with unchanged, newly added low/moderate, removed and service-error fixtures; do not infer today's vulnerability count from historical output.",
+      "bodyWordCount": 75,
+      "originalAuditEvidenceClassification": "source-confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A30a",
+      "originalFinding": "A30",
+      "owner": "infra",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "1–3h",
+      "vector": "build-prerequisites",
+      "title": "correct and verify the Rust minimum",
+      "body": "Update both BUILDING language versions to the supported compiler floor required by the current lockfile; the locally checksum-verified Tauri archives declare Rust 1.90. Either adopt that floor or deliberately select and validate an older compatible dependency set before claiming older support. Keep stable-toolchain convenience separate from a tested minimum. Add a bounded minimum-version build check or documented release check, and record the compiler version alongside lockfile identity so future dependency updates cannot silently invalidate the prerequisite table.",
+      "bodyWordCount": 77,
+      "originalAuditEvidenceClassification": "source-confirmed",
+      "implementation": {
+        "ledgerState": "declaration/docs/CI corrected; actual1.90 execution open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A30b",
+      "originalFinding": "A30",
+      "owner": "infra",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "1–3h",
+      "vector": "node-prerequisites",
+      "title": "choose a Node floor that runs the documented gates",
+      "body": "Reconcile BUILDING's Node 20 statement with CONTRIBUTING and the VM suites' use of stripTypeScriptTypes. Choose a supported Node version that exposes every imported runtime API, document its minimum minor version, and declare the same requirement in package metadata. Run the documented gate commands at that floor in an isolated checkout, not only on a newer developer runtime. Keep frontend development compatibility separate if it intentionally supports an older Node version than the complete contributor gate battery.",
+      "bodyWordCount": 76,
+      "originalAuditEvidenceClassification": "source-confirmed",
+      "implementation": {
+        "ledgerState": "floor/capability checked; actual22.13 execution open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A30c",
+      "originalFinding": "A30",
+      "owner": "infra",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "medium",
+      "effort": "2–4h",
+      "vector": "architecture-storage-docs",
+      "title": "reconcile architecture and storage disclosures",
+      "body": "Reconcile ARCHITECTURE and SECURITY against the audited frontend/native boundaries and storage owners. Distinguish the plain TypeScript shell from lazy React-based tools, native DPAPI storage from browser-development fallback, and active-profile pointers from token-bearing records. Inventory drafts, cases, preferences and remaining localStorage keys with their validation and persistence behavior. Correct the obsolete opt-in/default Job feature claim. Give each claim a source anchor and scope, update the Vietnamese twins, and remove assertions of universal validation or durable persistence where the implementation only provides narrower behavior.",
+      "bodyWordCount": 82,
+      "originalAuditEvidenceClassification": "source-confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A30d",
+      "originalFinding": "A30",
+      "owner": "infra",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "1–3h",
+      "vector": "historical-documentation",
+      "title": "separate historical snapshots from current instructions",
+      "body": "Label historical checklists with their source revision and observation date, and direct readers to the current build and gate instructions. Correct active instructions that still call default native features unbuilt or describe an obsolete three-file version ritual. Preserve historical audit statements as history, adding an adjudication note instead of silently rewriting what an earlier auditor observed. Check corresponding language versions and links, so a stale e2e note or release example cannot override the current supported workflow. Correct completed publication steps still phrased as future instructions.",
+      "bodyWordCount": 85,
+      "originalAuditEvidenceClassification": "source-confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A31",
+      "originalFinding": "A31",
+      "owner": "infra",
+      "kind": "fix",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "1–2h",
+      "vector": "probe-workspace-files",
+      "title": "prevent the probe from clobbering an existing harness",
+      "body": "Create the probe harness under a unique owned temporary path, or reserve its fixed filename with exclusive creation and refuse an existing file. Delete only a file the current invocation successfully created, with cleanup tied to that ownership record. Keep generated output paths explicit and avoid broad directory deletion. Add a targeted fixture containing a preexisting harness and verify its bytes survive both startup failure and successful probe completion; also verify temporary harness cleanup after a controlled failure.",
+      "bodyWordCount": 78,
+      "originalAuditEvidenceClassification": "source-confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-W17-2a",
+      "originalFinding": "W17-2a",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "1–3h",
+      "vector": "fresh-install-evidence",
+      "title": "verify a fresh npm installation independently",
+      "body": "Once registry access is available, run npm ci from the exact audited revision in an isolated clean checkout with recorded Node and npm versions. Retain the command, real exit status, lockfile hash and a post-install lockfile comparison, then run the agreed targeted gates against that installed tree. This closes current fresh-install reproducibility only. Existing node_modules and successful builds from that directory do not establish that a clean installation succeeds, and a blocked registry request remains a blocked check.",
+      "bodyWordCount": 78,
+      "originalAuditEvidenceClassification": "not-independently-verified",
+      "implementation": {
+        "ledgerState": "repaired tree fresh install pass; original-base reproducibility unproven",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-HIST-RUNS",
+      "originalFinding": "T1; W17-2/W17-5/W17-14",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "low",
+      "effort": "1–2h",
+      "vector": "historical-test-evidence",
+      "title": "Separate historical execution claims from current checks",
+      "body": "Seek original logs or retained artifacts for the claimed November 29 frontend runs, prior error-1008 restriction behavior, and maintainer Rust/clippy passes. Require full revision, toolchain, command and real exit status for the particular assertion being closed. Link surviving records and mark missing portions explicitly; current successful checks cannot prove earlier execution. Preserve current failed, interrupted and blocked results independently. If historical artifacts are unavailable, retain attributed history rather than relabeling a present rerun as retrospective verification.",
+      "bodyWordCount": 76,
+      "originalAuditEvidenceClassification": "historical-unverified",
+      "implementation": {
+        "ledgerState": "attributed historical claims retained; original logs incomplete",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-NPM-ADVISORIES",
+      "originalFinding": "W17-2c",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "low",
+      "effort": "1–2h",
+      "vector": "npm-advisory-access",
+      "title": "close npm advisory-network uncertainty",
+      "body": "Repeat the production and full dependency advisory queries only after the advisory endpoint is reachable, recording UTC time, npm version, exact lockfile identity, command options and unmodified exit status. Preserve service failures separately from advisory results and apply the project's chosen baseline policy to a completed response. Review any returned match against the locked package and applicable dependency path before assigning a finding. Historical counts, cached output and transport errors do not establish the current advisory state.",
+      "bodyWordCount": 77,
+      "originalAuditEvidenceClassification": "not-independently-verified",
+      "implementation": {
+        "ledgerState": "current prod/full responses verified:0; dated scope only",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-RUST-ADVISORIES",
+      "originalFinding": "W17-2d",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "2–4h",
+      "vector": "rust-advisory-evidence",
+      "title": "establish Rust advisory status for the relevant targets",
+      "body": "Run the Rust advisory check against the exact Cargo.lock with a recorded advisory database revision and tool version when the required data is available. For each match, establish target and feature reachability with the relevant dependency tree, separating the shipped Windows build from Linux-only stacks and build tooling. Record unsupported or unmaintained-package notices distinctly from exploitable code defects. A successful cargo build or test run is not advisory evidence, and an unavailable database leaves this branch open without a vulnerability claim.",
+      "bodyWordCount": 81,
+      "originalAuditEvidenceClassification": "not-independently-verified",
+      "implementation": {
+        "ledgerState": "current scan complete;2 patched;6 notices retained",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-W17-3",
+      "originalFinding": "W17-3",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "2–4h",
+      "vector": "historical-secret-scan",
+      "title": "retain the completed scan's explicit boundaries",
+      "body": "Preserve the completed bounded scan receipt, exact regexes, object counts, binary exclusions and redacted candidate review as the evidence actually obtained. Close any broader credential-absence claim only after defining the additional scope, including quoted JSON assignments, other refs, unreachable objects and ignored workspace files where authorized. Add only the missing coverage rather than relabeling the existing scan comprehensive. Keep candidate values out of reports and artifacts; zero matches for selected formats cannot prove that arbitrary credentials are absent.",
+      "bodyWordCount": 78,
+      "originalAuditEvidenceClassification": "not-independently-verified",
+      "implementation": {
+        "ledgerState": "bounded scan retained; universal secret absence unclaimed",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-W17-10a",
+      "originalFinding": "W17-10a",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "2–4h",
+      "vector": "release-provenance",
+      "title": "bind release identity to a provenance record",
+      "body": "Bind every binary observation to its exact SHA-256, byte size and version resources, then obtain the publisher's release asset identity, full tag target and retained build provenance. Reconcile the historical 0.3.60 release artifact with the later source-only 0.3.61 bump without assuming those files are interchangeable. A matching digest supports artifact identity, while a commit message describing release publication supplies only attributed history. Close source-to-binary provenance only with an authenticated build record or an appropriately scoped reproducible-build comparison.",
+      "bodyWordCount": 77,
+      "originalAuditEvidenceClassification": "not-independently-verified",
+      "implementation": {
+        "ledgerState": "new local artifact identified; old release provenance open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-W17-10b",
+      "originalFinding": "W17-10b",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "2–4h",
+      "vector": "binary-import-evidence",
+      "title": "scope static import-table conclusions correctly",
+      "body": "Inspect normal and delay-load imports from the exact recorded executable and retain the parser output with artifact identity. Examine relevant dynamic resolver use before making absence claims about capabilities that need not appear as named imports. Attribute generic process, windowing and keyboard APIs through code or dependency evidence where possible. Close only the static import inventory actually inspected; neither a generic imported API nor the absence of an injection-related import establishes runtime intent, complete behavior or compromise.",
+      "bodyWordCount": 77,
+      "originalAuditEvidenceClassification": "not-independently-verified",
+      "implementation": {
+        "ledgerState": "bounded static inventory retained; delay/dynamic imports open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-W17-10c",
+      "originalFinding": "W17-10c",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "2–4h",
+      "vector": "windows-signature-status",
+      "title": "distinguish embedded signatures from catalog trust",
+      "body": "Inspect both the executable's embedded certificate directory and Windows' Authenticode or catalog-signature result for the same hash. Record verifier version, policy, timestamp, chain result and whether revocation checks completed or were unavailable. An empty PE certificate table establishes absence of an embedded certificate, not the absence of every possible catalog signature. Preserve unsupported or network-dependent trust checks as unknown, and avoid turning a digest match or a filename into an assertion about the publisher's signing identity.",
+      "bodyWordCount": 76,
+      "originalAuditEvidenceClassification": "not-independently-verified",
+      "implementation": {
+        "ledgerState": "embedded-certificate observation only; catalog trust open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-W17-10d",
+      "originalFinding": "W17-10d",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "high",
+      "effort": "4–8h",
+      "vector": "binary-network-evidence",
+      "title": "qualify host-string and network-behavior claims",
+      "body": "Preserve the exact host-string extraction method, encodings and executable hash, then distinguish static strings from reachable requests and observed traffic. Use controlled, authorized scenarios to attribute network activity to the application and relevant child processes, recording which features were exercised. Compare observations with source URL construction and redirect rules, redacting credentials throughout. Absence of analytics-looking strings is not proof of universal network absence; unexercised paths, constructed destinations and operating-system traffic must remain outside the observed claim.",
+      "bodyWordCount": 76,
+      "originalAuditEvidenceClassification": "not-independently-verified",
+      "implementation": {
+        "ledgerState": "static/source inventory scoped; complete runtime capture open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-W17-10e",
+      "originalFinding": "W17-10e",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "2–4h",
+      "vector": "windows-reputation",
+      "title": "verify SmartScreen behavior as an environment observation",
+      "body": "Test the exact downloaded artifact in a disposable Windows environment with recorded OS build, download origin, Mark-of-the-Web state and relevant security settings. Capture the actual SmartScreen outcome without bypassing protections or submitting the binary to unrelated services. Reputation changes over time, and copying a file locally can change the test conditions. Close this branch with a dated environment-specific observation; unsigned status alone cannot justify the historical statement that every user will receive a particular warning.",
+      "bodyWordCount": 75,
+      "originalAuditEvidenceClassification": "not-independently-verified",
+      "implementation": {
+        "ledgerState": "SmartScreen environment observation open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-W17-11",
+      "originalFinding": "W17-11",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "high",
+      "effort": "8–16h",
+      "vector": "build-reproducibility",
+      "title": "reproduce builds with a recorded environment",
+      "body": "Rebuild the exact release revision with recorded compiler, linker, Node, npm, target, feature and layout settings, using the committed dependency locks. First compare repeated local builds, then compare their frontend assets, embedded resources and native image sections with the identified release artifact. Explain each remaining difference using retained build inputs or tooling behavior before claiming equivalence. Matching selected chunk names supports only that subset; differing hashes require investigation and do not by themselves prove tampering or benign provenance.",
+      "bodyWordCount": 78,
+      "originalAuditEvidenceClassification": "not-independently-verified",
+      "implementation": {
+        "ledgerState": "independent release reproducibility open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "RH-RELEASE-HASH",
+      "originalFinding": "W17-12a",
+      "owner": "infra",
+      "kind": "hardening",
+      "severity": "low",
+      "difficulty": "low",
+      "effort": "1–2h",
+      "vector": "release-verification-docs",
+      "title": "provide and verify end-user hash instructions",
+      "body": "Add concise English and Vietnamese release-verification instructions that identify the intended asset, show a native hash command, and explain how to compare the complete digest with the release record. Test the instructions with a genuine artifact and a deliberately modified local copy. State the trust provided by a checksum hosted alongside the binary and the separate status of publisher authentication. Close this documentation branch when a fresh reader can perform the check without inferring filenames or skipping an unsigned-artifact notice.",
+      "bodyWordCount": 80,
+      "originalAuditEvidenceClassification": "confirmed-documentation-gap",
+      "implementation": {
+        "ledgerState": "EN/VI instructions implemented; genuine artifact/tamper control pass",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "RH-RELEASE-ATTESTATION",
+      "originalFinding": "W17-12b",
+      "owner": "infra",
+      "kind": "hardening",
+      "severity": "low",
+      "difficulty": "high",
+      "effort": "8–16h",
+      "vector": "publisher-attestation",
+      "title": "decide and document signing and attestation posture",
+      "body": "Record whether releases intentionally remain unsigned or will use an identified signing identity, and document that decision beside the download instructions. For stronger provenance, publish a verifiable build attestation linking artifact digest, full source revision, dependency locks and build workflow identity. Test verification independently of the producing job and document unavailable certificate or trust services. Signing, source attestation and functional safety are separate claims; close only the publisher and build-origin properties the implemented process actually establishes.",
+      "bodyWordCount": 76,
+      "originalAuditEvidenceClassification": "confirmed-process-gap",
+      "implementation": {
+        "ledgerState": "manual optional mechanism staged; hosted proof/signing open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-W17-14",
+      "originalFinding": "W17-14",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "low",
+      "effort": "1–2h",
+      "vector": "remote-git-object",
+      "title": "verify old remote-object fetchability separately from ancestry",
+      "body": "Record the exact old object identifier and intended remote, then test an authorized fetch into a fresh repository without alternates or a preexisting object cache. Preserve UTC time, command, exit status and the resulting object identity, while distinguishing advertised-ref reachability from direct-object fetchability. Local ancestry results cannot establish a hosting service's current retention behavior. If network access or the original identifier is unavailable, leave the remote-fetch assertion attributed and unverified rather than treating a local object lookup as closure.",
+      "bodyWordCount": 79,
+      "originalAuditEvidenceClassification": "historical-unverified",
+      "implementation": {
+        "ledgerState": "historical remote-object fetchability open; local ancestry not substituted",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-C2-RENDERING",
+      "originalFinding": "C2",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "3–6h",
+      "vector": "renderer-bounds",
+      "title": "close renderer bounds only for inventoried entry points",
+      "body": "Inventory the server-controlled statement and profile rendering entry points, recording their size, nesting and work limits alongside sanitization behavior. Add targeted fixtures for large inputs, deep structures, malformed content and cancellation during expensive rendering, using controlled data rather than the live judge. Keep Markdown, math and other embedded renderers' guarantees distinct. Existing sanitizer and markup tests remain useful evidence, but aggregate bounded-renderer closure requires documented limits and measured behavior for each relevant entry point, including unsupported cases.",
+      "bodyWordCount": 77,
+      "originalAuditEvidenceClassification": "not-independently-verified",
+      "implementation": {
+        "ledgerState": "graph bounds pass; aggregate statement/profile renderer claim open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-C5-CLOSURE",
+      "originalFinding": "C5",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "2–4h",
+      "vector": "asset-graph-closure",
+      "title": "qualify and strengthen asset-closure evidence",
+      "body": "Retain the successful closure gate's build identity, file/reference counts and supported reference forms. Document which HTML, CSS, relative chunk, font and worker edges it recognizes, then exercise deletion sensitivity for those edge classes in a disposable build copy. Review dynamically constructed URLs separately because a regular-expression inventory may not enumerate them. Close the supported static graph with those checks; do not generalize a passing count into proof that every possible runtime asset request resolves under every deployment or layout.",
+      "bodyWordCount": 79,
+      "originalAuditEvidenceClassification": "not-independently-verified",
+      "implementation": {
+        "ledgerState": "supported static graph passes107 files/238 refs; broader graph open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-C6-API",
+      "originalFinding": "C6a",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "3–6h",
+      "vector": "live-api-contract",
+      "title": "verify the live API contract against a dated snapshot",
+      "body": "Obtain and hash a dated authoritative API specification when network access is available, then compare the audited client's paths, verbs, parameters and response assumptions against that snapshot. Separate documented shapes from retained probe observations and undocumented-but-disclosed behavior. Use offline fixtures for contract checks where possible; authenticated live validation needs an authorized test account, and state-changing calls need their existing explicit gates. Close only the endpoints and scenarios actually compared, preserving specification gaps and later server changes as limitations.",
+      "bodyWordCount": 78,
+      "originalAuditEvidenceClassification": "not-independently-verified",
+      "implementation": {
+        "ledgerState": "dated prior contract evidence retained; new live comparison open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-C6-NETWORK",
+      "originalFinding": "C6b",
+      "owner": "infra",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "high",
+      "effort": "4–8h",
+      "vector": "network-surface-closure",
+      "title": "substantiate the disclosed network surface",
+      "body": "Reconcile source request sites, native commands, redirect rules, external-browser opens and lazy tool assets with the disclosed network inventory. Supplement that review with controlled runtime observations covering a stated feature set and process scope, without retaining bearer tokens or private payloads. Account for native traffic separately from WebView CSP and browser interception tests. Close the inventory for those reviewed paths and observations; a blocked request, an offline fixture or an uneventful capture cannot establish a universal absence-of-network claim.",
+      "bodyWordCount": 78,
+      "originalAuditEvidenceClassification": "not-independently-verified",
+      "implementation": {
+        "ledgerState": "source/controlled offline scope retained; universal traffic claim open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "MAINT-C8",
+      "originalFinding": "C8",
+      "owner": "infra",
+      "kind": "maintenance",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "3–6h",
+      "vector": "aggregate-audit-closure",
+      "title": "replace aggregate clean closure with an evidence ledger",
+      "body": "Use this appendix and the existing adjudication ledger as the ongoing closure checklist. For each repaired obligation, retain its full source revision, focused regression, actual execution result and remaining limits; update the specific row before publishing another aggregate clean-summary claim. Preserve fixed, partially fixed, conditional, historical-unverified and unreproduced states separately, including F7 and the integrated A06 race. Closure requires supporting evidence for the constituent fixes; passing aggregate totals must not close omitted behaviors or erase the original audit record.",
+      "bodyWordCount": 79,
+      "originalAuditEvidenceClassification": "aggregate-closure-not-supported",
+      "implementation": {
+        "ledgerState": "implemented:95-ID ledger, retained receipts and explicit partial states",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "FX-A22-ui",
+      "originalFinding": "A22",
+      "owner": "frontend",
+      "kind": "fix",
+      "severity": "medium",
+      "difficulty": "medium",
+      "effort": "4–8h",
+      "vector": "pending-debug-ui-ownership",
+      "title": "Keep Stop available during debug preparation",
+      "body": "Represent debug preparation as an owned pending operation, distinct from an established session. Enable Stop while that operation exists and send its cancellation identifier through the backend contract in FX-A22; disposal must cancel the pending owner too. Guard startup resolution, errors and control updates against the captured view and session generation. Close with held-start fixtures covering Stop, navigation, account switch and rapid restart: cancellation stays available, stale success cannot restore controls, and the next independent session can start.",
+      "bodyWordCount": 78,
+      "originalAuditEvidenceClassification": "source-confirmed",
+      "implementation": {
+        "ledgerState": "implemented / scoped-pass; PF04 native dialog remains open",
+        "currentState": "partial-implementation-with-open-post-fix-followups",
+        "openFollowups": [
+          "PF04",
+          "PF05"
+        ],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-W17-1",
+      "originalFinding": "W17-1",
+      "owner": "verification",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "2–4h",
+      "vector": "historical-reference-authentication",
+      "title": "Bound authorship and history-rewrite claims",
+      "body": "Retain the verified commit counts, ancestor relationship and author-name fields as scoped Git metadata. For stronger authorship or history-continuity claims, seek independently retained refs, dated source archives, signed commits or tags, and relevant host records; identify exactly which revision interval those records authenticate. An ancestor surviving today cannot rule out every earlier rewrite, and a repeated author name is not identity proof. Close only the supported interval or preserve the broader claim as unknown; do not rewrite history to manufacture matching evidence.",
+      "bodyWordCount": 82,
+      "originalAuditEvidenceClassification": "metadata-only",
+      "implementation": {
+        "ledgerState": "Git metadata retained; broader authorship/continuity unproven",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-C3-TOOL",
+      "originalFinding": "C3",
+      "owner": "verification",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "low",
+      "effort": "2–4h",
+      "vector": "fresh-clone-tool-availability",
+      "title": "Resolve the local-only unwrap tool coverage boundary",
+      "body": "Preserve the current thirteen passing unwrap fixtures, including the symlink cases, with the exact local tool identity. Decide whether this ignored helper is a supported contributor dependency or an intentionally local aid. If supported, distribute its reviewed implementation and tests through a declared, versioned path and exercise them from a clean clone; otherwise mark its coverage as local-only in gate documentation. Close when a fresh contributor can reproduce the claimed supported workflow, without counting an absent ignored helper as repository CI coverage.",
+      "bodyWordCount": 82,
+      "originalAuditEvidenceClassification": "tests-passed-local-only",
+      "implementation": {
+        "ledgerState": "local-only boundary clarified; ignored helper not claimed as CI",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-ASSET-PROVENANCE",
+      "originalFinding": "W17-14; coverage limits",
+      "owner": "verification",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "4–8h",
+      "vector": "asset-origin-records",
+      "title": "Retain third-party asset origin and permission evidence",
+      "body": "Inventory bundled icons, fonts and vendored graph sources against their retained upstream identifiers, notices and modification records. For the disputed historical icon, record its exact bytes and the origin or permission evidence available for that version, separately from whether GitHub still serves an old object. Preserve missing records as an explicit provenance limitation and route any replacement through an independently documented asset source. Close the technical inventory with reproducible hashes and source references; neither local ancestry nor remote deletion proves ownership or permission.",
+      "bodyWordCount": 83,
+      "originalAuditEvidenceClassification": "not-independently-verified",
+      "implementation": {
+        "ledgerState": "existing notices retained; missing historical origin/permission open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-F5-WORKLOAD",
+      "originalFinding": "F5; C6",
+      "owner": "verification",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "medium",
+      "effort": "3–6h",
+      "vector": "scope-contract-and-bounded-workload-evidence",
+      "title": "Adjudicate the alleged submission-scope server workload",
+      "body": "Compare the blank own-scope behavior with a dated server contract and controlled response fixtures before attributing historical timeouts to tenant-wide work. Where authorized server telemetry or a test environment is available, record effective filtering, pagination, timings and returned ownership under equivalent requests. Preserve the fixed public mapping and intentionally inclusive own contest/public behavior unless contrary contract evidence appears. Close the historical workload allegation only with attributable observations; a generic 504 or the remaining UI alias defect does not prove its proposed blanket scope change is correct.",
+      "bodyWordCount": 86,
+      "originalAuditEvidenceClassification": "not-reproduced-live",
+      "implementation": {
+        "ledgerState": "historical server-workload allegation unsubstantiated; no scope rewrite",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    },
+    {
+      "id": "OB-A27-REACHABILITY",
+      "originalFinding": "A27; F12; W17-8",
+      "owner": "verification",
+      "kind": "verification",
+      "severity": "unrated",
+      "difficulty": "high",
+      "effort": "4–8h",
+      "vector": "controlled-address-routing-evidence",
+      "title": "Separate IPv6 classification from translator reachability",
+      "body": "After correcting the exact IPv6 segment explanations, establish any routing allegation in an isolated network fixture with explicitly configured translation and an owned destination. Record DNS answers, canonical address bytes, the selected connection address and the destination actually reached, preserving the all-address checks and connection pinning. Exercise supported and absent translator configurations independently. Close with a reachable, policy-violating destination or a bounded negative result for those configurations; a public classification alone cannot establish an SSRF path on ordinary supported hosts.",
+      "bodyWordCount": 80,
+      "originalAuditEvidenceClassification": "classifier-only",
+      "implementation": {
+        "ledgerState": "classifier tested; configured translator routing remains open",
+        "currentState": "scoped-implementation-or-adjudication-as-recorded",
+        "openFollowups": [],
+        "closureClaim": false
+      }
+    }
+  ],
+  "reviewFollowUp": {
+    "date": "2026-12-03",
+    "reviewedCommit": "8229aeecb60d93b66c277ddacb43e698778702ad",
+    "adjudication": "docs/PR1-REVIEW-ADJUDICATION-2026-12-03.md",
+    "adjudicationVietnamese": "docs/PR1-REVIEW-ADJUDICATION-2026-12-03.vi.md",
+    "scope": "Original 95 bodies, historical implementation states and closureClaim values retained; this dated overlay supplies PF follow-up status, not universal closure.",
+    "implementedScoped": [
+      "PF01",
+      "PF02",
+      "PF05",
+      "PF09"
+    ],
+    "nativeVerificationPending": [],
+    "remainingRuntime": [
+      "PF03",
+      "PF04",
+      "PF06",
+      "PF07",
+      "PF08"
+    ],
+    "additionalCleanup": [
+      "R3a",
+      "R3d"
+    ],
+    "publicationPendingChecks": [
+      "local-clippy",
+      "local-independent-features",
+      "local-debug-app-build",
+      "fresh-hosted-ci"
+    ],
+    "subsequentCiRepair": {
+      "id": "CI05",
+      "severity": "P2",
+      "failedRun": 47004727942,
+      "failure": "Clippy absent from pinned Rust1.90.0 after build/tests passed",
+      "state": "implemented-hosted-check-pending",
+      "targetedLocalRegression": "fails before repair; passes after repair with missing-component controls",
+      "runtimeSourceChanged": false
+    }
+  }
+}

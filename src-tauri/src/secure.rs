@@ -8,7 +8,10 @@
 // the documented posture (SECURITY.md, "Authentication data at rest").
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::io::Write;
+use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::Manager;
 
 const MAX_VALUE: usize = 256 * 1024; // tokens + profile lists are KBs; reject absurd sizes
@@ -46,10 +49,58 @@ fn read_capped_blob(path: &std::path::Path) -> Result<Option<Vec<u8>>, String> {
     if meta.len() > MAX_BLOB {
         return Err("secure store: blob exceeds the size bound".into());
     }
-    match fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("secure read: {e}")),
+    use std::io::Read;
+    let file = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("secure read: {e}")),
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_BLOB + 1).read_to_end(&mut bytes).map_err(|e| format!("secure read: {e}"))?;
+    if bytes.len() as u64 > MAX_BLOB { return Err("secure store: blob exceeds the size bound".into()); }
+    Ok(Some(bytes))
+}
+
+// Publication and deletion share one linearization point, including concurrent IPC.
+fn store_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+struct PendingBlob(PathBuf);
+impl Drop for PendingBlob {
+    fn drop(&mut self) { let _ = fs::remove_file(&self.0); }
+}
+#[cfg(windows)]
+fn replace_blob(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
+    let from: Vec<u16> = from.as_os_str().encode_wide().chain(Some(0)).collect();
+    let to: Vec<u16> = to.as_os_str().encode_wide().chain(Some(0)).collect();
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) } == 0 {
+        Err(std::io::Error::last_os_error())
+    } else { Ok(()) }
+}
+#[cfg(not(windows))]
+fn replace_blob(from: &Path, to: &Path) -> std::io::Result<()> { fs::rename(from, to) }
+
+fn publish_blob_with(path: &Path, blob: &[u8], before_publish: impl FnOnce() -> std::io::Result<()>) -> Result<(), String> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let _lock = store_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let temp = path.with_extension(format!("tmp-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let pending = PendingBlob(temp);
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&pending.0)
+        .map_err(|e| format!("secure temporary write: {e}"))?;
+    file.write_all(blob).and_then(|_| file.sync_all()).map_err(|e| format!("secure temporary write: {e}"))?;
+    drop(file); // Windows publication requires closing our writer first.
+    before_publish().map_err(|e| format!("secure publication: {e}"))?;
+    replace_blob(&pending.0, path).map_err(|e| format!("secure publication: {e}"))
+}
+fn delete_blob(path: &Path) -> Result<(), String> {
+    let _lock = store_lock().lock().unwrap_or_else(|e| e.into_inner());
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("secure delete: {e}")),
     }
 }
 
@@ -124,7 +175,7 @@ pub async fn secure_put(app: tauri::AppHandle, name: String, plaintext: String) 
     // for secure_get. The whole put now touches the filesystem only off-thread.
     tauri::async_runtime::spawn_blocking(move || {
         let path = blob_path(&app, &name)?;
-        fs::write(path, blob).map_err(|e| format!("secure write: {e}"))
+        publish_blob_with(&path, &blob, || Ok(()))
     })
         .await
         .map_err(|e| format!("join: {e}"))?
@@ -160,10 +211,7 @@ pub async fn secure_del(app: tauri::AppHandle, name: String) -> Result<(), Strin
     // off the async path, matching secure_get/secure_put.
     tauri::async_runtime::spawn_blocking(move || {
         let path = blob_path(&app, &name)?;
-        if path.exists() {
-            fs::remove_file(&path).map_err(|e| format!("secure delete: {e}"))?;
-        }
-        Ok(())
+        delete_blob(&path)
     })
     .await
     .map_err(|e| format!("join: {e}"))?
@@ -172,6 +220,34 @@ pub async fn secure_del(app: tauri::AppHandle, name: String) -> Result<(), Strin
 #[cfg(test)]
 mod blob_tests {
     use super::*;
+
+    #[test]
+    fn atomic_publication_preserves_old_blob_on_failure_and_replaces_existing() {
+        let dir = std::env::temp_dir().join(format!("delcc-atomic-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("value.bin");
+        publish_blob_with(&path, b"old", || Ok(())).unwrap();
+        assert!(publish_blob_with(&path, b"new", || Err(std::io::Error::other("injected publication failure"))).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        publish_blob_with(&path, b"new", || Ok(())).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "failed publication removes its temp file");
+        delete_blob(&path).unwrap(); delete_blob(&path).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn concurrent_put_and_delete_are_serialized_and_missing_delete_succeeds() {
+        let dir = std::env::temp_dir().join(format!("delcc-secure-race-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = std::sync::Arc::new(dir.join("value.bin"));
+        std::thread::scope(|scope| {
+            for n in 0..4 { let path=path.clone(); scope.spawn(move || {
+                for _ in 0..25 { if n % 2 == 0 { publish_blob_with(&path, b"complete", || Ok(())).unwrap(); } else { delete_blob(&path).unwrap(); } }
+            }); }
+        });
+        if let Some(value) = read_capped_blob(&path).unwrap() { assert_eq!(value, b"complete"); }
+        delete_blob(&path).unwrap(); fs::remove_dir_all(dir).unwrap();
+    }
 
     // pass #163 (wave-12 W12-11): the first-boot contract — a missing blob is Ok(None),
     // not an Err (#158's metadata pre-check had turned NotFound into a hard error). The

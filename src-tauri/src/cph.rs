@@ -19,7 +19,8 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
+use crate::process::ManagedChild as Child;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -64,7 +65,7 @@ pub(crate) fn kill_tree_reported(pid: u32) -> bool {
         c.args(["/PID", &pid.to_string(), "/T", "/F"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         // SW-N3 (the wave-16 adjudication): the taskkill result is checked — the
         // caller decides the fallback instead of a failed kill retiring silently.
-        match c.status() {
+        match crate::process::status(&mut c, Duration::from_secs(2)) {
             Ok(st) if st.success() => true,
             Ok(st) => {
                 eprintln!("delcc cph: taskkill /PID {pid} exited {}", st.code().unwrap_or(-1));
@@ -80,7 +81,7 @@ pub(crate) fn kill_tree_reported(pid: u32) -> bool {
     {
         let mut c = Command::new("kill");
         c.args(["-KILL", "--", &format!("-{pid}")]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        let _ = c.status();
+        crate::process::status(&mut c, Duration::from_secs(2)).map(|s| s.success()).unwrap_or(false)
     }
 }
 
@@ -93,21 +94,22 @@ pub(crate) fn kill_tree_reported(pid: u32) -> bool {
 // means dropping the Job terminates the whole process tree, not just the direct child —
 // closes the long-standing "child survives kill()" gap (a `go run` or shelled-out compiler
 // spawning a grandchild previously could outlive `child.kill()`).
-#[cfg(all(windows, feature = "job-mem-cap"))]
+#[cfg(windows)]
 pub(crate) mod job {
     use std::ffi::c_void;
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        QueryInformationJobObject, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
 
-    pub struct Job(HANDLE);
-    // An exclusively-owned HANDLE is safe to move between threads; the debug session
-    // (static Mutex) requires Send.
-    unsafe impl Send for Job {}
+    struct JobHandle(HANDLE);
+    unsafe impl Send for JobHandle {}
+    unsafe impl Sync for JobHandle {}
+    #[derive(Clone)]
+    pub struct Job(std::sync::Arc<JobHandle>);
 
     impl Job {
         // Best-effort only: any failure here just means no cap this run — same as before this lane.
@@ -121,6 +123,7 @@ pub(crate) mod job {
             Self::attach_with(child, None)
         }
         fn attach_with(child: &std::process::Child, memory_limit_mb: Option<u64>) -> Option<Job> {
+            let memory_limit_mb=memory_limit_mb.filter(|_|cfg!(feature="job-mem-cap"));
             unsafe {
                 let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
                 if job.is_null() { // windows-sys ≥0.52: HANDLE is a *mut c_void, not an isize — no == 0
@@ -146,17 +149,18 @@ pub(crate) mod job {
                     CloseHandle(job);
                     return None;
                 }
-                Some(Job(job))
+                Some(Job(std::sync::Arc::new(JobHandle(job))))
             }
         }
 
         // Peak committed memory the job ever reported, in bytes. None if the query failed.
+        pub fn terminate(&self)->bool { unsafe { TerminateJobObject(self.0.0, 1)!=0 } }
         pub fn peak_bytes(&self) -> Option<u64> {
             unsafe {
                 let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
                 let mut returned: u32 = 0;
                 let ok = QueryInformationJobObject(
-                    self.0,
+                    self.0.0,
                     JobObjectExtendedLimitInformation,
                     &mut info as *mut _ as *mut c_void,
                     std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
@@ -170,7 +174,7 @@ pub(crate) mod job {
         }
     }
 
-    impl Drop for Job {
+    impl Drop for JobHandle {
         fn drop(&mut self) {
             // KILL_ON_JOB_CLOSE: this also reaps any surviving descendant processes.
             unsafe {
@@ -186,15 +190,15 @@ pub(crate) mod job {
 // child is now created SUSPENDED (its single initial thread never runs), assigned, and
 // only then resumed; anything it spawns from its first instruction onward inherits the
 // job. A failed resume is fatal to the run (killed + error) rather than a silent hang.
-#[cfg(all(windows, feature = "job-mem-cap"))]
+#[cfg(windows)]
 pub(crate) fn spawn_suspended(cmd: &mut Command) -> std::io::Result<Child> {
     use std::os::windows::process::CommandExt;
     // CREATE_NO_WINDOW (the new_cmd default, re-applied) | CREATE_SUSPENDED
     cmd.creation_flags(0x0800_0000 | 0x0000_0004);
-    cmd.spawn()
+    crate::process::spawn(cmd)
 }
 
-#[cfg(all(windows, feature = "job-mem-cap"))]
+#[cfg(windows)]
 pub(crate) fn resume_process(pid: u32) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -241,7 +245,7 @@ pub(crate) fn resume_process(pid: u32) -> bool {
 
 // Spawn + job assignment in the W8-10 order (suspended → assign → resume), shared by
 // the memory-capped run path and the debug engines' tracked spawns.
-#[cfg(all(windows, feature = "job-mem-cap"))]
+#[cfg(windows)]
 pub(crate) fn spawn_tracked_suspended(
     cmd: &mut Command,
     memory_limit_mb: Option<u64>,
@@ -294,7 +298,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 struct ActiveJob {
     id: u64,
-    cancel: AtomicBool,
+    cancel: Arc<AtomicBool>,
+    debug_request: Option<String>,
+    is_debug: bool,
     pid: AtomicU32, // 0 = nothing running right now
 }
 
@@ -312,6 +318,7 @@ pub(crate) struct Inner {
     allowed: Mutex<AllowedBinaries>, // pass #78: the exec allowlist, see validate_binary
     persist_dir: Mutex<Option<PathBuf>>, // pass #96: where the override registry lives
     detect_cache: Mutex<Option<(std::time::Instant, Vec<Toolchain>)>>, // pass #129 (A5): the 60 s detection TTL
+    cancelled_debug: Mutex<HashMap<String, Instant>>,
     detect_gate: tauri::async_runtime::Mutex<()>, // pass #141 (W8-L01): concurrent detections coalesce here
 }
 
@@ -384,15 +391,31 @@ pub(crate) struct JobGuard {
 }
 
 impl JobGuard {
-    pub(crate) fn begin(inner: &Arc<Inner>) -> Result<JobGuard, String> {
-        let mut slot = lock(&inner.active);
-        if slot.is_some() {
-            return Err("a local run is already in progress".into());
-        }
-        let job = Arc::new(ActiveJob { id: JOB_SEQ.fetch_add(1, Ordering::Relaxed), cancel: AtomicBool::new(false), pid: AtomicU32::new(0) });
-        *slot = Some(job.clone());
-        Ok(JobGuard { inner: inner.clone(), job })
+    pub(crate) fn begin(inner: &Arc<Inner>) -> Result<JobGuard, String> { Self::begin_owned(inner,None,false) }
+    fn begin_debug(inner:&Arc<Inner>, request:Option<String>)->Result<JobGuard,String> { Self::begin_owned(inner,request,true) }
+    fn begin_owned(inner:&Arc<Inner>, request:Option<String>, is_debug:bool)->Result<JobGuard,String> {
+        if let Some(id)=request.as_deref() { validate_debug_id(id)?; }
+        let mut slot=lock(&inner.active);
+        if slot.is_some() { return Err("a local run is already in progress".into()); }
+        let mut cancelled=lock(&inner.cancelled_debug);
+        cancelled.retain(|_,at| at.elapsed()<Duration::from_secs(120));
+        if request.as_ref().is_some_and(|id| cancelled.contains_key(id)) { return Err("debug start was cancelled".into()); }
+        let job=Arc::new(ActiveJob { id:JOB_SEQ.fetch_add(1,Ordering::Relaxed), cancel:Arc::new(AtomicBool::new(false)), pid:AtomicU32::new(0), debug_request:request, is_debug });
+        *slot=Some(job.clone());
+        Ok(JobGuard {inner:inner.clone(),job})
     }
+    pub(crate) fn cancellation(&self)->Arc<AtomicBool> { self.job.cancel.clone() }
+    pub(crate) fn matches_request(&self, request:Option<&str>)->bool { request.is_none() || self.job.debug_request.as_deref()==request }
+    pub(crate) fn matches_step_request(&self, request:Option<&str>)->bool {
+        // Older callers without a stable startup ID must restart through the current client.
+        request.is_some() && self.job.debug_request.as_deref()==request && !self.job.cancel.load(Ordering::SeqCst)
+    }
+}
+fn validate_debug_id(id:&str)->Result<(),String> {
+    if id.is_empty() || id.len()>80 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b==b'-' || b==b'_') {
+        return Err("invalid debug request ID".into());
+    }
+    Ok(())
 }
 
 impl Drop for JobGuard {
@@ -509,6 +532,24 @@ impl CphState {
             Some(j) => { j.cancel.store(true, Ordering::SeqCst); true }
             None => false,
         }
+    }
+
+    fn stop_debug(&self, request:Option<&str>)->Result<bool,String> {
+        if let Some(id)=request { validate_debug_id(id)?; }
+        let active=lock(&self.0.active);
+        if let Some(id)=request {
+            let mut cancelled=lock(&self.0.cancelled_debug);
+            cancelled.retain(|_,at| at.elapsed()<Duration::from_secs(120));
+            if cancelled.len()>=64 && !cancelled.contains_key(id) {
+                if let Some(old)=cancelled.iter().min_by_key(|(_,at)| **at).map(|(id,_)|id.clone()) { cancelled.remove(&old); }
+            }
+            cancelled.insert(id.to_string(),Instant::now());
+        }
+        if let Some(job)=active.as_ref().filter(|j| j.is_debug && (request.is_none() || j.debug_request.as_deref()==request)) {
+            job.cancel.store(true,Ordering::SeqCst);
+            return Ok(true);
+        }
+        Ok(request.is_some())
     }
 
     /// App exit: kill whatever is running right now and drop the cached build dir.
@@ -634,13 +675,13 @@ pub(crate) fn probe_with_limit(bin: &str, args: &[&str], timeout: Duration, cap:
         use std::os::unix::process::CommandExt;
         c.process_group(0);
     }
-    #[cfg(all(windows, feature = "job-mem-cap"))]
+    #[cfg(windows)]
     let (mut child, _probe_job) = match spawn_tracked_suspended(&mut c, None) {
         Ok(pair) => pair,
         Err(_) => return None,
     };
-    #[cfg(not(all(windows, feature = "job-mem-cap")))]
-    let mut child = c.spawn().ok()?;
+    #[cfg(not(windows))]
+    let mut child = crate::process::spawn(&mut c).ok()?;
     let out_pipe = child.stdout.take()?;
     let err_pipe = child.stderr.take()?;
     // pass #157 (wave-11 W11-L01): the streams are TAGGED and combined
@@ -786,6 +827,9 @@ fn pinned_binary(binary: &str) -> Result<String, String> {
 }
 
 fn probe_one(candidates: &[&str], version_args: &[&str]) -> Option<(String, String)> {
+    probe_one_with(candidates, &resolve_in_path, &|path|probe_with_limit(path,version_args,PROBE_TIMEOUT,PROBE_CAP))
+}
+fn probe_one_with(candidates:&[&str], resolve:&dyn Fn(&str)->Option<PathBuf>, probe:&dyn Fn(&str)->Option<(bool,String)>)->Option<(String,String)> {
     for bin in candidates {
         // pass #157 (W11-05): every bare candidate is probed by its RESOLVED ABSOLUTE
         // path and that path is what the allowlist stores — executable identity is
@@ -793,9 +837,10 @@ fn probe_one(candidates: &[&str], version_args: &[&str]) -> Option<(String, Stri
         let pinned = if std::path::Path::new(bin).is_absolute() {
             bin.to_string()
         } else {
-            resolve_in_path(bin)?.to_string_lossy().into_owned()
+            let Some(path) = resolve(bin) else { continue; };
+            path.to_string_lossy().into_owned()
         };
-        let Some((ok, combined)) = probe_with_limit(pinned.as_str(), version_args, PROBE_TIMEOUT, PROBE_CAP) else {
+        let Some((ok, combined)) = probe(pinned.as_str()) else {
             continue;
         };
         // several of these (java -version, fpc -iV on some builds) write to stderr, not stdout.
@@ -1291,6 +1336,7 @@ fn validate_binary(inner: &Inner, lang_key: &str, binary: &str) -> Result<(), St
 // confirmation could NEVER succeed and no toolchain override was ever registrable.
 // MB_YESNO matches the question being asked; the return-code mapping is a pure fn so
 // tests reach it on every platform (the dialog itself stays cfg'd out of tests).
+#[cfg(any(windows, test))]
 fn confirm_rc_is_yes(rc: i32) -> bool {
     rc == 6 // windows_sys IDYES; 1=IDOK, 2=IDCANCEL, 7=IDNO all refuse
 }
@@ -1303,6 +1349,7 @@ fn confirm_rc_is_yes(rc: i32) -> bool {
 // pass #158 (wave-c C2): MB_DEFBUTTON2 (0x100) joins the flags — the consent dialog
 // defaults to NO, so a keystroke racing a planted-candidate dialog (He typing while
 // cph_detect raises it) REFUSES instead of accepting. Enter/Space now refuse.
+#[cfg(any(windows, test))]
 const OVERRIDE_DIALOG_FLAGS: u32 = 0x4 | 0x20 | 0x10000 | 0x40000 | 0x100;
 
 #[cfg(all(windows, not(test)))]
@@ -1685,6 +1732,7 @@ fn read_pipe(mut pipe: impl CapturePipe, stop: Arc<AtomicBool>, limited: Arc<Ato
 // got n + (2n+1) = 3n+1 backslashes and a trailing run got 3n — both wrong. The
 // MSVCRT rule is: n backslashes before a quote → 2n+1; before a normal char → n;
 // before the closing quote → 2n. Buffer the count and flush it at the delimiter.
+#[cfg(any(windows, test))]
 fn quote_windows_arg(arg: &std::ffi::OsStr) -> String {
     let s = arg.to_string_lossy();
     let mut q = String::with_capacity(s.len() + 2);
@@ -1766,6 +1814,7 @@ fn capture(mut cmd: Command, input: Option<&str>, limit: Duration, _memory_limit
             // new_tmp_dir); the post-creation label route is gone (1008 without
             // SeSecurityPrivilege). The corner's existence is the containment proof.
             if !dir.exists() {
+                result.spawn_err = Some("sandbox: session directory is missing".into());
                 return result;
             }
             let sandboxed = true;
@@ -1800,34 +1849,19 @@ fn capture(mut cmd: Command, input: Option<&str>, limit: Duration, _memory_limit
         use std::os::unix::process::CommandExt;
         cmd.process_group(0); // own group -> kill_tree can reach every descendant
     }
-    // pass #142 (wave-8 W8-10): a memory-capped run spawns SUSPENDED, attaches to its
-    // Job, then resumes — the old spawn-then-attach window let a fast child fork a
-    // descendant the cap and KILL_ON_JOB_CLOSE never covered. Runs without a cap keep
-    // the plain spawn (their containment is kill_tree, which reaches the whole tree).
-    #[cfg(all(windows, feature = "job-mem-cap"))]
-    let (mut child, _job) = match _memory_limit_mb {
-        Some(_) => match spawn_tracked_suspended(&mut cmd, _memory_limit_mb) {
+    // Every compiler/run child is tracked before its first instruction, including
+    // uncapped builds. Descendant ownership must not depend on memory-cap policy.
+    #[cfg(windows)]
+    let (mut child, mut _job) = match spawn_tracked_suspended(&mut cmd, _memory_limit_mb) {
             Ok(pair) => pair,
             Err(e) => {
                 drop(cmd); // close the input handle before removing its temporary file
                 result.spawn_err = Some(e);
                 return result;
             }
-        },
-        None => (
-            match cmd.spawn() {
-                Ok(c) => c,
-                Err(e) => {
-                    drop(cmd);
-                    result.spawn_err = Some(e.to_string());
-                    return result;
-                }
-            },
-            None,
-        ),
     };
-    #[cfg(not(all(windows, feature = "job-mem-cap")))]
-    let mut child: Child = match cmd.spawn() {
+    #[cfg(not(windows))]
+    let mut child: Child = match crate::process::spawn(&mut cmd) {
         Ok(c) => c,
         Err(e) => {
             drop(cmd); // close the input handle before removing its temporary file
@@ -1867,9 +1901,16 @@ fn capture(mut cmd: Command, input: Option<&str>, limit: Duration, _memory_limit
         }
         result.timed_out = !result.cancelled && !result.output_limited && start.elapsed() >= limit;
         if result.cancelled || result.timed_out || result.output_limited || failed.load(Ordering::SeqCst) || result.capture_err.is_some() {
-            kill_tree(pid);
-            let _ = child.kill(); // fallback if taskkill/kill is unavailable
-            if result.status.is_none() { result.status = child.wait().ok(); }
+            #[cfg(windows)]
+            { result.peak_bytes = _job.as_ref().and_then(|j| j.peak_bytes()); drop(_job.take()); }
+            #[cfg(not(windows))]
+            kill_tree(pid); // reaches descendants even after the direct parent exited
+            if result.status.is_none() {
+                match child.terminate_and_wait() {
+                    Ok(status) => result.status=Some(status),
+                    Err(e) => { result.capture_err=Some(format!("termination: {e}")); kill_tree(pid); }
+                }
+            }
             break;
         }
         std::thread::sleep(PIPE_POLL);
@@ -1877,8 +1918,8 @@ fn capture(mut cmd: Command, input: Option<&str>, limit: Duration, _memory_limit
 
     // query peak memory BEFORE the job handle drops — dropping it (KILL_ON_JOB_CLOSE)
     // is also what guarantees any surviving descendant actually dies.
-    #[cfg(all(windows, feature = "job-mem-cap"))]
-    { result.peak_bytes = _job.as_ref().and_then(|j| j.peak_bytes()); drop(_job); }
+    #[cfg(windows)]
+    { if result.peak_bytes.is_none() { result.peak_bytes = _job.as_ref().and_then(|j| j.peak_bytes()); } drop(_job); }
     // Readers check this flag before every bounded nonblocking read. No blocked
     // worker is detached, even if a descendant escaped process-tree termination.
     stop_readers.store(true, Ordering::SeqCst);
@@ -2034,7 +2075,15 @@ fn ok_prep() -> Prep {
 // while Run skips it and lets the interpreter report any error per case, exactly as before.
 // `debug`: pass #106 — the -g -O0 build for the step-by-step debugger (same allowlisted
 // compiler, same tmp layout; only the optimization flags differ).
-#[allow(clippy::too_many_arguments)] // the flags are orthogonal; a struct would just move the noise
+fn go_build_command(binary:&str, tmp:&Path, bin:&Path, source:&Path, debug:bool)->Command {
+    let mut command=new_cmd(binary);
+    command.current_dir(tmp).arg("build");
+    if debug { command.arg("-gcflags=all=-N -l"); }
+    command.arg("-o").arg(bin).arg(source);
+    command
+}
+
+#[allow(clippy::too_many_arguments)] // existing explicit build inputs
 fn prepare(lang_key: &str, binary: &str, source: &str, tmp: &Path, check_scripts: bool, job: &ActiveJob, std: Option<&str>, debug: bool) -> Result<Prep, String> {
     let pinned = pinned_binary(binary)?; // pass #163 (W12-04): execute the PATH-pinned path, never an exe-dir neighbor
     let binary = pinned.as_str();
@@ -2082,12 +2131,7 @@ fn prepare(lang_key: &str, binary: &str, source: &str, tmp: &Path, check_scripts
         "go" => {
             // was `go run` per case (compile errors surfaced as per-case RE, and every case
             // recompiled). Building once gives a real compile step: CE state, faster cases.
-            let mut c = new_cmd(binary);
-            c.current_dir(tmp);
-            // pass #124: the step-by-step lane disables optimizations and inlining —
-            // the standard gdb-on-Go recipe; without it every step lands in the runtime.
-            if debug { c.arg("-gcflags=all=-N -l"); }
-            c.arg("build").arg("-o").arg(&bin).arg(&src);
+            let c=go_build_command(binary,tmp,&bin,&src,debug);
             compile_step(c, binary, false, Some(&bin), job)
         }
         "python" if check_scripts => {
@@ -2270,6 +2314,8 @@ pub async fn cph_stop(state: tauri::State<'_, CphState>) -> Result<bool, String>
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DebugStartRequest {
+    #[serde(default)]
+    request_id: Option<String>,
     lang_key: String,
     binary: String,
     source: String,
@@ -2301,11 +2347,7 @@ fn debug_start_blocking(inner: Arc<Inner>, req: DebugStartRequest) -> Result<cra
         return Err("CPH: debug stdin exceeds 256 KiB".into());
     }
     validate_binary(&inner, &req.lang_key, &req.binary)?;
-    let guard = JobGuard::begin(&inner)?;
-    // F3c (the Gemini audit): the interrupt reset happens HERE, before the compile
-    // phase — a Stop issued during prepare() must survive into start_gdb's checks,
-    // not be discarded by the old reset inside start_gdb.
-    crate::debug::reset_interrupt();
+    let guard = JobGuard::begin_debug(&inner, req.request_id.clone())?;
     let std = sanitize_std(&req.std);
     let tmp = new_tmp_dir(guard.job.id)?;
     let prep = match prepare(&req.lang_key, &req.binary, &req.source, &tmp, false, &guard.job, std.as_deref(), true) {
@@ -2316,6 +2358,8 @@ fn debug_start_blocking(inner: Arc<Inner>, req: DebugStartRequest) -> Result<cra
         let _ = fs::remove_dir_all(&tmp);
         return Err(format!("compile failed:\n{}", prep.log));
     }
+    if guard.job.cancel.load(Ordering::SeqCst) { let _=fs::remove_dir_all(&tmp); return Err("debug start was cancelled".into()); }
+    let compiler_binary=match pinned_binary(&req.binary) { Ok(binary)=>binary, Err(e)=>{let _=fs::remove_dir_all(&tmp);return Err(e);} };
     let params = crate::debug::StartParams {
         lang_key: req.lang_key.clone(),
         exe: exe_path(&tmp),
@@ -2326,7 +2370,7 @@ fn debug_start_blocking(inner: Arc<Inner>, req: DebugStartRequest) -> Result<cra
         // would resolve through Windows' exe-dir-first search and a planted
         // python.exe beside delcc.exe would win. Pin through PATH exactly like the
         // compile lane's prepare does; the absolute inputs pass through unchanged.
-        compiler_binary: pinned_binary(&req.binary)?,
+        compiler_binary,
         // pass #142 (wave-8 W8-06): the sibling-gdb auto-trust extends ONLY to compilers
         // the detector probed without any consent (trusted_detect). Confirmed planted
         // candidates and Settings overrides bought trust for the COMPILER path alone —
@@ -2350,20 +2394,119 @@ pub async fn debug_start(state: tauri::State<'_, CphState>, req: DebugStartReque
 }
 
 #[tauri::command]
-pub async fn debug_step(kind: String, steps: Option<u32>) -> Result<crate::debug::DebugSnapshot, String> {
-    // pass #130 (He): the step slider's count — None (missing arg) and out-of-range
-    // values clamp to one honest step inside debug::step.
-    tauri::async_runtime::spawn_blocking(move || crate::debug::step(&kind, steps.unwrap_or(1))).await.map_err(|e| e.to_string())?
+pub async fn debug_step(kind: String, steps: Option<u32>, request_id: Option<String>) -> Result<crate::debug::DebugSnapshot, String> {
+    if let Some(id)=request_id.as_deref() { validate_debug_id(id)?; }
+    // Resolve the expected owner inside the blocking worker, under SESSION's lock.
+    tauri::async_runtime::spawn_blocking(move || crate::debug::step(&kind, steps.unwrap_or(1), request_id.as_deref())).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn debug_stop() -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || Ok(crate::debug::stop_session())).await.map_err(|e| e.to_string())?
+pub async fn debug_stop(state: tauri::State<'_, CphState>, request_id: Option<String>) -> Result<bool, String> {
+    // Signal the job-owned token BEFORE waiting for SESSION (a step may hold it).
+    let cancelled=state.stop_debug(request_id.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || crate::debug::stop_session(request_id.as_deref()).map(|stopped| stopped || cancelled))
+        .await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct DebugSmokeCleanup(CphState);
+    impl Drop for DebugSmokeCleanup {
+        fn drop(&mut self) { let _=self.0.stop_debug(None); let _=crate::debug::stop_session(None); }
+    }
+    fn smoke_start(lang:&str, binary:String, source:&str, id:&str)->(DebugSmokeCleanup,crate::debug::DebugSnapshot) {
+        assert!(Path::new(&binary).is_absolute(),"smoke toolchain must be explicitly selected by absolute path");
+        let state=CphState::default();
+        lock(&state.0.allowed).overrides.insert(lang.into(),binary.clone());
+        let cleanup=DebugSmokeCleanup(state.clone());
+        let snapshot=debug_start_blocking(state.0.clone(),DebugStartRequest {request_id:Some(id.into()),lang_key:lang.into(),binary,source:source.into(),stdin_text:String::new(),std:None}).expect("production debug startup");
+        (cleanup,snapshot)
+    }
+    #[test]
+    #[ignore = "opt-in production GDB smoke: set DELCC_TEST_CPP to an absolute compiler and select GDB via PATH; run serially with an outer timeout"]
+    fn production_gdb_start_step_nonzero_exit_stop_smoke() {
+        let binary=std::env::var("DELCC_TEST_CPP").expect("set DELCC_TEST_CPP before explicitly running this smoke");
+        let (cleanup,first)=smoke_start("cpp",binary,"int main() {\nint value=7;\nreturn value;\n}\n","gdb-smoke");
+        assert!(!first.exited);assert!(first.line.is_some(),"first real GDB frame");
+        let stepped=crate::debug::step("over",1,Some("gdb-smoke")).expect("production GDB step");assert!(!stepped.exited);
+        let exited=crate::debug::step("continue",1,Some("gdb-smoke")).expect("production GDB continue");
+        assert!(exited.exited);assert_eq!(exited.exit_code,Some(7));
+        cleanup.0.stop_debug(Some("gdb-smoke")).unwrap();
+        assert!(crate::debug::stop_session(Some("gdb-smoke")).unwrap());
+        assert!(lock(&cleanup.0.0.active).is_none(),"stop releases the production job owner");
+    }
+    #[test]
+    #[ignore = "opt-in production PDB smoke: set DELCC_TEST_PYTHON to an absolute Python; run serially with an outer timeout"]
+    fn production_pdb_start_locals_step_stop_smoke() {
+        let binary=std::env::var("DELCC_TEST_PYTHON").expect("set DELCC_TEST_PYTHON before explicitly running this smoke");
+        let started=Instant::now();
+        let (cleanup,first)=smoke_start("python",binary,"x=7\nquoted=\"both ' and \\\" quotes\"\ntext='héllo😀'\nprint('owned-pdb-smoke', x)\nx+=1\n","pdb-smoke");
+        assert!(!first.exited);assert!(started.elapsed()<Duration::from_secs(10),"initial locals query must not consume its 30s timeout");
+        let stepped=crate::debug::step("over",1,Some("pdb-smoke")).expect("production PDB step");
+        assert!(stepped.locals.iter().any(|v|v.name=="x" && v.value=="7"),"real JSON locals must be parsed");
+        let quoted=crate::debug::step("over",1,Some("pdb-smoke")).expect("production quoted-locals step");
+        assert!(quoted.locals.iter().any(|v|v.name=="quoted" && v.value.contains("both") && v.value.contains('\'') && v.value.contains('"')),"quoted locals survive the framed JSON protocol");
+        let unicode=crate::debug::step("over",1,Some("pdb-smoke")).expect("production Unicode-locals step");
+        assert!(unicode.locals.iter().any(|v|v.name=="text" && v.value.contains("héllo😀")),"Unicode locals survive the framed JSON protocol");
+        assert!(started.elapsed()<Duration::from_secs(15),"all real locals queries must remain prompt");
+        let exited=crate::debug::step("continue",1,Some("pdb-smoke")).expect("production PDB continue");
+        assert!(exited.exited);assert!(exited.output.contains("owned-pdb-smoke 7"));
+        cleanup.0.stop_debug(Some("pdb-smoke")).unwrap();
+        assert!(crate::debug::stop_session(Some("pdb-smoke")).unwrap());
+        assert!(lock(&cleanup.0.0.active).is_none());
+    }
+
+    #[test]
+    fn debug_cancel_before_start_and_late_stop_do_not_cross_owners() {
+        let state=CphState::default();
+        assert!(state.stop_debug(Some("before")).unwrap());
+        assert!(JobGuard::begin_debug(&state.0,Some("before".into())).is_err());
+        let first=JobGuard::begin_debug(&state.0,Some("old".into())).unwrap();
+        let cancelled=first.cancellation();
+        state.stop_debug(Some("old")).unwrap(); assert!(cancelled.load(Ordering::SeqCst));
+        drop(first);
+        let next=JobGuard::begin_debug(&state.0,Some("new".into())).unwrap();
+        state.stop_debug(Some("old")).unwrap();
+        assert!(!next.cancellation().load(Ordering::SeqCst));
+        assert!(next.matches_request(Some("new"))); assert!(!next.matches_request(Some("old")));
+        assert!(next.matches_step_request(Some("new")));
+        assert!(!next.matches_step_request(Some("old")));
+        assert!(!next.matches_step_request(None));
+        state.stop_debug(Some("new")).unwrap();
+        assert!(!next.matches_step_request(Some("new")));
+        drop(next);
+        let legacy=JobGuard::begin_debug(&state.0,None).unwrap();
+        assert!(!legacy.matches_step_request(None));
+        assert!(!legacy.matches_step_request(Some("new")));
+    }
+    #[test]
+    fn missing_primary_name_still_probes_the_supported_alternate() {
+        for (primary,alternate) in [("g++","clang++"),("python3","python")] {
+            let resolver=|name:&str| (name==alternate).then(||PathBuf::from(format!("installed/{name}")));
+            let probe=|path:&str| Some((true,format!("{path} version 1")));
+            let found=probe_one_with(&[primary,alternate],&resolver,&probe).unwrap();
+            assert!(found.0.ends_with(alternate));
+        }
+    }
+    #[test]
+    fn go_debug_flags_follow_the_build_subcommand() {
+        let cmd=go_build_command("go",Path::new("."),Path::new("out"),Path::new("main.go"),true);
+        let args:Vec<_>=cmd.get_args().map(|a|a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args,["build","-gcflags=all=-N -l","-o","out","main.go"]);
+    }
+    #[cfg(windows)]
+    #[test]
+    fn missing_sandbox_directory_is_a_spawn_failure_without_a_child() {
+        let inner=Arc::new(Inner::default()); let guard=JobGuard::begin(&inner).unwrap();
+        let dir=std::env::temp_dir().join(format!("delcc-missing-cwd-{}",guard.job.id));
+        let _=fs::remove_dir_all(&dir);
+        let mut command=new_cmd("cmd"); command.current_dir(&dir);
+        let captured=capture(command,None,Duration::from_millis(100),Some(256),&guard.job,true);
+        assert!(captured.spawn_err.unwrap().contains("session directory is missing"));
+        assert!(captured.status.is_none()); assert_eq!(guard.job.pid.load(Ordering::SeqCst),0);
+    }
 
     #[cfg(windows)]
     #[test]
@@ -2649,7 +2792,9 @@ mod tests {
         // pass #163 (wave-12 W12-14): page-named distinct paths cannot grow the map without
         // bound — at the cap, a new path evicts the oldest instead of adding an entry.
         let mut a = AllowedBinaries::default();
-        let old = std::time::Instant::now() - std::time::Duration::from_secs(3600);
+        // Distinct paths do not hit the per-path cooldown. Their age is irrelevant
+        // to eviction, and subtracting an hour can underflow on a fresh runner.
+        let old = std::time::Instant::now();
         for i in 0..128 {
             a.last_dialog.insert(format!("C:\\old\\{i}.exe"), old);
         }

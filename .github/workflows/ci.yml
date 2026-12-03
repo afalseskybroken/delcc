@@ -19,11 +19,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 22.13.0
           cache: npm
       - run: npm ci
+      - name: supported Node runtime
+        run: node scripts/check-runtime.mjs
       - name: typecheck
         run: npx tsc --noEmit
       - name: i18n parity (en-US, vi-VN, zh-CN + Dict interface)
@@ -36,12 +40,26 @@ jobs:
         run: node --experimental-vm-modules tools/verify-session-integrity.mjs
       - name: security markup suite
         run: node --test scripts/security-markup.test.mjs
+      - name: infrastructure regressions
+        run: node --test scripts/test-audit-infra.mjs
+      - name: shared auth, persistence and stream regressions
+        run: node --experimental-vm-modules scripts/test-audit-shared.mjs
+      - name: frontend lifecycle and data regressions
+        run: node --experimental-vm-modules scripts/test-audit-frontend.mjs
+      - name: graph bounds and lifecycle regressions
+        run: node scripts/test-audit-frontend-graph.mjs
       - name: production build
         run: npx vite build
       - name: dist closure gate (slim invariants + chunk reachability, pass #176)
         run: node scripts/test-dist-closure.mjs
       - name: dependency audit (production, high+)
-        run: npm audit --omit=dev --audit-level=high
+        shell: bash
+        run: |
+          set +e
+          npm audit --omit=dev --audit-level=high --json > "$RUNNER_TEMP/npm-audit.json"
+          audit_status=$?
+          set -e
+          node scripts/check-advisory-policy.mjs "$RUNNER_TEMP/npm-audit.json" "$audit_status"
 
   # pass #102 (wave-3 P2): the statement renderer's browser suite joins CI. The test
   # spins up its own Vite fixture and route-aborts every non-localhost request (no
@@ -54,9 +72,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 22.13.0
           cache: npm
       - run: npm ci
       - name: statement renderer (browser, offline fixture, system Chrome)
@@ -68,14 +88,18 @@ jobs:
       # (captured page errors + console + the AGE error surface).
       - name: tools close/reopen + resize (browser, offline fixture, system Chrome)
         run: node scripts/test-tmath-tools.mjs
+      - name: Mermaid math and Excalidraw conversion (offline, system Chrome)
+        run: node scripts/test-audit-mermaid.mjs
 
   rust:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 22.13.0
           cache: npm
       - run: npm ci
       - name: frontend dist (cargo's generate_context! embeds ../dist)
@@ -86,19 +110,81 @@ jobs:
         # bump deliberately, never by re-floating the tag.
         uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
         with:
-          toolchain: stable
+          toolchain: 1.90.0
+          components: clippy
+          cache-workspaces: src-tauri -> target
       - name: cargo build (tmath lane, debug — mirrors the dev-box oracle loop)
-        run: cargo build
+        run: cargo build --locked
         working-directory: src-tauri
         env:
           DELCC_LAYOUT: tmath
       - name: cargo test (allowlist + DPAPI unit tests)
-        run: cargo test
+        run: cargo test --locked
         working-directory: src-tauri
         env:
           DELCC_LAYOUT: tmath
       - name: clippy (blocking — setup-rust-toolchain pins RUSTFLAGS=-D warnings)
-        run: cargo clippy
+        run: cargo clippy --locked -- -D warnings
+        working-directory: src-tauri
+        env:
+          DELCC_LAYOUT: tmath
+
+  # Feature declarations are contracts. The normal rust job covers defaults;
+  # each row below covers an empty or independently enabled Windows feature set.
+  rust-features:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        feature: [none, custom-protocol, fonts-enum, job-mem-cap, secure-store]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: npm
+      - run: npm ci
+      - run: npx vite build
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
+        with:
+          toolchain: 1.90.0
+          cache-workspaces: src-tauri -> target
+      - name: check independently selected features
+        working-directory: src-tauri
+        shell: pwsh
+        env:
+          DELCC_LAYOUT: tmath
+          CHECK_FEATURE: ${{ matrix.feature }}
+        run: |
+          $arguments = @('check', '--locked', '--no-default-features')
+          if ($env:CHECK_FEATURE -ne 'none') { $arguments += @('--features', $env:CHECK_FEATURE) }
+          & cargo @arguments
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # Build-only coverage; it does not establish Unix runner/sandbox behavior.
+  linux-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tauri desktop development prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: npm
+      - run: npm ci
+      - run: npx vite build
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
+        with:
+          toolchain: 1.90.0
+          cache-workspaces: src-tauri -> target
+      - run: cargo build --locked
         working-directory: src-tauri
         env:
           DELCC_LAYOUT: tmath

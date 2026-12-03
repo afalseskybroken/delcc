@@ -89,44 +89,63 @@ async function tauriStream(kind: StreamKind, token: string, h: SubStreamHandlers
   };
 }
 
+// Bounds count wire bytes, before decoding or dispatch, including complete frames.
+const BROWSER_LINE_CAP = 64 * 1024;
+const BROWSER_FRAME_CAP = 256 * 1024;
+const BROWSER_DATA_LINES = 64;
 function browserStream(kind: StreamKind, token: string, h: SubStreamHandlers): SubStreamHandle {
   const ctrl = new AbortController();
+  let stopped = false, reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  const close = () => {
+    stopped = true;
+    ctrl.abort();
+    if (reader) void reader.cancel().catch(() => {});
+  };
   void (async () => {
+    let reason = "stream ended";
     try {
       const r = await fetch(API_BASE + streamPath(kind), {
-        headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" },
-        signal: ctrl.signal,
+        headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" }, signal: ctrl.signal,
       });
-      if (!r.ok || !r.body) { h.onDown(`HTTP ${r.status}`); return; }
-      const reader = r.body.getReader();
+      if (r.body) reader = r.body.getReader();
+      if (!r.ok || !reader) throw new Error(`HTTP ${r.status}`);
       const dec = new TextDecoder();
-      let buf = "";
+      let line: number[] = [], frameBytes = 0, event = "", data: string[] = [];
       for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        // frames split on \n\n; tolerate \r\n
-        let idx: number;
-        while ((idx = buf.search(/\r?\n\r?\n/)) >= 0) {
-          const block = buf.slice(0, idx);
-          buf = buf.slice(idx + (buf[idx] === "\r" ? 4 : 2));
-          let event = "";
-          let data = "";
-          for (const line of block.split(/\r?\n/)) {
-            if (line.startsWith(":")) continue; // heartbeat comment
-            if (line.startsWith("event:")) event = line.slice(6).trim();
-            else if (line.startsWith("data:")) data += (data ? "\n" : "") + line.slice(5).replace(/^ /, "");
+        const chunk = await reader.read();
+        if (chunk.done || stopped) break;
+        for (const byte of chunk.value) {
+          if (stopped) break;
+          if (++frameBytes > BROWSER_FRAME_CAP) throw new Error("stream frame exceeds 256 KiB");
+          if (byte !== 10) {
+            if (line.length >= BROWSER_LINE_CAP) throw new Error("stream line exceeds 64 KiB");
+            line.push(byte);
+            continue;
           }
-          if (data || event) dispatchFrame(JSON.stringify({ event: event || "message", data }), h);
+          const text = dec.decode(new Uint8Array(line)).replace(/\r$/, "");
+          line = [];
+          if (!text) {
+            if (!stopped && (event || data.length)) dispatchFrame(JSON.stringify({ event: event || "message", data: data.join("\n") }), h);
+            frameBytes = 0; event = ""; data = [];
+          } else if (text.startsWith("event:")) event = text.slice(6).trim();
+          else if (text.startsWith("data:")) {
+            if (data.length >= BROWSER_DATA_LINES) throw new Error("stream frame exceeds 64 data lines");
+            data.push(text.slice(5).replace(/^ /, ""));
+          }
         }
-        if (buf.length > 1024 * 1024) { h.onDown("frame buffer over 1 MiB"); return; }
       }
-      h.onDown("stream ended");
-    } catch (e) {
-      if (!ctrl.signal.aborted) h.onDown(e instanceof Error ? e.message : String(e));
+    } catch (e) { reason = e instanceof Error ? e.message : String(e); }
+    finally {
+      // Refusal/EOF/error owns the same cleanup as explicit caller cancellation.
+      ctrl.abort();
+      // An uncooperative underlying cancel promise must not delay fallback polling.
+      try { if (reader) void reader.cancel().catch(() => {}); } catch { /* already closed */ }
+      try { reader?.releaseLock(); } catch { /* reader is already released */ }
+      reader = null;
+      if (!stopped) { stopped = true; h.onDown(reason); }
     }
   })();
-  return { close: () => ctrl.abort() };
+  return { close };
 }
 
 export async function openSubmissionStream(kind: StreamKind, token: string, h: SubStreamHandlers): Promise<SubStreamHandle> {

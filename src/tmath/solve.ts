@@ -41,6 +41,9 @@ const stdFor = (language: string): string => CPP_STD[String(language ?? "").toUp
 // If browser storage is full/disabled, preserve drafts across in-app navigation.
 // These values live only in this WebView and are keyed by account/contest/problem.
 const unsavedDrafts = new Map<string, string>();
+const draftVersions = new Map<string, number>();
+const MAX_DRAFT_SOURCE = 262_144;
+const MAX_DRAFT_STORE = 16 * 1024 * 1024;
 const warnUnsaved = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
 function keepUnsaved(key: string, value: string | null): void {
   if (value === null) unsavedDrafts.delete(key); else unsavedDrafts.set(key,value);
@@ -50,12 +53,15 @@ function keepUnsaved(key: string, value: string | null): void {
 
 export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   let disposed = false, language = "", statement: StatementResult | null = null;
+  const solveSession = auth.sessionVersion();
+  const ownsSession = () => solveSession === auth.sessionVersion();
   let editor: Editor | null = null, fallback: HTMLTextAreaElement | null = null;
   let submitting = false, running = false;
   // pass #106: the step-by-step session (Shift+Run). debugging = a gdb session is live;
   // debugBusy = a start/step call is in flight. Both block runs and submits — the Job
   // slot is held Rust-side too, so the two layers agree.
   let debugging = false, debugBusy = false, debugExited = false;
+  let debugRequestId: string | null = null;
   let editorLoading = false, switchingLanguage = false, dirty = false, revision = 0;
   let switchingSource: string | null = null;
   let stopping = false, submittedHere = 0;
@@ -109,31 +115,41 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   type Draft = { id: string; name: string; language: string; source: string };
   const draftsStoreKey = `delcc-tmath-drafts:${encodeURIComponent(args.username)}:${encodeURIComponent(args.draftScope ?? args.contestKey ?? "public")}:${encodeURIComponent(args.code)}`;
   let draftsStore: { active: string; drafts: Draft[] } | null = null;
+  let draftVersion = draftVersions.get(draftsStoreKey) ?? 0;
+  let blockedDraftStore = false;
   const sanitizeDraft = (d: unknown): Draft | null => {
     if (!d || typeof d !== "object") return null;
     const o = d as Record<string, unknown>;
     if (typeof o.id !== "string" || !o.id || o.id.length > 64) return null;
     if (typeof o.name !== "string" || !o.name.trim() || o.name.length > 60) return null;
     if (typeof o.language !== "string" || o.language.length > 16) return null;
-    if (typeof o.source !== "string" || o.source.length > 262_144) return null;
+    // Existing oversized drafts remain recoverable/editable; saving enforces the cap.
+    if (typeof o.source !== "string") return null;
     return { id: o.id, name: o.name.trim(), language: o.language, source: o.source };
   };
   const loadDraftsStore = (): { existed: boolean } => {
     let raw = "";
-    try { raw = read(draftsStoreKey, ""); } catch { raw = ""; }
+    try { raw = unsavedDrafts.get(draftsStoreKey) ?? read(draftsStoreKey, ""); } catch { raw = ""; }
+    draftVersion = draftVersions.get(draftsStoreKey) ?? 0;
+    blockedDraftStore = !unsavedDrafts.has(draftsStoreKey) && raw.length > MAX_DRAFT_STORE;
     let parsed: { active?: unknown; drafts?: unknown } | null = null;
-    try { const v: unknown = JSON.parse(raw); if (v && typeof v === "object") parsed = v as { active?: unknown; drafts?: unknown }; } catch { parsed = null; }
+    try { const v: unknown = blockedDraftStore ? null : JSON.parse(raw); if (v && typeof v === "object") parsed = v as { active?: unknown; drafts?: unknown }; } catch { parsed = null; }
     const seen = new Set<string>();
     const list = (Array.isArray(parsed?.drafts) ? parsed!.drafts : []).map(sanitizeDraft).filter((d): d is Draft => { if (!d || seen.has(d.id)) return false; seen.add(d.id); return true; });
     if (list.length) {
       const active = typeof parsed?.active === "string" && seen.has(parsed.active) ? parsed.active : list[0]!.id;
       draftsStore = { active, drafts: list };
+      if (unsavedDrafts.has(draftsStoreKey) || list.some(d => d.source.length > MAX_DRAFT_SOURCE)) {
+        dirty = true;
+        keepUnsaved(draftsStoreKey, raw);
+      }
       return { existed: true };
     }
     // migration: the legacy per-language draft becomes the main draft; old keys stay
     const legacyLang = read(langKey) || "CPP20";
     const legacy = read(draftKey(legacyLang));
-    draftsStore = { active: "main", drafts: [{ id: "main", name: t("drafts.main"), language: legacyLang, source: typeof legacy === "string" ? legacy.slice(0, 262_144) : "" }] };
+    draftsStore = { active: "main", drafts: [{ id: "main", name: t("drafts.main"), language: legacyLang, source: typeof legacy === "string" && legacy.length <= MAX_DRAFT_STORE ? legacy : "" }] };
+    if (blockedDraftStore || (typeof legacy === "string" && legacy.length > MAX_DRAFT_SOURCE)) dirty = true;
     return { existed: false };
   };
   const activeDraft = (): Draft => draftsStore!.drafts.find(d => d.id === draftsStore!.active) ?? draftsStore!.drafts[0]!;
@@ -149,14 +165,31 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   };
   const persistDraftsStore = (): boolean => {
     if (!draftsStore) return false;
+    // An older pane cannot overwrite a recovery snapshot published by a newer pane.
+    if (draftVersion < (draftVersions.get(draftsStoreKey) ?? 0) || blockedDraftStore) return false;
     // pass #141 (wave-8 W8-02): write() reports honestly now. The old shape —
     // `try { write(...); ok = true; } catch { ok = false; }` — was DEAD code: write()
     // never threw, so ok was always true, the in-memory recovery copy was discarded on
     // every path, and the status line painted "saved" over a storage failure. A failed
     // persist now retains the recovery copy (the unsavedDrafts map + the beforeunload
     // warning) and reports the retry state.
-    const ok = write(draftsStoreKey, JSON.stringify(draftsStore));
-    keepUnsaved(draftsStoreKey, ok ? null : JSON.stringify(draftsStore));
+    const raw = JSON.stringify(draftsStore);
+    draftVersion++;
+    draftVersions.set(draftsStoreKey, draftVersion);
+    const withinLimits = raw.length <= MAX_DRAFT_STORE && draftsStore.drafts.every(d => d.source.length <= MAX_DRAFT_SOURCE);
+    const ok = withinLimits && write(draftsStoreKey, raw);
+    if (draftVersion === draftVersions.get(draftsStoreKey)) keepUnsaved(draftsStoreKey, ok ? null : raw);
+    // Named-draft create/rename/delete also call this directly, after an outgoing
+    // saved() may already have painted success. Every failed replacement is unsaved.
+    if (!ok) {
+      dirty = true;
+      if (!disposed) {
+        const status = $("[data-draft]");
+        if (status) { status.textContent = t("problem.unsaved"); status.className = "tm-error"; }
+        const retry = $('[data-action="save-now"]');
+        if (retry) retry.textContent = t("problem.retrySave");
+      }
+    }
     return ok;
   };
   const saved = () => {
@@ -165,7 +198,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     const value = source(); drafts.set(language,value);
     const d = activeDraft(); d.source = value; d.language = language;
     const ok = persistDraftsStore();
-    try { localStorage.setItem(draftKey(language),value); localStorage.setItem(langKey,language); } catch { /* the legacy mirror is best-effort */ }
+    try { if (ok) { localStorage.setItem(draftKey(language),value); localStorage.setItem(langKey,language); } } catch { /* the legacy mirror is best-effort */ }
     // pass #141 (W8-02): dirty clears only on a CONFIRMED persist — after a failed
     // save the beforeunload path (line ~1012) still re-saves, still sees dirty, and
     // still warns instead of waving the source out of the window.
@@ -183,7 +216,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   const token = () => { const value = auth.accessToken(); if (!value) throw new Error(t("errors.unauthorized")); return value; };
 
   function controls(): void {
-    if (disposed || !fallback) return;
+    if (disposed || !ownsSession() || !fallback) return;
     const canSubmit = !("can_submit" in problem) || problem.can_submit !== false;
     $("[data-submit]").toggleAttribute("disabled", submitting || debugging || debugBusy || !language || !canSubmit || ("statement_hidden" in problem && !!problem.statement_hidden));
     paintDrafts(); // pass #103: the drafts bar follows the busy states
@@ -202,12 +235,13 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     // debugBusy used to disable it, so an infinite Continue could not be interrupted
     // until the 30 s engine timeout expired. The Rust side unwinds the wait on the
     // Stop interrupt (#144's INTERRUPT flag) and the step errors honestly.
-    if (stopBtn) stopBtn.disabled = debugging ? false : (!running || stopping); // official: Dừng is live only while a job runs
+    if (stopBtn) stopBtn.disabled = debugRequestId ? stopInFlight : (!running || stopping);
+    host.dataset.debugShortcuts = debugRequestId && !debugExited ? "true" : "false";
     // pass #106: the debug panel's own buttons follow the session state
     host.querySelectorAll<HTMLButtonElement>("[data-debug-step]").forEach(b => b.disabled = !debugging || debugBusy || debugExited);
     const debugStopBtn = host.querySelector<HTMLButtonElement>('[data-action="debug-stop"]');
     // pass #156: the panel Stop follows the main button — live during a busy step
-    if (debugStopBtn) debugStopBtn.disabled = !debugging || stopInFlight;
+    if (debugStopBtn) debugStopBtn.disabled = !debugRequestId || stopInFlight;
     paintSubmissionsLeft();
     const editorPresent = !!editor && !$("[data-monaco]").hidden;
     (["editor-undo","editor-redo","editor-find"] as const).forEach(a => { const b = host.querySelector<HTMLButtonElement>(`[data-action="${a}"]`); if (b) b.disabled = !editorPresent; });
@@ -404,8 +438,18 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     controls();
   }
 
+  function cancelStaleDebug(requestId: string): boolean {
+    if (ownsSession()) return false;
+    if (debugRequestId === requestId) {
+      debugRequestId = null;
+      debugging = false; debugBusy = false; debugExited = true;
+    }
+    void cph.debugStop(requestId).catch(() => {});
+    return true;
+  }
+
   async function startDebug(): Promise<void> {
-    if (running || debugging || debugBusy || submitting || disposed || switchingLanguage) return;
+    if (running || debugging || debugBusy || submitting || disposed || !ownsSession() || switchingLanguage) return;
     const lang = cph.cphLangKey(language);
     // pass #124: the lane list lives Rust-side — cpp/rust/go/pascal (gdb) and python
     // (pdb) run; java/javascript return an honest queued error from the shell, which
@@ -413,22 +457,27 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     if (!cph.cphSupported(lang) || !cph.toolchainFor(lang)) { note(t("problem.runUnavailable"), "error"); return; }
     const src = source();
     if (!src.trim()) { note(t("problem.emptySource"), "error"); return; }
+    const requestId = crypto.randomUUID();
+    debugRequestId = requestId;
     debugBusy = true; debugExited = false; controls();
     const panel = host.querySelector<HTMLElement>("[data-debug-panel]");
     if (panel) panel.hidden = false;
     const status = host.querySelector<HTMLElement>("[data-debug-status]");
     if (status) status.textContent = t("common.loading");
     try {
-      const snap = await cph.debugStart(lang, src, $<HTMLTextAreaElement>("[data-manual-stdin]")?.value ?? "", stdFor(language));
+      const snap = await cph.debugStart(lang, src, $<HTMLTextAreaElement>("[data-manual-stdin]")?.value ?? "", stdFor(language), requestId);
+      if (cancelStaleDebug(requestId)) return;
       // SW-N2 (the wave-16 adjudication): the session EXISTS the moment the start
       // returns — mark it tracked BEFORE the disposed check, so a disposal during
       // the await stops it instead of leaking the native resources until the shell
       // exits. stopDebug\'s guard no longer refuses a disposed host.
+      if (disposed || debugRequestId !== requestId || stopInFlight || debugExited) { void cph.debugStop(requestId).catch(() => {}); return; }
       debugging = true;
-      if (disposed) { void stopDebug(); return; }
       paintDebug(snap);
     } catch (e) {
-      if (!disposed) {
+      if (cancelStaleDebug(requestId)) return;
+      if (!disposed && debugRequestId === requestId && !stopInFlight && !debugExited) {
+        debugRequestId = null;
         debugging = false;
         const m = e instanceof Error ? e.message : String(e);
         logError(`debug start: ${m}`);
@@ -437,8 +486,10 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
         if (panel) panel.hidden = true;
       }
     } finally {
-      debugBusy = false;
-      if (!disposed) controls();
+      if (debugRequestId === requestId || debugRequestId === null) {
+        if (!stopInFlight) debugBusy = false;
+        if (!disposed && ownsSession()) controls();
+      }
     }
   }
 
@@ -455,24 +506,30 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
 
   async function debugStep(kind: "over" | "into" | "out" | "continue"): Promise<void> {
     if (!debugging || debugBusy || disposed) return;
+    const requestId = debugRequestId;
+    if (!requestId || cancelStaleDebug(requestId)) return;
     debugBusy = true; controls();
     try {
-      const snap = await cph.debugStep(kind, stepCount());
+      const snap = await cph.debugStep(kind, stepCount(), requestId);
+      if (cancelStaleDebug(requestId)) return;
       // pass #163 (wave-12 W12-23): a Stop may have intervened while this step awaited the
       // engine. Discard the late result — painting it would re-highlight the editor line
       // stopDebug just cleared (the W11-03 comment promised this discard; the guard was
       // missing). An intentional cancel is not a failure, so its error note is dropped too.
-      if (disposed || stopInFlight || !debugging) return;
+      if (disposed || stopInFlight || !debugging || debugExited || debugRequestId !== requestId) return;
       paintDebug(snap);
     } catch (e) {
-      if (!disposed && !stopInFlight && debugging) note(e instanceof Error ? e.message : String(e), "error");
+      if (cancelStaleDebug(requestId)) return;
+      if (!disposed && !stopInFlight && debugging && !debugExited && debugRequestId === requestId) note(e instanceof Error ? e.message : String(e), "error");
     } finally {
       // pass #163 (wave-12 W12-23): do NOT clear debugBusy while a stop is in flight —
       // stopDebug owns the flag until it settles (450). Clearing it here re-enabled the
       // Step button mid-stop (controls 198), letting a new step issue against a session
       // being torn down. stopInFlight keeps Step disabled until stopDebug finishes.
-      if (!stopInFlight) debugBusy = false;
-      if (!disposed) controls();
+      if (debugRequestId === requestId) {
+        if (!stopInFlight) debugBusy = false;
+        if (!disposed && ownsSession()) controls();
+      }
     }
   }
 
@@ -486,15 +543,26 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     // step's late result lands on debugging=false and is discarded.
     // SW-N2: the disposed host still releases the session — the DOM updates are
     // no-ops on a disconnected host, the backend stop is the point.
-    if (!debugging || stopInFlight) return;
+    if (!debugRequestId || stopInFlight) return;
+    const requestId = debugRequestId;
     stopInFlight = true;
     debugBusy = true; controls();
-    try { await cph.debugStop(); } catch { /* the session is torn down either way */ }
+    debugRequestId = null;
+    try { await cph.debugStop(requestId); } catch (e) {
+      // Failed IPC is not evidence of teardown. Keep this owner stoppable, with
+      // steps/runs blocked, until an explicit retry confirms cancellation.
+      debugRequestId = requestId; debugging = true; debugExited = true; debugBusy = false;
+      stopInFlight = false;
+      if (!disposed && ownsSession()) { controls(); note(`${t("cph.failed")} · ${e instanceof Error ? e.message : String(e)}`, "error"); }
+      return;
+    }
     debugging = false; debugExited = false; debugBusy = false;
-    editor?.debugLine(null);
-    const panel = host.querySelector<HTMLElement>("[data-debug-panel]");
-    if (panel) panel.hidden = true;
-    stopInFlight = false; controls();
+    if (!disposed && ownsSession()) {
+      editor?.debugLine(null);
+      const panel = host.querySelector<HTMLElement>("[data-debug-panel]");
+      if (panel) panel.hidden = true;
+    }
+    stopInFlight = false; if (!disposed && ownsSession()) controls();
   }
 
   // official iE: submit goes through a confirm dialog (Radix Dialog; Esc / outside click = back)
@@ -514,7 +582,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     }
     const dlg = document.createElement("dialog");
     dlg.className = "tm-confirm"; dlg.setAttribute("data-confirm-submit", ""); dlg.setAttribute("aria-labelledby", "tm-confirm-title");
-    dlg.innerHTML = `<h2 id="tm-confirm-title">${text("problem.confirmTitle")}</h2><p>${text("problem.confirmBody", { name: esc(String(problem.name ?? args.code)) })}</p><div class="tm-confirm-actions"><button type="button" class="tm-button" data-confirm="back">${text("common.back")}</button><button type="button" class="tm-button primary" data-confirm="yes">${text("problem.confirmYes")}</button></div>`;
+    dlg.innerHTML = `<h2 id="tm-confirm-title">${text("problem.confirmTitle")}</h2><p>${text("problem.confirmBody", { name: String(problem.name ?? args.code) })}</p><div class="tm-confirm-actions"><button type="button" class="tm-button" data-confirm="back">${text("common.back")}</button><button type="button" class="tm-button primary" data-confirm="yes">${text("problem.confirmYes")}</button></div>`;
     host.appendChild(dlg);
     dlg.addEventListener("close", () => dlg.remove());
     dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
@@ -822,7 +890,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       if (mySubsBtn) mySubsBtn.onclick = () => { saved(); args.onSubmissions(); };
       $<HTMLButtonElement>("[data-submit]").onclick = () => confirmSubmit();
       const compileBtn0 = host.querySelector<HTMLButtonElement>('[data-action="compile"]'); if (compileBtn0) compileBtn0.onclick = () => void compileSource();
-      const stopBtn0 = host.querySelector<HTMLButtonElement>('[data-action="stop"]'); if (stopBtn0) stopBtn0.onclick = () => { if (debugging) void stopDebug(); else void stopLocal(); };
+      const stopBtn0 = host.querySelector<HTMLButtonElement>('[data-action="stop"]'); if (stopBtn0) stopBtn0.onclick = () => { if (debugRequestId) void stopDebug(); else void stopLocal(); };
       // pass #58: the Official-style pill menu — one switch routine shared by every option
       const paintLangMenu = (): void => {
         const label = $("[data-language-label]"); if (label) label.textContent = langLabel(language);
@@ -931,7 +999,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       const deleteDraftDialog = (): void => {
         if (disposed || !draftsStore || draftsStore.drafts.length < 2) return;
         const d = activeDraft();
-        const dlg = draftDialog(`<h2>${text("drafts.delete")}</h2><p>${t("drafts.deleteConfirm", { name: esc(d.name) })}</p><div class="tm-confirm-actions"><button type="button" class="tm-button" data-d-back>${text("common.back")}</button><button type="button" class="tm-button destructive" data-d-ok>${text("drafts.delete")}</button></div>`);
+        const dlg = draftDialog(`<h2>${text("drafts.delete")}</h2><p>${text("drafts.deleteConfirm", { name: d.name })}</p><div class="tm-confirm-actions"><button type="button" class="tm-button" data-d-back>${text("common.back")}</button><button type="button" class="tm-button destructive" data-d-ok>${text("drafts.delete")}</button></div>`);
         dlg.querySelector<HTMLButtonElement>('[data-d-ok]')!.onclick = () => {
           draftsStore!.drafts = draftsStore!.drafts.filter(x => x.id !== d.id);
           draftsStore!.active = draftsStore!.drafts[0]!.id;
@@ -947,6 +1015,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       $<HTMLButtonElement>('[data-action="draft-rename"]').onclick = renameDraftDialog;
       $<HTMLButtonElement>('[data-action="draft-delete"]').onclick = deleteDraftDialog;
       paintDrafts();
+      if (dirty) { const status = $("[data-draft]"); if (status) { status.textContent = t("problem.unsaved"); status.className = "tm-error"; } }
       // Persisted local data is untrusted. Cap work and normalize IDs before rendering.
       const ids = new Set<string>();
       cases = cph.loadCases(args.code).filter(c => c && typeof c.input === "string" && c.input.length <= MAX_CASE_TEXT && (c.expected == null || (typeof c.expected === "string" && c.expected.length <= MAX_CASE_TEXT))).slice(0,MAX_CASES).map(c => {
@@ -1087,7 +1156,8 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   return () => {
     if (disposed) return;
     disposed = true; saved(); listeners.abort(); statement?.dispose(); editor?.dispose();
-    if (debugging) void cph.debugStop(); // a live gdb session must not outlive its pane
+    if (debugRequestId) { const requestId = debugRequestId; debugRequestId = null; void cph.debugStop(requestId).catch(() => {}); }
+    delete host.dataset.debugShortcuts;
     // F2 (the Gemini audit): a run in flight must be cancelled on disposal — the
     // JobGuard otherwise holds the slot for the full run timeout and every future
     // run/compile/debug errors with "a local run is already in progress".

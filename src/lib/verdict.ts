@@ -2,7 +2,8 @@
 // Verdict watcher: stream-first, poll-fallback. The SSE payload shape is not in the contract
 // ("OK"), so a stream event is only a WAKE-UP — every state still comes from the REST detail GET.
 // That keeps the SubmissionDetail shape identical on both paths.
-import { api, API_BASE, type SubmissionDetail } from "./api";
+import { api, type SubmissionDetail } from "./api";
+import { openSubmissionStream, type SubStreamHandle } from "./substream";
 
 export interface WatchOpts {
   id: number;
@@ -24,8 +25,8 @@ const heuristicDone = (s: any) => {
 export function watchVerdict(o: WatchOpts): () => void {
   let stopped = false, streamLive = false, last: SubmissionDetail | null = null;
   let wake: (() => void) | null = null;
-  const ctl = new AbortController();
-  const stop = () => { stopped = true; ctl.abort(); wake?.(); };
+  let stream: SubStreamHandle | null = null;
+  const stop = () => { stopped = true; stream?.close(); stream = null; wake?.(); };
 
   const detail = () => {
     const t = o.token()!;
@@ -33,29 +34,16 @@ export function watchVerdict(o: WatchOpts): () => void {
   };
 
   async function streamLoop(pid: number) {
+    const token = o.token();
+    if (!token || stopped) return;
     try {
-      const t = o.token();
-      if (!t || typeof ReadableStream === "undefined") return;
-      // WebView fetch (EventSource can't carry Bearer). Blocked by CORS / non-200 => silent poll fallback.
-      const r = await fetch(api.streamUrl(pid), {
-        headers: { Authorization: "Bearer " + t, Accept: "text/event-stream" }, signal: ctl.signal,
+      const handle = await openSubmissionStream({ type: "participation", id: pid }, token, {
+        onReady: () => { if (!stopped) { streamLive = true; wake?.(); } },
+        onUpdate: () => { if (!stopped) wake?.(); },
+        onDown: () => { if (!stopped) { streamLive = false; wake?.(); } },
       });
-      if (!r.ok || !r.body) return;
-      streamLive = true;
-      const rd = r.body.getReader(), dec = new TextDecoder();
-      let buf = "";
-      for (;;) {
-        const { done, value } = await rd.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true }).replace(/\r\n/g, "\n");
-        let i: number;
-        while ((i = buf.indexOf("\n\n")) >= 0) {
-          const ev = buf.slice(0, i); buf = buf.slice(i + 2);
-          if (/^(data|event):/m.test(ev)) wake?.();   // any event => re-read detail now
-        }
-      }
-    } catch { /* fall back to polling */ }
-    finally { streamLive = false; wake?.(); }
+      if (stopped) handle.close(); else stream = handle;
+    } catch { if (!stopped) { streamLive = false; wake?.(); } }
   }
 
   const nap = (ms: number) => new Promise<void>((res) => {

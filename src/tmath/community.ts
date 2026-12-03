@@ -4,6 +4,7 @@
 // achievements and the settings password-check endpoint. No invented fields.
 import { api } from "../lib/api";
 import * as auth from "../lib/auth";
+import { t } from "../i18n";
 import { text, esc, button, loading, errorBox, empty, date } from "./ui";
 import "./community.css";
 
@@ -22,7 +23,7 @@ const pageOf = (params: URLSearchParams): number => {
 };
 const clean = (value: string | null, cap: number): string =>
   value && value.length <= cap && !/[\u0000-\u001f\u007f]/.test(value) ? value : "";
-const token = () => { const v = auth.accessToken(); if (!v) throw new Error(text("errors.unauthorized")); return v; };
+const token = () => { const v = auth.accessToken(); if (!v) throw new Error(t("errors.unauthorized")); return v; };
 const SOURCE_CAP = 65_536;
 
 export function mountCommunity(host: HTMLElement, ctx: CommunityContext): () => void {
@@ -190,7 +191,7 @@ export function mountCommunity(host: HTMLElement, ctx: CommunityContext): () => 
           const f = new FormData(form);
           const cid = Number(f.get("class_id"));
           if (!Number.isSafeInteger(cid) || cid < 1) return;
-          try { await api.problemClassRequest(token(), cid, String(f.get("reason") ?? "")); result.textContent = text("community.classRequested"); }
+          try { await api.problemClassRequest(token(), cid, String(f.get("reason") ?? "")); result.textContent = t("community.classRequested"); }
           catch (e) { result.innerHTML = errorBox(e); }
         };
         // the requests queue: whatever the server returns, rendered defensively,
@@ -208,17 +209,17 @@ export function mountCommunity(host: HTMLElement, ctx: CommunityContext): () => 
             }).join("")}</tbody></table></div>`);
             body.querySelectorAll<HTMLButtonElement>("[data-vote-yes]").forEach(b => b.onclick = async () => {
               b.disabled = true;
-              try { await api.problemClassVote(token(), Number(b.dataset.voteYes), "approve"); b.textContent = text("community.voted"); }
+              try { await api.problemClassVote(token(), Number(b.dataset.voteYes), "approve"); b.textContent = t("community.voted"); }
               catch (e) { b.disabled = false; b.insertAdjacentHTML("afterend", errorBox(e)); }
             });
             body.querySelectorAll<HTMLButtonElement>("[data-vote-no]").forEach(b => b.onclick = async () => {
               b.disabled = true;
-              try { await api.problemClassVote(token(), Number(b.dataset.voteNo), "reject"); b.textContent = text("community.voted"); }
+              try { await api.problemClassVote(token(), Number(b.dataset.voteNo), "reject"); b.textContent = t("community.voted"); }
               catch (e) { b.disabled = false; b.insertAdjacentHTML("afterend", errorBox(e)); }
             });
             body.querySelectorAll<HTMLButtonElement>("[data-revoke]").forEach(b => b.onclick = async () => {
               b.disabled = true;
-              try { await api.problemClassRevocation(token(), Number(b.dataset.revoke)); b.textContent = text("community.voted"); }
+              try { await api.problemClassRevocation(token(), Number(b.dataset.revoke)); b.textContent = t("community.voted"); }
               catch (e) { b.disabled = false; b.insertAdjacentHTML("afterend", errorBox(e)); }
             });
           } else body.insertAdjacentHTML("beforeend", empty("common.empty"));
@@ -230,8 +231,8 @@ export function mountCommunity(host: HTMLElement, ctx: CommunityContext): () => 
           const pw = String(new FormData(event.currentTarget as HTMLFormElement).get("password") ?? "");
           if (!pw) return;
           const result = body.querySelector<HTMLElement>("[data-verify-result]")!;
-          result.textContent = text("common.loading");
-          try { await api.verifyPassword(token(), pw); result.textContent = text("community.verified"); }
+          result.textContent = t("common.loading");
+          try { await api.verifyPassword(token(), pw); result.textContent = t("community.verified"); }
           catch (e) { result.innerHTML = errorBox(e); }
         };
       }

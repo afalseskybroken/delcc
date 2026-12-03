@@ -1,0 +1,59 @@
+# Nhật ký audit — kết quả có phạm vi và ngày tháng
+
+Bản EN và toàn bộ các wave lịch sử: [AUDITS.md](AUDITS.md). Một kết luận “clean”
+cũ chỉ có phạm vi phương pháp, fixture và ngày quan sát của nó; không chứng minh
+source hiện tại hay binary cũ không có lỗi. Các correction được giữ công khai.
+
+## Audit residual sau sửa ngày 2026-12-02 (chưa phát hành)
+
+[Audit sau sửa](POST-FIX-AUDIT-2026-12-02.vi.md)
+([English](POST-FIX-AUDIT-2026-12-02.md)) ghi **chín vấn đề runtime còn mở:
+sáu P2 và ba P3**. Năm mục có diagnostic tái hiện; bốn mục chỉ có chứng cứ
+source/cơ chế đồng thời. Không coi đây là chín lần tái hiện toàn bộ Tauri;
+publication này chưa triển khai các sửa runtime. Bốn mục chuẩn bị công bố
+PUB01–PUB04 được sửa riêng. Tool diagnostic cố ý tái hiện hành vi còn lỗi;
+exit 0 không là regression pass.
+[Register 95 nghĩa vụ](audit-remediation-register-2026-12-02.json) và
+[receipt chứng cứ chưa ký](audit-evidence-2026-12-02.json) giữ giới hạn triển
+khai, verification, upstream và nền tảng. Receipt gate bên dưới vẫn đúng trong
+phạm vi đã chạy, không là kết luận hết lỗi.
+
+## Kiểm tra source sửa ngày 2026-12-02 (chưa phát hành)
+
+Pass này sửa source 0.3.61-alpha dựa trên commit
+`ad564ead98f01d672d030f66b01ded327d744a75`. Working tree sửa không phải binary
+đã phát hành, không chứng minh file tải cũ có các thay đổi này. Danh mục chi tiết:
+[AUDIT-FIXES.md](../AUDIT-FIXES.md).
+
+| Bề mặt | Kết quả quan sát và giới hạn |
+|---|---|
+| Frontend | Bản ghi tích hợp có **16/16 stage exit 0**; các check source bị ảnh hưởng sau review và Vite/closure/cả ba suite Chrome của app đã chạy lại thành công. Suite lifecycle/data mới nhất **39/39**; các số fixture còn lại gồm Markdown 28/28, session 29/29, infra 9/9, shared 21/21, graph 11 check. Closure cuối quét **107 file build / 238 tham chiếu asset**. |
+| Native | Lần chạy Windows cuối có **68 pass, 0 fail, 3 ignored**. Smoke production GDB và PDB mở rộng với Unicode/quoted locals chạy riêng **1/1 mỗi loại**. Cả **tám stage native** đều pass: clippy --all-targets với -D warnings, năm check no-default/custom-protocol/fonts-enum/job-mem-cap/secure-store, compile test và debug build app sau Vite mới. |
+| Dependency | cross-spawn 7.1.2 và KaTeX 0.19.1 thay các version khớp advisory npm. npm ci riêng mới và cả production/full npm audit pass, hai audit đều báo zero ở mọi mức. RustSec không còn vulnerability match sau sửa cookie/url, nhưng còn sáu notice và dùng --no-yanked; xem [SECURITY.vi.md](SECURITY.vi.md). |
+| Mermaid | Chrome hệ thống thật render SVG/MathML và phân số; chuyển Mermaid sang Excalidraw với đồ thị thường và math đều trả skeleton ba phần tử hợp lệ. Zero page/console error, warning hay request ra ngoài. Không khẳng định canvas Excalidraw hiển thị math giống hệt. |
+| CI/phát hành | Đã khai báo check feature Windows, build-only Linux, workflow chứng cứ build/source thủ công và job GitHub OIDC provenance bật riêng, scope riêng. Chưa dispatch các workflow đó. Chúng không ký Authenticode cho Windows hay chứng minh hồi tố binary cũ. |
+
+Fixture quyết định và host Windows này không bao phủ mọi tổ hợp navigation,
+account/locale/keyboard/editor, graph lớn, độ phản hồi của mọi WebView hỗ trợ,
+reload/IPC ownership của stream hay hành vi server/API live. **Chưa chạy kịch bản
+reload Tauri/WebView thật. Build Linux, runtime Linux/macOS, công cụ ở bản tối
+thiểu Node 22.13 / Rust 1.90, hosted CI và signing vẫn chưa được xác minh.**
+Dọn descendant của worker độc lập, nguồn gốc
+binary/source lịch sử, fetch object remote cũ và independent reproducibility là
+các nhánh chứng cứ riêng. Gate hẹp pass không đóng tất cả. Năm notice RustSec
+còn trong cây normal/build Linux; target của chrono chưa xác định. Không kết luận
+sạch ở mọi target. Pass này không publish release. Xem [xác minh phát hành](RELEASE-VERIFICATION.vi.md).
+
+## Dependency và giới hạn còn lại
+
+RustSec còn sáu notice: không có trong cây normal/build Windows đã kiểm tra;
+năm notice có ở Linux; chưa quy target cho chrono. Lần quét không kiểm tra gói
+yanked. Xem bảng đầy đủ trong [SECURITY.vi.md](SECURITY.vi.md). Npm audit zero
+chỉ là kết quả có ngày cho lockfile đã kiểm tra, không là cam kết cho tương lai.
+Các hạn chế đồ hoạ/consent không-Windows/WebView khác và lịch sử adjudication
+được ghi trong [bản EN](AUDITS.md).
+
+
+## Review PR #1 cục bộ — ngày3 tháng12 năm2026
+
+[Phân xử từng khẳng định](PR1-REVIEW-ADJUDICATION-2026-12-03.vi.md) đối chiếu review Claude Sonnet5.5 do maintainer cung cấp cho8229aee. Sửa trong phạm vi PF01/PF02/PF05/PF09; còn năm PF runtime. Đính chính base/version và nhận định send treo khi reaper chết; sửa lỗi fixture/platform CI, chờ hosted mới. Không suy ra review con người, dispatch, chữ ký hay quyền release.

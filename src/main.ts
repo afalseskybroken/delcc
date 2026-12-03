@@ -32,7 +32,17 @@ const S: {
 // submit button only ever acts on it, never on whatever S holds right now.
 let viewGen = 0;
 let submitCtx: { problem: any; contest: string | null; part: number | null; join: string } | null = null;
-function bumpView() { viewGen++; submitCtx = null; }
+let cancelLegacyRun: (() => void) | null = null;
+let cancelWatch: (() => void) | null = null;
+function bumpView() {
+  viewGen++;
+  submitCtx = null;
+  const stopWatch = cancelWatch;
+  cancelWatch = null;
+  stopWatch?.();
+  cancelLegacyRun?.();
+  return viewGen;
+}
 
 // contests view and problems view each carry a status span; keep both in sync.
 function cmsgSet(t: string) {
@@ -576,7 +586,8 @@ function wireGoogle() {
   if (!btn) return;
   btn.onclick = async () => {
     if (gAbort) { gAbort.abort(); return; }              // second click cancels
-    gAbort = new AbortController();
+    const controller = new AbortController();
+    gAbort = controller;
     // pass #141 (wave-8 W8-03): the Google completion used to seed UNCONDITIONALLY —
     // a sign-in that finished AFTER a password login (or a logout) overwrote the newer
     // session or resurrected an authenticated one. The session version is captured at
@@ -584,6 +595,8 @@ function wireGoogle() {
     // won while Google was polling, and the late token is dropped. bpLogin and doLogout
     // additionally abort the pending poll outright.
     const sessionAtStart = auth.sessionVersion();
+    let ownedSession = sessionAtStart;
+    const alive = () => gAbort === controller && !controller.signal.aborted && auth.sessionVersion() === ownedSession;
     btn.textContent = "cancel Google sign-in";
     msg("authmsg", "starting Google sign-in…", "muted");
     try {
@@ -591,34 +604,41 @@ function wireGoogle() {
       let tok;
       try {
         tok = await googleLogin({
-          signal: gAbort.signal,
-          onStatus: (x) => msg("authmsg", x, "muted"),
+          signal: controller.signal,
+          onStatus: (x) => { if (alive()) msg("authmsg", x, "muted"); },
           onUrl: (u) => void openExternal(u).then((ok) =>
-            msg("authmsg", ok ? "browser opened — finish the Google sign-in there." : "couldn't open a browser — open this link yourself: " + u, "muted")),
+            { if (alive()) msg("authmsg", ok ? "browser opened — finish the Google sign-in there." : "couldn't open a browser — open this link yourself: " + u, "muted"); }),
         });
       } catch (e) {
-        if (e instanceof GoogleAbort) { msg("authmsg", "google sign-in cancelled.", "muted"); return; }
+        if (e instanceof GoogleAbort) {
+          if (gAbort === controller && auth.sessionVersion() === ownedSession) msg("authmsg", "google sign-in cancelled.", "muted");
+          return;
+        }
         throw e;
       }
-      if (auth.sessionVersion() !== sessionAtStart) {
-        msg("authmsg", "google sign-in finished after a newer login or logout — dropped.", "muted");
-        return;
-      }
+      if (!alive()) return;
       authedId = null;                                    // login must not write into the previous profile
       auth.seed(tok);
-      const me: any = await api.me(tok.access_token).catch(() => null);
+      ownedSession = auth.sessionVersion();
+      const seededToken = auth.getToken();
+      if (!seededToken) throw new Error("Google sign-in returned an invalid token.");
+      const me: any = await api.me(seededToken.access_token).catch(() => null);
+      if (!alive()) return;
+      // A refresh during /me can rotate the pair without changing session ownership.
+      const token = auth.getToken();
+      if (!token) return;
       const name: string = me?.username ?? me?.user?.username ?? "google";
       if (S.layout === "wip") {
         let p = profiles.find((x) => x.username === name);
-        if (!p) p = { id: "p-" + Date.now().toString(36), username: name, locked: false, lockHash: null, savedPwEnc: null, needsReauth: false, token: tok } as Profile;
-        else { p.token = tok; p.needsReauth = false; }
+        if (!p) p = { id: "p-" + Date.now().toString(36), username: name, locked: false, lockHash: null, savedPwEnc: null, needsReauth: false, token } as Profile;
+        else { p.token = token; p.needsReauth = false; }
         setProfList(upsertProfile(profList(), p)); setActiveId(p.id); authedId = p.id;
         paintProfiles();
       }
       msg("authmsg", "");
       await afterLogin(name);
-    } catch (e) { msg("authmsg", humanError(e), "err"); }
-    finally { gAbort = null; btn.textContent = "log in with Google"; }
+    } catch (e) { if (alive()) msg("authmsg", humanError(e), "err"); }
+    finally { if (gAbort === controller) { gAbort = null; btn.textContent = "log in with Google"; } }
   };
 }
 
@@ -633,9 +653,8 @@ function updateContestButtons() {
 }
 
 async function openContest(key: string) {
-  const gen = ++viewGen;
+  const gen = bumpView();
   S.contest = key; S.mode = "contest"; S.part = null; joined = false; S.problem = null;
-  submitCtx = null;
   cmsgSet("joining " + key + "…");
   updateContestButtons();
   setPublicUI(false); // contest lane: fixed list, filters off
@@ -677,11 +696,17 @@ let profiles: Profile[] = loadProfiles();
 async function bpLogin(username: string, pw: string) {
   msg("authmsg", "");
   if (!username || !pw) { msg("authmsg", "username and password. that's all baseplate asks.", "err"); return; }
+  const attempt = ++legacyLoginGeneration, view = viewGen;
+  let session = auth.sessionVersion();
+  const alive = () => attempt === legacyLoginGeneration && view === viewGen && session === auth.sessionVersion();
   gAbort?.abort(); // pass #141 (W8-03): a password login outranks a pending Google poll
   try {
-    await auth.login(username, pw);
+    const pending = auth.login(username, pw);
+    session = auth.sessionVersion();
+    await pending;
+    if (!alive() || !auth.getToken()) return;
     await afterLogin(username);
-  } catch (e) { msg("authmsg", humanError(e), "err"); }
+  } catch (e) { if (alive()) msg("authmsg", humanError(e), "err"); }
 }
 
 function wireAuthSimple() {
@@ -706,6 +731,7 @@ let pendingUnlock: string | null = null;
 let pendingLockPw: string | null = null; // bridges the two-step unlock so step 2 can (re-)encrypt savedPwEnc
 
 let authedId: string | null = null; // profile that owns the live session
+let legacyLoginGeneration = 0;
 auth.onTokenChange((t) => {
   if (!t || !authedId) return;
   const p = profiles.find((x) => x.id === authedId);
@@ -718,7 +744,7 @@ async function doLogout() {
   gAbort?.abort(); // pass #141 (W8-03): a pending Google poll must not resurrect a session after logout
   const p = profiles.find((x) => x.id === authedId);
   if (p) { p.token = null; setProfList(upsertProfile(profList(), p)); }
-  authedId = null; cancelWatch?.(); cancelWatch = null;
+  authedId = null;
   await auth.logout();
   S.contest = S.problem = null; S.mode = null; S.part = null; joined = false;
   // public lane: drop accumulated pages so the next login starts clean
@@ -727,21 +753,26 @@ async function doLogout() {
 }
 
 async function resumeProfile(p: Profile) {
+  p = { ...p };
+  const attempt = ++legacyLoginGeneration, view = viewGen;
   authedId = p.id;
   auth.seed(p.token);
+  const session = auth.sessionVersion();
+  const alive = () => attempt === legacyLoginGeneration && view === viewGen && session === auth.sessionVersion();
   // validates + rotates; listener persists the new pair. A refresh failure is
   // ambiguous (contract has no definitive invalid-refresh response) — keep the
   // credentials and let one authenticated read decide whether the session is dead.
   let dead = false;
   try { await auth.silentRefresh(); }
   catch (e) {
-    if (e instanceof SessionChangedError) return; // another login/logout owns the session now
+    if (!alive() || e instanceof SessionChangedError) return; // another login/logout owns the session now
     try { await api.me(auth.accessToken()!); }
     catch (e2) {
-      if (e2 instanceof SessionChangedError) return;
+      if (!alive() || e2 instanceof SessionChangedError) return;
       dead = e2 instanceof ApiError && e2.status === 401;
     }
   }
+  if (!alive()) return;
   if (dead) {
     authedId = null;
     p.needsReauth = true; p.token = null;
@@ -906,15 +937,29 @@ async function doStepLogin() {
   const pw = pwEl.value;
   if (!name) { msg("authmsg", "username first — type it, hit >, then password.", "err"); setPhase("user"); return; }
   if (!pw) { msg("authmsg", "password phase — type it, hit > again.", "err"); setPhase("pass", passPromptFor(profiles.find((x) => x.username === name))); return; }
+  const attempt = ++legacyLoginGeneration, view = viewGen;
+  let session = auth.sessionVersion();
+  const alive = () => attempt === legacyLoginGeneration && view === viewGen && session === auth.sessionVersion();
+  const login = async (password: string): Promise<boolean> => {
+    if (!alive()) return false;
+    const pending = auth.login(name, password);
+    session = auth.sessionVersion();
+    await pending;
+    return alive();
+  };
   try {
     authedId = null;
     let p = profiles.find((x) => x.username === name);
+    if (p) p = { ...p }; // crypto continuations never mutate the live profile before ownership is rechecked
     let usedSaved = false;
     let keyForSave: string | null = null; // lock password to (re-)encrypt savedPwEnc with, if applicable
     if (p?.locked && p.lockHash) {
       if (pendingUnlock !== name) {
-        if (!(await vault.verifyLockPw(pw, p.lockHash))) throw new Error("wrong lock password.");
+        const verified = await vault.verifyLockPw(pw, p.lockHash);
+        if (!alive()) return;
+        if (!verified) throw new Error("wrong lock password.");
         const saved = p.savedPwEnc ? await vault.decryptWithLockPw(pw, p.savedPwEnc) : null;
+        if (!alive()) return;
         if (!saved) {
           pendingUnlock = name;
           pendingLockPw = pw;
@@ -923,30 +968,34 @@ async function doStepLogin() {
           msg("authmsg", "lock opened — now the account password, one time.", "");
           return;
         }
-        await auth.login(name, saved); usedSaved = true;
+        if (!(await login(saved))) return;
+        usedSaved = true;
         keyForSave = pw;
       } else {
-        await auth.login(name, pw);
+        if (!(await login(pw))) return;
         keyForSave = pendingLockPw;
         pendingUnlock = null; pendingLockPw = null;
       }
       pwEl.value = "";
     } else {
-      await auth.login(name, pw);
+      if (!(await login(pw))) return;
     }
-    const t = auth.getToken()!;
+    if (!alive()) return;
     if (!p) {
       p = { id: "p-" + Date.now().toString(36), username: name, locked: false,
-            lockHash: null, savedPwEnc: null, needsReauth: false, token: t };
+            lockHash: null, savedPwEnc: null, needsReauth: false, token: null };
     } else {
-      p.token = t; p.needsReauth = false;
       // only a locked profile has a key to encrypt with; an unlocked one keeps nothing (lane 2).
       if (!usedSaved) p.savedPwEnc = (p.locked && keyForSave) ? await vault.encryptWithLockPw(keyForSave, pw) : null;
+      if (!alive()) return;
     }
+    const token = auth.getToken();
+    if (!alive() || !token) return;
+    p.token = token; p.needsReauth = false;
     setProfList(upsertProfile(profList(), p)); setActiveId(p.id); authedId = p.id;
     paintProfiles();
     await afterLogin(name);
-  } catch (e) { msg("authmsg", humanError(e), "err"); }
+  } catch (e) { if (alive()) msg("authmsg", humanError(e), "err"); }
 }
 
 // ---------- Config ----------
@@ -1179,11 +1228,9 @@ async function relaunchPublic() {
 }
 
 async function openProblem(p: any) {
-  const gen = ++viewGen;
+  const gen = bumpView();
   const contestKey = p._join === "contest" ? S.contest : null;
   S.problem = p;
-  submitCtx = null;
-  cancelWatch?.(); cancelWatch = null; // F09: a watcher never outlives the problem it judged
   ($("stmt") as HTMLElement).textContent = "loading…";
   ($("submit") as HTMLButtonElement).disabled = true;
   try {
@@ -1263,6 +1310,8 @@ async function onSubmit() {
     m.textContent = "the problem changed while loading — open it again, then submit.";
     return;
   }
+  const generation = viewGen, session = auth.sessionVersion();
+  const alive = () => generation === viewGen && session === auth.sessionVersion() && submitCtx === ctx && S.problem === ctx.problem;
   try {
     const t = auth.accessToken()!;
     const lang = ($("lang") as HTMLSelectElement).value;
@@ -1271,24 +1320,27 @@ async function onSubmit() {
       sub = await api.submitContest(t, ctx.contest!, ctx.problem.code, lang, src, ctx.part);
     else
       sub = await api.submitPublic(t, ctx.problem.code, lang, src);
+    if (!alive()) return;
     m.textContent = "submitted #" + sub.submission_id + " — judging…";
-    poll(sub.submission_id, 0);
+    poll(sub.submission_id, 0, ctx);
   } catch (e) {
+    if (!alive()) return;
     if (e instanceof ApiError && (e as ApiError).status === 409
         && ctx.join === "contest" && ctx.contest) {
       m.textContent = humanError(e) + " — looking for the existing submission…";
       try {
         const t = auth.accessToken()!;
         const list = await api.contestProblemSubmissions(t, ctx.contest, ctx.problem.code);
+        if (!alive()) return;
         const arr = Array.isArray(list) ? list : ((list as any).items || (list as any).data || []);
         const latest = arr[arr.length - 1] ?? arr[0];
         const id = latest?.submission_id ?? latest?.contest_submission_id ?? latest?.id;
         if (id != null) {
           m.textContent = `existing #${id} — judging…`;
-          poll(id, 0);
+          poll(id, 0, ctx);
           return;
         }
-      } catch (e2) { m.className = "err"; m.textContent = humanError(e2); return; }
+      } catch (e2) { if (!alive()) return; m.className = "err"; m.textContent = humanError(e2); return; }
     }
     m.className = "err"; m.textContent = humanError(e);
   }
@@ -1308,7 +1360,6 @@ const plain = (code: unknown) => {
 
 // one live poll at a time: opening another problem / logging out cancels the old loop.
 // stream-first / poll-fallback lives in lib/verdict.ts; this only paints.
-let cancelWatch: (() => void) | null = null;
 function paintVerdict(id: number, s: any, via: string, terminal: boolean) {
   const m = $("vmsg");
   const st = String(s.status || ""), disp = String(s.status_display || s.result || "");
@@ -1322,19 +1373,62 @@ function paintVerdict(id: number, s: any, via: string, terminal: boolean) {
   m.className = /^(AC|Accepted)/i.test(disp || st) ? "ok" : "";
   m.textContent = `#${id} · ${plain(disp) || plain(st)}${meta ? " · " + meta : ""}`.trim();
 }
-function poll(id: number, _n = 0) {
+function poll(id: number, _n = 0, original: typeof submitCtx = submitCtx) {
+  const context = original ?? { problem: S.problem, contest: S.contest, part: S.part, join: S.problem?._join === "contest" ? "contest" : "public" };
+  const generation = viewGen, session = auth.sessionVersion();
+  const alive = () => generation === viewGen && session === auth.sessionVersion() && S.problem === context.problem;
+  if (!alive()) return;
   cancelWatch?.();
   const m = $("vmsg");
-  const inContest = S.problem?._join === "contest";
+  const inContest = context.join === "contest";
   cancelWatch = watchVerdict({
     id,
-    contestKey: inContest ? S.contest : null,
-    participationId: inContest ? (S.part as number | null) : null,
-    token: () => auth.accessToken(),
-    onState: (s, via, term) => paintVerdict(id, s, via, term),
-    onTimeout: () => { m.className = "muted"; m.textContent = `#${id} · still judging after 2m — reopen the problem to re-check.`; },
-    onError: (e) => { m.className = "err"; m.textContent = humanError(e); },
+    contestKey: inContest ? context.contest : null,
+    participationId: inContest ? context.part : null,
+    token: () => alive() ? auth.accessToken() : null,
+    onState: (state, via, terminal) => { if (alive()) paintVerdict(id, state, via, terminal); },
+    onTimeout: () => { if (alive()) { m.className = "muted"; m.textContent = `#${id} · still judging after 2m — reopen the problem to re-check.`; } },
+    onError: (e) => { if (alive()) { m.className = "err"; m.textContent = humanError(e); } },
   });
+}
+
+// Store failures must remain retryable before either application shell starts.
+// Keep the original DOM intact: tmath still needs #sig and #updateBanner at boot.
+let localStoreInitialization: Promise<Profile[]> | null = null;
+function waitForStoreRetry(error: unknown): Promise<void> {
+  return new Promise(resolve => {
+    const dialog = document.createElement("dialog");
+    dialog.setAttribute("aria-labelledby", "local-store-retry-title");
+    dialog.style.cssText = "max-width:560px;padding:24px;border:1px solid #555;border-radius:8px;background:#171717;color:#eee;font:14px/1.6 system-ui,sans-serif";
+    const title = document.createElement("h2");
+    title.id = "local-store-retry-title";
+    title.textContent = "Unable to restore local accounts";
+    const message = document.createElement("p");
+    message.textContent = "Check that local account storage is available, then retry initialization. Your profiles will not be reset.";
+    const detail = document.createElement("pre");
+    detail.style.whiteSpace = "pre-wrap";
+    detail.textContent = humanError(error);
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.textContent = "Retry initialization";
+    retry.onclick = () => { retry.disabled = true; dialog.close(); dialog.remove(); resolve(); };
+    dialog.addEventListener("cancel", event => event.preventDefault());
+    dialog.append(title, message, detail, retry);
+    document.body.append(dialog);
+    dialog.showModal();
+    retry.focus();
+  });
+}
+function initializeLocalStores(): Promise<Profile[]> {
+  if (!localStoreInitialization) {
+    localStoreInitialization = (async () => {
+      for (;;) {
+        try { await auth.initAuthStore(); return await initProfiles(); }
+        catch (error) { await waitForStoreRetry(error); }
+      }
+    })();
+  }
+  return localStoreInitialization;
 }
 
 // boot: learn the compile-time layout (friends can't opt into WIP by accident),
@@ -1343,8 +1437,7 @@ void (async () => {
   try { S.layout = (await getLayout()) as "baseplate" | "wip" | "tmath"; } catch { S.layout = "baseplate"; }
   // pass #78: the token/profile stores move to the DPAPI secure store before anything
   // reads them (idempotent; plain-browser dev keeps the documented localStorage fallback)
-  await auth.initAuthStore();
-  profiles = await initProfiles();
+  profiles = await initializeLocalStores();
   if (S.layout === "tmath") {
     const { bootTmath } = await import("./tmath");
     // pass #62: a boot rejection used to be a SILENT BLANK PAGE (He's "couldn't draw
@@ -1415,14 +1508,16 @@ interface CphUiState {
   cases: cph.CphCase[];
   results: Map<string, cph.CphCaseResult>;
   running: boolean;
+  generation: number;
 }
-const cphUi: CphUiState = { problemCode: null, cases: [], results: new Map(), running: false };
+const cphUi: CphUiState = { problemCode: null, cases: [], results: new Map(), running: false, generation: 0 };
 
 function cphResetFor(problemCode: string) {
+  cancelLegacyRun?.();
+  cphUi.generation++;
   cphUi.problemCode = problemCode;
   cphUi.cases = cph.loadCases(problemCode);
   cphUi.results = new Map();
-  cphUi.running = false;
   ($("cphCompileLog") as HTMLElement).hidden = true;
   ($("cphMockOut") as HTMLElement).hidden = true; // stale mock verdict from the old problem
   cphImportState.page = 1; cphImportState.exhausted = false; // lane 3: fresh sweep per problem
@@ -1439,13 +1534,21 @@ async function paintCphStatus() {
   const el = $("cphStatus"); if (!el) return;
   const runBtn = $("cphRunAll") as HTMLButtonElement | null;
   const lk = cphCurrentLangKey();
+  const generation = cphUi.generation;
+  if (cphUi.running) { el.textContent = "CPH: compiling / running…"; if (runBtn) runBtn.disabled = true; return; }
   if (!cph.cphSupported(lk)) {
     el.textContent = "CPH: language not supported here yet.";
     if (runBtn) runBtn.disabled = true;
     return;
   }
   el.textContent = "CPH: checking for a local toolchain…";
-  const chains = await cph.detectOnce();
+  let chains: cph.CphToolchain[];
+  try { chains = await cph.detectOnce(); } catch (e) {
+    if (generation !== cphUi.generation || lk !== cphCurrentLangKey()) return;
+    el.textContent = "CPH: " + humanError(e); if (runBtn) runBtn.disabled = true; return;
+  }
+  if (generation !== cphUi.generation || lk !== cphCurrentLangKey()) return;
+  if (cphUi.running) { el.textContent = "CPH: compiling / running…"; if (runBtn) runBtn.disabled = true; return; }
   if (!chains.length && !("__TAURI_INTERNALS__" in window)) {
     el.textContent = "CPH: needs the desktop shell (no local process access in a plain browser).";
     if (runBtn) runBtn.disabled = true;
@@ -1469,18 +1572,18 @@ function renderCphCases() {
     const cls = r ? (r.verdict === "AC" ? "ok" : r.verdict === "RAN" ? "" : "err") : "";
     const badge = r ? `<span class="pill ${cls}">${esc(r.verdict)}${r.verdict !== "RAN" || r.time_ms != null ? ` · ${r.time_ms}ms` : ""}</span>` : "";
     const showOutput = r && r.verdict !== "AC";
-    return `<div class="cph-case" data-id="${c.id}">
-      <div class="row"><b>TC ${i + 1}</b> ${badge}<button data-rm="${c.id}">remove</button></div>
+    return `<div class="cph-case" data-id="${esc(c.id)}">
+      <div class="row"><b>TC ${i + 1}</b> ${badge}<button data-rm="${esc(c.id)}">remove</button></div>
       <div class="row">
-        <label class="muted"><input type="checkbox" data-en="${c.id}" ${c.enabled !== false ? "checked" : ""}> included in Mock Submit</label>
+        <label class="muted"><input type="checkbox" data-en="${esc(c.id)}" ${c.enabled !== false ? "checked" : ""}> included in Mock Submit</label>
         <label class="muted" title="overrides the panel limit for this case only">
-          <input type="number" min="100" max="10000" step="100" data-tl="${c.id}" placeholder="${limitPlaceholder}"
-                 value="${c.timeLimitMs ?? ""}" style="width:64px;"> ms
+          <input type="number" min="100" max="10000" step="100" data-tl="${esc(c.id)}" placeholder="${esc(limitPlaceholder)}"
+                 value="${esc(c.timeLimitMs ?? "")}" style="width:64px;"> ms
         </label>
       </div>
       <div class="row">
-        <textarea data-field="input" data-id="${c.id}" placeholder="stdin">${esc(c.input)}</textarea>
-        <textarea data-field="expected" data-id="${c.id}" placeholder="expected output (optional)">${esc(c.expected || "")}</textarea>
+        <textarea data-field="input" data-id="${esc(c.id)}" placeholder="stdin">${esc(c.input)}</textarea>
+        <textarea data-field="expected" data-id="${esc(c.id)}" placeholder="expected output (optional)">${esc(c.expected || "")}</textarea>
       </div>
       ${showOutput ? `<pre class="cph-out ${cls}">stdout:\n${esc(r!.stdout)}${r!.stderr ? `\nstderr:\n${esc(r!.stderr)}` : ""}</pre>` : ""}
     </div>`;
@@ -1545,6 +1648,12 @@ async function cphExecute(cases: cph.CphCase[], silent: boolean): Promise<cph.Cp
   if (!tc) { if (!silent) void paintCphStatus(); return null; }
   const src = getEditorValue();
   if (!src.trim()) { if (!silent) ($("cphStatus") as HTMLElement).textContent = "CPH: editor is empty."; return null; }
+  const generation = cphUi.generation, problemCode = cphUi.problemCode, view = viewGen, session = auth.sessionVersion();
+  const alive = () => generation === cphUi.generation && problemCode === cphUi.problemCode && view === viewGen && session === auth.sessionVersion();
+  const runCases = cases.map(c => ({ ...c }));
+  let stopPromise: Promise<unknown> | null = null;
+  const cancel = () => { stopPromise ??= cph.stopRun().catch(() => {}); };
+  cancelLegacyRun = cancel;
   cphUi.running = true;
   const runBtn = $("cphRunAll") as HTMLButtonElement; runBtn.disabled = true;
   const mockBtn = $("cphMock") as HTMLButtonElement | null; if (mockBtn) mockBtn.disabled = true;
@@ -1554,7 +1663,8 @@ async function cphExecute(cases: cph.CphCase[], silent: boolean): Promise<cph.Cp
   const limit = Math.min(10000, Math.max(100, limitRaw));
   let response: cph.CphRunResponse | null = null;
   try {
-    const res = await cph.runAll(lk, src, cases, limit);
+    const res = await cph.runAll(lk, src, runCases, limit);
+    if (!alive()) return null;
     if (!res.compile_ok) {
       logEl.hidden = false;
       logEl.textContent = res.compile_log || "compile failed (no output captured).";
@@ -1577,13 +1687,17 @@ async function cphExecute(cases: cph.CphCase[], silent: boolean): Promise<cph.Cp
       response = res;
     }
   } catch (e) {
+    if (!alive()) return null;
     const msg = "CPH: " + ((e as Error)?.message || String(e));
     if (!silent) ($("cphStatus") as HTMLElement).textContent = msg;
     else { const out = $("cphMockOut") as HTMLElement; out.hidden = false; out.className = "err"; out.textContent = "MOCK: " + msg.slice(5); }
   } finally {
+    if (stopPromise) await stopPromise;
+    if (cancelLegacyRun === cancel) cancelLegacyRun = null;
     cphUi.running = false; runBtn.disabled = false;
     if (mockBtn) mockBtn.disabled = false;
     renderCphCases();
+    if (!alive()) void paintCphStatus();
   }
   return response;
 }
