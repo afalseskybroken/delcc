@@ -406,6 +406,10 @@ impl JobGuard {
     }
     pub(crate) fn cancellation(&self)->Arc<AtomicBool> { self.job.cancel.clone() }
     pub(crate) fn matches_request(&self, request:Option<&str>)->bool { request.is_none() || self.job.debug_request.as_deref()==request }
+    pub(crate) fn matches_step_request(&self, request:Option<&str>)->bool {
+        // Older callers without a stable startup ID must restart through the current client.
+        request.is_some() && self.job.debug_request.as_deref()==request && !self.job.cancel.load(Ordering::SeqCst)
+    }
 }
 fn validate_debug_id(id:&str)->Result<(),String> {
     if id.is_empty() || id.len()>80 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b==b'-' || b==b'_') {
@@ -1332,6 +1336,7 @@ fn validate_binary(inner: &Inner, lang_key: &str, binary: &str) -> Result<(), St
 // confirmation could NEVER succeed and no toolchain override was ever registrable.
 // MB_YESNO matches the question being asked; the return-code mapping is a pure fn so
 // tests reach it on every platform (the dialog itself stays cfg'd out of tests).
+#[cfg(any(windows, test))]
 fn confirm_rc_is_yes(rc: i32) -> bool {
     rc == 6 // windows_sys IDYES; 1=IDOK, 2=IDCANCEL, 7=IDNO all refuse
 }
@@ -1344,6 +1349,7 @@ fn confirm_rc_is_yes(rc: i32) -> bool {
 // pass #158 (wave-c C2): MB_DEFBUTTON2 (0x100) joins the flags — the consent dialog
 // defaults to NO, so a keystroke racing a planted-candidate dialog (He typing while
 // cph_detect raises it) REFUSES instead of accepting. Enter/Space now refuse.
+#[cfg(any(windows, test))]
 const OVERRIDE_DIALOG_FLAGS: u32 = 0x4 | 0x20 | 0x10000 | 0x40000 | 0x100;
 
 #[cfg(all(windows, not(test)))]
@@ -1726,6 +1732,7 @@ fn read_pipe(mut pipe: impl CapturePipe, stop: Arc<AtomicBool>, limited: Arc<Ato
 // got n + (2n+1) = 3n+1 backslashes and a trailing run got 3n — both wrong. The
 // MSVCRT rule is: n backslashes before a quote → 2n+1; before a normal char → n;
 // before the closing quote → 2n. Buffer the count and flush it at the delimiter.
+#[cfg(any(windows, test))]
 fn quote_windows_arg(arg: &std::ffi::OsStr) -> String {
     let s = arg.to_string_lossy();
     let mut q = String::with_capacity(s.len() + 2);
@@ -2387,10 +2394,10 @@ pub async fn debug_start(state: tauri::State<'_, CphState>, req: DebugStartReque
 }
 
 #[tauri::command]
-pub async fn debug_step(kind: String, steps: Option<u32>) -> Result<crate::debug::DebugSnapshot, String> {
-    // pass #130 (He): the step slider's count — None (missing arg) and out-of-range
-    // values clamp to one honest step inside debug::step.
-    tauri::async_runtime::spawn_blocking(move || crate::debug::step(&kind, steps.unwrap_or(1))).await.map_err(|e| e.to_string())?
+pub async fn debug_step(kind: String, steps: Option<u32>, request_id: Option<String>) -> Result<crate::debug::DebugSnapshot, String> {
+    if let Some(id)=request_id.as_deref() { validate_debug_id(id)?; }
+    // Resolve the expected owner inside the blocking worker, under SESSION's lock.
+    tauri::async_runtime::spawn_blocking(move || crate::debug::step(&kind, steps.unwrap_or(1), request_id.as_deref())).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -2423,8 +2430,8 @@ mod tests {
         let binary=std::env::var("DELCC_TEST_CPP").expect("set DELCC_TEST_CPP before explicitly running this smoke");
         let (cleanup,first)=smoke_start("cpp",binary,"int main() {\nint value=7;\nreturn value;\n}\n","gdb-smoke");
         assert!(!first.exited);assert!(first.line.is_some(),"first real GDB frame");
-        let stepped=crate::debug::step("over",1).expect("production GDB step");assert!(!stepped.exited);
-        let exited=crate::debug::step("continue",1).expect("production GDB continue");
+        let stepped=crate::debug::step("over",1,Some("gdb-smoke")).expect("production GDB step");assert!(!stepped.exited);
+        let exited=crate::debug::step("continue",1,Some("gdb-smoke")).expect("production GDB continue");
         assert!(exited.exited);assert_eq!(exited.exit_code,Some(7));
         cleanup.0.stop_debug(Some("gdb-smoke")).unwrap();
         assert!(crate::debug::stop_session(Some("gdb-smoke")).unwrap());
@@ -2437,14 +2444,14 @@ mod tests {
         let started=Instant::now();
         let (cleanup,first)=smoke_start("python",binary,"x=7\nquoted=\"both ' and \\\" quotes\"\ntext='héllo😀'\nprint('owned-pdb-smoke', x)\nx+=1\n","pdb-smoke");
         assert!(!first.exited);assert!(started.elapsed()<Duration::from_secs(10),"initial locals query must not consume its 30s timeout");
-        let stepped=crate::debug::step("over",1).expect("production PDB step");
+        let stepped=crate::debug::step("over",1,Some("pdb-smoke")).expect("production PDB step");
         assert!(stepped.locals.iter().any(|v|v.name=="x" && v.value=="7"),"real JSON locals must be parsed");
-        let quoted=crate::debug::step("over",1).expect("production quoted-locals step");
+        let quoted=crate::debug::step("over",1,Some("pdb-smoke")).expect("production quoted-locals step");
         assert!(quoted.locals.iter().any(|v|v.name=="quoted" && v.value.contains("both") && v.value.contains('\'') && v.value.contains('"')),"quoted locals survive the framed JSON protocol");
-        let unicode=crate::debug::step("over",1).expect("production Unicode-locals step");
+        let unicode=crate::debug::step("over",1,Some("pdb-smoke")).expect("production Unicode-locals step");
         assert!(unicode.locals.iter().any(|v|v.name=="text" && v.value.contains("héllo😀")),"Unicode locals survive the framed JSON protocol");
         assert!(started.elapsed()<Duration::from_secs(15),"all real locals queries must remain prompt");
-        let exited=crate::debug::step("continue",1).expect("production PDB continue");
+        let exited=crate::debug::step("continue",1,Some("pdb-smoke")).expect("production PDB continue");
         assert!(exited.exited);assert!(exited.output.contains("owned-pdb-smoke 7"));
         cleanup.0.stop_debug(Some("pdb-smoke")).unwrap();
         assert!(crate::debug::stop_session(Some("pdb-smoke")).unwrap());
@@ -2464,6 +2471,15 @@ mod tests {
         state.stop_debug(Some("old")).unwrap();
         assert!(!next.cancellation().load(Ordering::SeqCst));
         assert!(next.matches_request(Some("new"))); assert!(!next.matches_request(Some("old")));
+        assert!(next.matches_step_request(Some("new")));
+        assert!(!next.matches_step_request(Some("old")));
+        assert!(!next.matches_step_request(None));
+        state.stop_debug(Some("new")).unwrap();
+        assert!(!next.matches_step_request(Some("new")));
+        drop(next);
+        let legacy=JobGuard::begin_debug(&state.0,None).unwrap();
+        assert!(!legacy.matches_step_request(None));
+        assert!(!legacy.matches_step_request(Some("new")));
     }
     #[test]
     fn missing_primary_name_still_probes_the_supported_alternate() {
@@ -2776,7 +2792,9 @@ mod tests {
         // pass #163 (wave-12 W12-14): page-named distinct paths cannot grow the map without
         // bound — at the cap, a new path evicts the oldest instead of adding an entry.
         let mut a = AllowedBinaries::default();
-        let old = std::time::Instant::now() - std::time::Duration::from_secs(3600);
+        // Distinct paths do not hit the per-path cooldown. Their age is irrelevant
+        // to eviction, and subtracting an hour can underflow on a fresh runner.
+        let old = std::time::Instant::now();
         for i in 0..128 {
             a.last_dialog.insert(format!("C:\\old\\{i}.exe"), old);
         }

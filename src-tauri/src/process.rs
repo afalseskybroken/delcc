@@ -67,6 +67,7 @@ impl ManagedChild {
         terminate_with(REAP_LIMIT,|terminate| if terminate {child.kill().map(|_|None)} else {child.try_wait()})
     }
     /// Shadow Child::wait so all native cleanup paths retain a deadline.
+    #[cfg(any(windows, test))]
     pub(crate) fn wait(&mut self) -> io::Result<ExitStatus> { self.wait_for(REAP_LIMIT) }
 }
 impl Drop for ManagedChild {

@@ -1018,18 +1018,25 @@ fn collect_steps(mut count:u32, mut step:impl FnMut()->Result<DebugSnapshot,Stri
     while count>0 { let snapshot=step()?; let exited=snapshot.exited; last=Some(snapshot); if exited {break;} count-=1; }
     last.ok_or_else(||"debug step produced no stop".into())
 }
-pub fn step(kind: &str, steps: u32) -> Result<DebugSnapshot, String> {
+fn with_step_session<T,R>(slot:&Mutex<Option<T>>, request:Option<&str>, accepts:impl FnOnce(&T,Option<&str>)->bool, action:impl FnOnce(&mut T)->Result<R,String>)->Result<R,String> {
+    let mut slot=slot.lock().map_err(|_|"debug session lock poisoned")?;
+    let session=slot.as_mut().ok_or("no debug session is running")?;
+    if !accepts(session,request) { return Err("debug step owner is missing, stale or cancelled".into()); }
+    action(session)
+}
+pub fn step(kind: &str, steps: u32, request:Option<&str>) -> Result<DebugSnapshot, String> {
     if !matches!(kind,"over"|"into"|"out"|"continue") {return Err(format!("unknown step kind '{kind}'"));}
     let steps=if kind=="continue" {1} else {steps.clamp(1,20)};
-    let mut slot=SESSION.lock().map_err(|_|"debug session lock poisoned")?;
-    match slot.as_mut() {
-        Some(Engine::Gdb(s))=>{
+    with_step_session(&SESSION,request,|engine,request| match engine {
+        Engine::Gdb(s)=>s._guard.matches_step_request(request),
+        Engine::Pdb(s)=>s._guard.matches_step_request(request),
+    },|engine| match engine {
+        Engine::Gdb(s)=>{
             let exec=match kind {"over"=>"-exec-next","into"=>"-exec-step","out"=>"-exec-finish",_=>"-exec-continue"};
             collect_steps(steps,|| {let stop=s.transact(exec,STEP_TIMEOUT).and_then(|_|s.wait_stopped(STEP_TIMEOUT))?;s.snapshot(&stop)})
         },
-        Some(Engine::Pdb(s))=>collect_steps(steps,||s.step(kind)),
-        None=>Err("no debug session is running".into()),
-    }
+        Engine::Pdb(s)=>collect_steps(steps,||s.step(kind)),
+    })
 }
 
 // ---------- pass #124: the python lane (pdb) ----------
@@ -1471,6 +1478,25 @@ fn start_pdb(params: StartParams) -> Result<DebugSnapshot, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queued_step_rejects_replacement_before_any_engine_action() {
+        // The worker is held before production admission while A is replaced by B.
+        let slot=std::sync::Arc::new(Mutex::new(Some(("A",0))));
+        let barrier=std::sync::Arc::new(std::sync::Barrier::new(2));
+        let worker_slot=slot.clone(); let worker_barrier=barrier.clone();
+        let worker=std::thread::spawn(move || {
+            worker_barrier.wait();
+            with_step_session(&worker_slot,Some("A"),|s,id|Some(s.0)==id,|s|{s.1+=1;Ok(())})
+        });
+        *slot.lock().unwrap()=Some(("B",0));
+        barrier.wait();
+        assert!(worker.join().unwrap().unwrap_err().contains("stale"));
+        assert_eq!(*slot.lock().unwrap(),Some(("B",0)));
+        with_step_session(&slot,Some("B"),|s,id|Some(s.0)==id,|s|{s.1+=1;Ok(())}).unwrap();
+        assert_eq!(*slot.lock().unwrap(),Some(("B",1)));
+        assert!(with_step_session(&slot,None,|s,id|Some(s.0)==id,|_|Ok(())).is_err());
+    }
 
     fn pdb_test_receiver(lines: &[String]) -> BoundedRecv<String> {
         let (tx, rx) = mpsc::channel();
