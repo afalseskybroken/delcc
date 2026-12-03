@@ -1,5 +1,7 @@
 # Post-fix audit — 2026-12-02
 
+**Historical snapshot:** the nine open observations below describe 8229aee on December 2. [December 3 adjudication](PR1-REVIEW-ADJUDICATION-2026-12-03.md) implements scoped PF01/PF02/PF05/PF09 repairs and retains PF03/PF04/PF06/PF07/PF08. The JavaScript tool now checks those three fixed diagnostic cases as regressions; the Python PF03/PF07 tool remains a defect/policy diagnostic. Read the dated follow-up for validation status.
+
 *Tiếng Việt: [POST-FIX-AUDIT-2026-12-02.vi.md](POST-FIX-AUDIT-2026-12-02.vi.md).*
 
 This bounded review follows the unreleased source repairs based on

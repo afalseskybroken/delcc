@@ -1,5 +1,7 @@
 # Audit fixes and adjudication ledger — 2026-12-02
 
+**December 3 follow-up:** [local PR review adjudication](docs/PR1-REVIEW-ADJUDICATION-2026-12-03.md) records scoped repairs for PF01/PF02/PF05/PF09, two CI failure repairs and the remaining five runtime PFs. The December 2 receipts, artifact and row states below are historical at 8229aee; the follow-up supplies current status without claiming universal closure.
+
 Branch: `auditfix/2026-12-02`
 Audited base: `ad564ead98f01d672d030f66b01ded327d744a75`
 Version retained: `0.3.61-alpha` / `v0.3.61a-alpha` (unreleased audit wave).

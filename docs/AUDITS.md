@@ -106,3 +106,8 @@ claim. See [release verification](RELEASE-VERIFICATION.md).
 An auditor's misfire is documented, not hidden; a confirmed finding ships
 fixed, not argued. The audit trail is the project's face — same standard as
 the code.
+
+
+## PR #1 local review — December 3, 2026
+
+[Claim-by-claim adjudication](PR1-REVIEW-ADJUDICATION-2026-12-03.md) covers the maintainer-supplied local Claude Sonnet 5.5 review of8229aee. PF01/PF02/PF05/PF09 receive scoped follow-up repairs; five prior runtime PFs remain. The review base/version and dead-reaper blocking-send claims are corrected; CI runner/platform failures are repaired subject to fresh hosted validation. Source review is not human review, workflow dispatch, signing or release approval.

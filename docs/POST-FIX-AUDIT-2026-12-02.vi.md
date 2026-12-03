@@ -1,5 +1,7 @@
 # Audit sau sửa — 2026-12-02
 
+**Snapshot lịch sử:** chín quan sát bên dưới mô tả8229aee ngày2 tháng12. [Phân xử ngày3 tháng12](PR1-REVIEW-ADJUDICATION-2026-12-03.vi.md) sửa trong phạm vi PF01/PF02/PF05/PF09; giữ PF03/PF04/PF06/PF07/PF08. JavaScript tool nay kiểm ba trường hợp đã sửa như regression; Python PF03/PF07 vẫn diagnostic lỗi/policy. Xem báo cáo mới để biết trạng thái gate.
+
 *English: [POST-FIX-AUDIT-2026-12-02.md](POST-FIX-AUDIT-2026-12-02.md).*
 
 Review có giới hạn này tiếp nối đợt sửa source chưa phát hành, dựa trên commit

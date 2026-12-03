@@ -52,3 +52,8 @@ yanked. Xem bảng đầy đủ trong [SECURITY.vi.md](SECURITY.vi.md). Npm audi
 chỉ là kết quả có ngày cho lockfile đã kiểm tra, không là cam kết cho tương lai.
 Các hạn chế đồ hoạ/consent không-Windows/WebView khác và lịch sử adjudication
 được ghi trong [bản EN](AUDITS.md).
+
+
+## Review PR #1 cục bộ — ngày3 tháng12 năm2026
+
+[Phân xử từng khẳng định](PR1-REVIEW-ADJUDICATION-2026-12-03.vi.md) đối chiếu review Claude Sonnet5.5 do maintainer cung cấp cho8229aee. Sửa trong phạm vi PF01/PF02/PF05/PF09; còn năm PF runtime. Đính chính base/version và nhận định send treo khi reaper chết; sửa lỗi fixture/platform CI, chờ hosted mới. Không suy ra review con người, dispatch, chữ ký hay quyền release.

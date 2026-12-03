@@ -1963,5 +1963,36 @@
         "closureClaim": false
       }
     }
-  ]
+  ],
+  "reviewFollowUp": {
+    "date": "2026-12-03",
+    "reviewedCommit": "8229aeecb60d93b66c277ddacb43e698778702ad",
+    "adjudication": "docs/PR1-REVIEW-ADJUDICATION-2026-12-03.md",
+    "adjudicationVietnamese": "docs/PR1-REVIEW-ADJUDICATION-2026-12-03.vi.md",
+    "scope": "Original 95 bodies, historical implementation states and closureClaim values retained; this dated overlay supplies PF follow-up status, not universal closure.",
+    "implementedScoped": [
+      "PF01",
+      "PF02",
+      "PF05",
+      "PF09"
+    ],
+    "nativeVerificationPending": [],
+    "remainingRuntime": [
+      "PF03",
+      "PF04",
+      "PF06",
+      "PF07",
+      "PF08"
+    ],
+    "additionalCleanup": [
+      "R3a",
+      "R3d"
+    ],
+    "publicationPendingChecks": [
+      "local-clippy",
+      "local-independent-features",
+      "local-debug-app-build",
+      "fresh-hosted-ci"
+    ]
+  }
 }

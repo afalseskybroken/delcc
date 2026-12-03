@@ -1,5 +1,7 @@
 # Sổ sửa lỗi và phân xử kiểm toán — 2026-12-02
 
+**Cập nhật ngày 3 tháng 12:** [phân xử review PR cục bộ](docs/PR1-REVIEW-ADJUDICATION-2026-12-03.vi.md) ghi sửa PF01/PF02/PF05/PF09, hai lỗi CI và năm PF runtime còn mở. Biên nhận/artifact/trạng thái ngày 2 tháng 12 bên dưới là lịch sử tại8229aee; dùng báo cáo mới để xem trạng thái tiếp theo, không suy ra đóng toàn bộ.
+
 Nhánh: `auditfix/2026-12-02`
 Mã nguồn gốc: `ad564ead98f01d672d030f66b01ded327d744a75`
 Phiên bản chưa phát hành: `0.3.61-alpha` / `v0.3.61a-alpha`.
