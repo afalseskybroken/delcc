@@ -129,3 +129,10 @@ Windows native:69 đạt/0 lỗi/3 ignored trong lượt không lọc; containme
 Tại mốc công bố, Clippy/feature checks/build app debug cục bộ và hosted run mới còn chờ. Run46869331797 cũ lỗi Windows Rust/Linux build; bảy job khác đạt. Phải đọc check mới trên đúng head/run; không suy ra attestation/signing/release. Biên nhận riêng trong workspace có thể bổ sung kết quả sau; đoạn này giữ trạng thái tại lúc công bố.
 
 Công cụ JavaScript nay yêu cầu hành vi đã sửa. Muốn tái hiện lỗi lịch sử phải dùng checkout8229aee tương ứng, không chỉ chép script cũ vào source đã sửa. Công cụ Python vẫn diagnostic PF03/PF07: exit0 nghĩa là xác nhận hai quan sát đó. Không đồng nhất fixture với thực thi Tauri đầy đủ.
+
+
+## Phát hiện hosted tiếp theo — CI05
+
+[severity:P2] [state:implemented-hosted-check-pending] [difficulty:easy] [effort:1–2h] [vector:explicit-pinned-clippy-component]
+
+Run47004727942 đạt Linux build, Windows build/test, frontend, browser và năm feature job; lint Windows lỗi vì Rust1.90.0 chưa có cargo-clippy. Thêm components:clippy vào job Rust thường và job bằng chứng manual vốn đều gọi nó. Regression hạ tầng mới lỗi trước sửa, đạt sau sửa, có negative control xóa component. Suite đã được CI gọi. Source app và gate runtime cục bộ đã đạt không đổi; cần hosted run mới chứng minh lint trên đúng toolchain pin. Không nới cảnh báo hay tự dispatch workflow provenance.

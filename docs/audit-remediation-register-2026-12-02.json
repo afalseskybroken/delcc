@@ -1993,6 +1993,15 @@
       "local-independent-features",
       "local-debug-app-build",
       "fresh-hosted-ci"
-    ]
+    ],
+    "subsequentCiRepair": {
+      "id": "CI05",
+      "severity": "P2",
+      "failedRun": 47004727942,
+      "failure": "Clippy absent from pinned Rust1.90.0 after build/tests passed",
+      "state": "implemented-hosted-check-pending",
+      "targetedLocalRegression": "fails before repair; passes after repair with missing-component controls",
+      "runtimeSourceChanged": false
+    }
   }
 }

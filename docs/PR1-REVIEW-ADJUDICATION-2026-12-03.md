@@ -131,3 +131,12 @@ Windows native unit execution passes 69/69 with three opt-in tests ignored in th
 At this publication checkpoint, local Clippy, independent feature checks, the standalone debug app build and the new hosted run remain pending. The earlier run 46869331797 is explicitly failed for Windows Rust and Linux build; seven other jobs passed. The new PR checks must be read on their own head/run. No attestation dispatch, signing or release proof is inferred. Later private workspace receipts may supersede completed stages; this paragraph records publication-time status.
 
 The JavaScript [portable tool](../tools/audit-repros-2026-12-02.mjs) now asserts fixed behavior. Historical failures require running it from a matching 8229aee checkout, not copying the old script into repaired source. The [Python tool](../tools/audit-pdb-repros-2026-12-02.py) remains a PF03/PF07 defect/policy diagnostic: exit 0 still confirms those observations. Neither kind of fixture is a substitute for full Tauri execution.
+
+
+## Subsequent hosted finding — CI05
+
+[severity:P2] [state:implemented-hosted-check-pending] [difficulty:easy] [effort:1–2h] [vector:explicit-pinned-clippy-component]
+
+Run47004727942 passes Linux build, Windows build/tests, frontend, browser and all five feature jobs, but Windows lint fails because cargo-clippy is absent from Rust1.90.0. Add components:clippy to the regular Rust job and manual evidence job, both of which invoke it. A targeted infrastructure regression fails before repair and passes afterward, including missing-component negative controls. Existing CI already runs that suite. Application source and completed local runtime gates are unchanged; a fresh hosted run must prove the pinned lint execution.
+
+This is an additional workflow setup repair, not a weakened warning policy. The manual workflow remains undispatched and its optional attestation/signing boundaries remain unchanged.

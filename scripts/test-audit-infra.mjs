@@ -203,3 +203,23 @@ test("RH: private audit scratch is excluded by the versioned publication rules",
   const rules = fs.readFileSync(path.join(root, ".gitignore"), "utf8").split(/\r?\n/);
   assert.ok(rules.includes("/.audit-fix-evidence/"), "fresh clones must not depend on .git/info/exclude for private receipts and artifacts");
 });
+
+
+test("CI05: workflows running Clippy explicitly install its pinned-toolchain component", () => {
+  function requireComponent(raw, jobName) {
+    const jobs = raw.replaceAll("\r", "").split(/(?=^  [a-z][\w-]*:\s*$)/m);
+    const job = jobs.find(value => value.startsWith(`  ${jobName}:\n`));
+    assert.ok(job, `expected ${jobName} job`);
+    const setup = job.split(/^      - /m).find(step => step.includes("uses: actions-rust-lang/setup-rust-toolchain@"));
+    assert.ok(setup, "pinned Rust setup step must exist");
+    const components = setup.match(/^          components:\s*([^\n]*)$/m)?.[1].split(",").map(value => value.trim()) ?? [];
+    assert.ok(components.includes("clippy"), `${jobName} must install Clippy for its selected toolchain`);
+  }
+  for (const [file, job] of [["ci.yml", "rust"], ["build-evidence.yml", "windows-evidence"]]) {
+    const raw = fs.readFileSync(path.join(root, ".github/workflows", file), "utf8");
+    requireComponent(raw, job);
+    const missing = raw.replace(/^          components:[^\r\n]*\r?\n/gm, "");
+    assert.notEqual(missing, raw, "negative control must remove explicit installation");
+    assert.throws(() => requireComponent(missing, job), /must install Clippy/, "missing component must fail closed");
+  }
+});
