@@ -68,6 +68,12 @@ production. Không thêm dependency hay bỏ gate. Follow-up commit cần chạy
 toàn CI; xem check ở PR head để biết kết quả cuối. Receipt local phía trên không
 khẳng định run hosted đầu đạt.
 
+Run đầy đủ kế tiếp `47605452095` tại `10c7b40` đạt frontend, browser và năm
+feature job. Hai job native đạt build/unit cùng cả producer/consumer Python,
+rồi Rust 1.90 Clippy chặn một needless borrow ở adapter lỗi cleanup PDB. Truyền
+trực tiếp closure Copy sửa lint, không tắt warning hay đổi hành vi cleanup.
+Head sau đó vẫn cần kết quả CI đầy đủ riêng.
+
 Nhánh chứng cứ còn mở:
 
 - [severity:verification] [state:open] [difficulty:moderate] [effort:1–3h]

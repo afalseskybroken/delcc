@@ -93,6 +93,13 @@ The follow-up commit requires a complete new hosted run; consult its current
 PR checks for the final disposition. The earlier receipts above remain local,
 dated results and must not be mistaken for a claim that the first CI run passed.
 
+The next full run, `47605452095` on `10c7b40`, passed frontend, browser and all
+five feature jobs. Both native jobs passed builds, unit tests and both Python
+producer/consumer checks, then Rust 1.90 Clippy rejected one needless borrow
+in the PDB cleanup error adapter. Passing the Copy cleanup closure directly
+repairs that lint without suppressing warnings or changing cleanup behavior.
+The subsequent head requires its own full CI result.
+
 ## Remaining verification boundaries
 
 - [severity:verification] [state:open] [difficulty:moderate] [effort:1–3h]

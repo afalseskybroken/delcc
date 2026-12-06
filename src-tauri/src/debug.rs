@@ -1484,7 +1484,7 @@ fn start_pdb(params: StartParams) -> Result<DebugSnapshot, String> {
     let in_path = dir.join("stdin.txt");
     let out_path = dir.join("stdout.txt");
     let cleanup = |e: String| { let _ = std::fs::remove_dir_all(&dir); e };
-    let locals_nonce = pdb_nonce().map_err(&cleanup)?;
+    let locals_nonce = pdb_nonce().map_err(cleanup)?;
     std::fs::write(&in_path, &params.stdin_text).map_err(|e| cleanup(format!("write stdin: {e}")))?;
     let wrapper = dir.join("pdb-wrapper.py");
     std::fs::write(&wrapper, pdb_wrapper_script(&params.source_path, &in_path, &out_path, &locals_nonce))
