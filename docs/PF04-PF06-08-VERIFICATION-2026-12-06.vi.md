@@ -2,9 +2,10 @@
 
 *English: [full record](PF04-PF06-08-VERIFICATION-2026-12-06.md).*
 
-PR04/PR06–08 trong yêu cầu tương ứng ID PF của audit sau sửa. Đây là kết quả
-working tree Windows chưa phát hành trên `f341349`; không là receipt CI hosted
-hay release. Đã chạy test trước khi tự review implementation.
+PR04/PR06–08 trong yêu cầu tương ứng ID PF của audit sau sửa. Chứng cứ ban đầu
+được lấy từ working tree Windows chưa phát hành trên `f341349`. Đã chạy test
+trước khi tự review implementation. Kết quả hosted của các follow-up đã đẩy
+được ghi bên dưới; bản ghi này không chứng minh một release build.
 
 | Mục | Phân xử local | Chứng cứ |
 |---|---|---|
@@ -72,14 +73,22 @@ Run đầy đủ kế tiếp `47605452095` tại `10c7b40` đạt frontend, brow
 feature job. Hai job native đạt build/unit cùng cả producer/consumer Python,
 rồi Rust 1.90 Clippy chặn một needless borrow ở adapter lỗi cleanup PDB. Truyền
 trực tiếp closure Copy sửa lint, không tắt warning hay đổi hành vi cleanup.
-Head sau đó vẫn cần kết quả CI đầy đủ riêng.
+Run đầy đủ [47605905000](https://github.com/afalseskybroken/delcc/actions/runs/47605905000)
+tại `1b363be66b0e9788cac65f4ba91ee8c7337e348a` sau đó đạt **9/9 job**.
+Frontend gate, policy advisory production, bốn suite browser offline,
+build/test native Windows/Linux, producer Python 3.12 và consumer Rust,
+Clippy chặn warning cùng cả năm cấu hình Windows feature độc lập đều đạt.
+Đây là kết quả hosted của commit ấy, bổ sung cho receipt local có ngày ở trên.
 
-Nhánh chứng cứ còn mở:
+Phạm vi chứng cứ:
 
-- [severity:verification] [state:open] [difficulty:moderate] [effort:1–3h]
-  [vector:hosted-minimum-toolchain-parity] Chạy CI tại commit cuối với Rust 1.90,
-  Linux và Python 3.12. Local dùng version mới hơn; sửa workflow không chứng
-  minh job hosted đạt. Đây là proof nền tảng, không là lỗi PF còn tái hiện.
+- [severity:verification] [state:closed-hosted] [difficulty:moderate] [effort:1–3h]
+  [vector:hosted-minimum-toolchain-parity] Run đầy đủ `47605905000` chứng minh
+  các check Rust 1.90 Windows/Linux và Python 3.12 đã chạy tại `1b363be`, đóng
+  khoảng trống giữa toolchain local mới hơn và version CI khai báo. Hai run lỗi
+  trước đó vẫn được ghi ở trên. Kết quả bao phủ job/fixture thực tế của workflow;
+  macOS, chuyển phát event GUI và provenance artifact phát hành vẫn có phạm vi
+  kiểm chứng riêng.
 - [severity:verification] [state:open] [difficulty:moderate] [effort:1–2h]
   [vector:gui-exit-event-smoke] Fixture gọi đúng helper được nối vào Tauri Exit,
   chưa phát GUI close event. Nếu acceptance release yêu cầu đầu-cuối, đóng app

@@ -3,9 +3,10 @@
 *Tiếng Việt: [bản dịch](PF04-PF06-08-VERIFICATION-2026-12-06.vi.md).*
 
 The PR04/PR06–08 names in the verification request refer to the PF finding IDs
-in the [post-fix audit](POST-FIX-AUDIT-2026-12-02.md). This is an unreleased
-Windows working-tree result on top of `f341349`, not a hosted-CI or release
-receipt. Tests ran before the subsequent implementation review.
+in the [post-fix audit](POST-FIX-AUDIT-2026-12-02.md). The initial evidence was
+obtained from an unreleased Windows working tree on top of `f341349`. Tests ran
+before the subsequent implementation review. Hosted results for the published
+follow-ups are recorded below; this record does not establish a release build.
 
 ## Findings and adjudication
 
@@ -98,17 +99,23 @@ five feature jobs. Both native jobs passed builds, unit tests and both Python
 producer/consumer checks, then Rust 1.90 Clippy rejected one needless borrow
 in the PDB cleanup error adapter. Passing the Copy cleanup closure directly
 repairs that lint without suppressing warnings or changing cleanup behavior.
-The subsequent head requires its own full CI result.
+Full run [47605905000](https://github.com/afalseskybroken/delcc/actions/runs/47605905000)
+on `1b363be66b0e9788cac65f4ba91ee8c7337e348a` then completed **9/9 jobs
+successfully**. Frontend gates, the production advisory policy, four offline
+browser suites, Windows/Linux native builds and tests, Python 3.12 producer and
+Rust consumer checks, blocking Clippy, and all five independent Windows feature
+configurations passed. These are hosted results for that commit, in addition to
+the dated local receipts above.
 
-## Remaining verification boundaries
+## Verification boundaries
 
-- [severity:verification] [state:open] [difficulty:moderate] [effort:1–3h]
-  [vector:hosted-minimum-toolchain-parity] Run the staged CI against the final
-  commit on Rust 1.90 and Linux, including the Python 3.12 producer steps. The
-  local native and Python runs used newer versions. Review actual job results
-  before claiming minimum-version or Linux coverage; editing a workflow is not
-  that evidence. This is a platform proof branch, not a reproduced remaining
-  defect in PF04/PF06–08.
+- [severity:verification] [state:closed-hosted] [difficulty:moderate] [effort:1–3h]
+  [vector:hosted-minimum-toolchain-parity] Full run `47605905000` establishes the
+  exercised Rust 1.90 Windows/Linux and Python 3.12 checks at `1b363be`, closing
+  the earlier gap between newer local toolchains and the declared CI versions.
+  The two failed preceding runs remain documented above. This result covers
+  the workflow's actual jobs and fixtures; macOS, GUI lifecycle delivery and
+  released-artifact provenance retain their separate verification boundaries.
 - [severity:verification] [state:open] [difficulty:moderate] [effort:1–2h]
   [vector:gui-exit-event-smoke] The exit subprocesses call the exact helper
   wired to Tauri `RunEvent::Exit`, but do not deliver a GUI close event. If release
