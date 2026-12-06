@@ -1,0 +1,79 @@
+# Kiểm tra bản tải delcc và bản ghi build
+
+Bản EN: [RELEASE-VERIFICATION.md](RELEASE-VERIFICATION.md).
+
+## Trước khi chạy
+
+Dùng binary, archive và hash.txt của đúng cùng một release. Trong PowerShell:
+
+~~~powershell
+Get-FileHash -LiteralPath .\delcc.exe -Algorithm SHA256
+Get-FileHash -LiteralPath .\delcc.zip -Algorithm SHA256
+Get-Content -LiteralPath .\hash.txt
+Get-AuthenticodeSignature -LiteralPath .\delcc.exe | Select-Object Status, StatusMessage, SignerCertificate
+~~~
+
+So đủ 64 chữ số hex của từng file, không chỉ prefix rút gọn. Dừng nếu thiếu hash
+kỳ vọng hoặc hash khác. Hash khớp chỉ chứng minh file trùng bản ghi hash; nếu cả
+hai đến từ cùng kênh bị xâm nhập thì không xác thực được publisher. Chưa cấu hình
+publisher signing. Authenticode trả trạng thái thật của file; không hứa reputation
+SmartScreen, chữ ký publisher tin cậy hay tư cách thành viên catalog Windows.
+Không suy ra source commit của exe chỉ từ chuỗi version.
+
+## Chứng cứ build cho maintainer
+
+Build từ full Git commit dự định với source tracked sạch và cả hai lockfile đã
+commit. Dùng Node 22 LTS ≥ 22.13.0 hoặc Node ≥ 24.0.0, Rust ≥ 1.90.0, npm ci và cargo --locked; ghi phiên bản
+công cụ chính xác, target, layout, feature và exit code gate thật. Build Vite trước
+Rust. Stage exe xong mới tạo zip và tính SHA-256 riêng cho hai file cuối cùng.
+Không ghi đè bản hash cũ bằng hash của build khác nhưng giữ nguyên tên.
+
+.github/workflows/build-evidence.yml chỉ chạy khi dispatch thủ công. Nó checkout
+full source SHA của GitHub, tắt persisted checkout credential, chạy các source gate/
+native check ghi trong workflow, build Windows tmath rồi upload artifact gồm
+delcc.exe, delcc.zip, hash.txt, checks.json, toolchain.txt và build-evidence.json.
+Job build mặc định chỉ đọc repo và upload artifact CI, không xin OIDC, publish
+release hay ký binary Windows. Input attest_provenance mặc định false. Chọn true
+mới bật job GitHub provenance phụ thuộc riêng; chỉ job đó có contents:read,
+id-token:write, attestations:write. Job dùng immutable revision actions/attest
+đã pin trong workflow và create-storage-record:false. Nó publish metadata
+attestation GitHub, không dùng secret code-signing và không publish release.
+Release không tự dispatch luồng này. Cần lần chạy thật đầu tiên mới xác minh
+workflow trên hosted runner.
+
+scripts/write-build-evidence.mjs từ chối source tracked/index bẩn hoặc GITHUB_SHA
+không khớp. Nó ghi full commit/tree, hash byte từng file tracked/artifact, các lệnh
+thực sự exit 0 và hash file toolchain. Nó không ghi đè output đã có; chỉ ghi metadata
+CI cho phép, không dump environment, credential hay profile user. Bản ghi chỉ phủ
+file tracked, không phủ file untracked. Dependency npm/Rust gắn với lockfile, không
+được manifest này chứng minh là vô hại.
+
+## Xác minh GitHub provenance tuỳ chọn
+
+Sau lần dispatch thành công trong tương lai có bật attest_provenance, dùng
+GitHub CLI kiểm tra đúng file tải về (lặp lại cho từng artifact):
+
+~~~sh
+gh attestation verify ./delcc.exe --repo afalseskybroken/delcc
+gh attestation verify ./delcc.zip --repo afalseskybroken/delcc
+gh attestation verify ./build-evidence.json --repo afalseskybroken/delcc
+~~~
+
+Đối chiếu repo, source SHA và định danh workflow đã xác minh với đúng lần chạy
+build-evidence.yml. Attestation hợp lệ từ workflow khác không phải build đang
+được khẳng định. GitHub provenance gắn digest với workflow GitHub; không phải
+chữ ký publisher Authenticode, reputation SmartScreen hay independent
+reproducibility. Dispatch mặc định không có attestation: verify phải fail, không
+được mô tả là có hỗ trợ. Nhánh optional mới được stage, lần chạy thật đầu tiên
+vẫn chưa xác minh.
+
+## Phần chưa được chứng minh
+
+JSON tự nó là chứng cứ build local unsigned. Chỉ attestation GitHub optional
+được verify riêng mới bổ sung provenance workflow; cả hai không phải xác thực
+publisher Windows. Nó chỉ ghi các lệnh của job đó; browser/advisory/Linux/feature
+job trong CI thường có coverage riêng. Nó không chứng minh independent reproducible
+build, nguồn gốc binary cũ, object remote lịch sử còn fetch được, advisory RustSec/npm
+hiện tại, trust store của host hay hành vi mạng live. Muốn kết luận reproducible,
+build độc lập cùng source/công cụ/target/feature/input, so byte artifact và giải thích
+khác biệt. Không suy ra kết luận đó từ hai source hash hoặc version giống nhau.

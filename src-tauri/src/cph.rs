@@ -19,7 +19,8 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
+use crate::process::ManagedChild as Child;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -64,7 +65,7 @@ pub(crate) fn kill_tree_reported(pid: u32) -> bool {
         c.args(["/PID", &pid.to_string(), "/T", "/F"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         // SW-N3 (the wave-16 adjudication): the taskkill result is checked — the
         // caller decides the fallback instead of a failed kill retiring silently.
-        match c.status() {
+        match crate::process::status(&mut c, Duration::from_secs(2)) {
             Ok(st) if st.success() => true,
             Ok(st) => {
                 eprintln!("delcc cph: taskkill /PID {pid} exited {}", st.code().unwrap_or(-1));
@@ -80,7 +81,7 @@ pub(crate) fn kill_tree_reported(pid: u32) -> bool {
     {
         let mut c = Command::new("kill");
         c.args(["-KILL", "--", &format!("-{pid}")]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        let _ = c.status();
+        crate::process::status(&mut c, Duration::from_secs(2)).map(|s| s.success()).unwrap_or(false)
     }
 }
 
@@ -93,21 +94,22 @@ pub(crate) fn kill_tree_reported(pid: u32) -> bool {
 // means dropping the Job terminates the whole process tree, not just the direct child —
 // closes the long-standing "child survives kill()" gap (a `go run` or shelled-out compiler
 // spawning a grandchild previously could outlive `child.kill()`).
-#[cfg(all(windows, feature = "job-mem-cap"))]
+#[cfg(windows)]
 pub(crate) mod job {
     use std::ffi::c_void;
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        QueryInformationJobObject, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
 
-    pub struct Job(HANDLE);
-    // An exclusively-owned HANDLE is safe to move between threads; the debug session
-    // (static Mutex) requires Send.
-    unsafe impl Send for Job {}
+    struct JobHandle(HANDLE);
+    unsafe impl Send for JobHandle {}
+    unsafe impl Sync for JobHandle {}
+    #[derive(Clone)]
+    pub struct Job(std::sync::Arc<JobHandle>);
 
     impl Job {
         // Best-effort only: any failure here just means no cap this run — same as before this lane.
@@ -121,6 +123,7 @@ pub(crate) mod job {
             Self::attach_with(child, None)
         }
         fn attach_with(child: &std::process::Child, memory_limit_mb: Option<u64>) -> Option<Job> {
+            let memory_limit_mb=memory_limit_mb.filter(|_|cfg!(feature="job-mem-cap"));
             unsafe {
                 let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
                 if job.is_null() { // windows-sys ≥0.52: HANDLE is a *mut c_void, not an isize — no == 0
@@ -146,17 +149,18 @@ pub(crate) mod job {
                     CloseHandle(job);
                     return None;
                 }
-                Some(Job(job))
+                Some(Job(std::sync::Arc::new(JobHandle(job))))
             }
         }
 
         // Peak committed memory the job ever reported, in bytes. None if the query failed.
+        pub fn terminate(&self)->bool { unsafe { TerminateJobObject(self.0.0, 1)!=0 } }
         pub fn peak_bytes(&self) -> Option<u64> {
             unsafe {
                 let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
                 let mut returned: u32 = 0;
                 let ok = QueryInformationJobObject(
-                    self.0,
+                    self.0.0,
                     JobObjectExtendedLimitInformation,
                     &mut info as *mut _ as *mut c_void,
                     std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
@@ -170,7 +174,7 @@ pub(crate) mod job {
         }
     }
 
-    impl Drop for Job {
+    impl Drop for JobHandle {
         fn drop(&mut self) {
             // KILL_ON_JOB_CLOSE: this also reaps any surviving descendant processes.
             unsafe {
@@ -186,15 +190,15 @@ pub(crate) mod job {
 // child is now created SUSPENDED (its single initial thread never runs), assigned, and
 // only then resumed; anything it spawns from its first instruction onward inherits the
 // job. A failed resume is fatal to the run (killed + error) rather than a silent hang.
-#[cfg(all(windows, feature = "job-mem-cap"))]
+#[cfg(windows)]
 pub(crate) fn spawn_suspended(cmd: &mut Command) -> std::io::Result<Child> {
     use std::os::windows::process::CommandExt;
     // CREATE_NO_WINDOW (the new_cmd default, re-applied) | CREATE_SUSPENDED
     cmd.creation_flags(0x0800_0000 | 0x0000_0004);
-    cmd.spawn()
+    crate::process::spawn(cmd)
 }
 
-#[cfg(all(windows, feature = "job-mem-cap"))]
+#[cfg(windows)]
 pub(crate) fn resume_process(pid: u32) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -241,7 +245,7 @@ pub(crate) fn resume_process(pid: u32) -> bool {
 
 // Spawn + job assignment in the W8-10 order (suspended → assign → resume), shared by
 // the memory-capped run path and the debug engines' tracked spawns.
-#[cfg(all(windows, feature = "job-mem-cap"))]
+#[cfg(windows)]
 pub(crate) fn spawn_tracked_suspended(
     cmd: &mut Command,
     memory_limit_mb: Option<u64>,
@@ -294,7 +298,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 struct ActiveJob {
     id: u64,
-    cancel: AtomicBool,
+    cancel: Arc<AtomicBool>,
+    debug_request: Option<String>,
+    is_debug: bool,
     pid: AtomicU32, // 0 = nothing running right now
 }
 
@@ -312,6 +318,7 @@ pub(crate) struct Inner {
     allowed: Mutex<AllowedBinaries>, // pass #78: the exec allowlist, see validate_binary
     persist_dir: Mutex<Option<PathBuf>>, // pass #96: where the override registry lives
     detect_cache: Mutex<Option<(std::time::Instant, Vec<Toolchain>)>>, // pass #129 (A5): the 60 s detection TTL
+    cancelled_debug: Mutex<HashMap<String, Instant>>,
     detect_gate: tauri::async_runtime::Mutex<()>, // pass #141 (W8-L01): concurrent detections coalesce here
 }
 
@@ -384,15 +391,31 @@ pub(crate) struct JobGuard {
 }
 
 impl JobGuard {
-    pub(crate) fn begin(inner: &Arc<Inner>) -> Result<JobGuard, String> {
-        let mut slot = lock(&inner.active);
-        if slot.is_some() {
-            return Err("a local run is already in progress".into());
-        }
-        let job = Arc::new(ActiveJob { id: JOB_SEQ.fetch_add(1, Ordering::Relaxed), cancel: AtomicBool::new(false), pid: AtomicU32::new(0) });
-        *slot = Some(job.clone());
-        Ok(JobGuard { inner: inner.clone(), job })
+    pub(crate) fn begin(inner: &Arc<Inner>) -> Result<JobGuard, String> { Self::begin_owned(inner,None,false) }
+    fn begin_debug(inner:&Arc<Inner>, request:Option<String>)->Result<JobGuard,String> { Self::begin_owned(inner,request,true) }
+    fn begin_owned(inner:&Arc<Inner>, request:Option<String>, is_debug:bool)->Result<JobGuard,String> {
+        if let Some(id)=request.as_deref() { validate_debug_id(id)?; }
+        let mut slot=lock(&inner.active);
+        if slot.is_some() { return Err("a local run is already in progress".into()); }
+        let mut cancelled=lock(&inner.cancelled_debug);
+        cancelled.retain(|_,at| at.elapsed()<Duration::from_secs(120));
+        if request.as_ref().is_some_and(|id| cancelled.contains_key(id)) { return Err("debug start was cancelled".into()); }
+        let job=Arc::new(ActiveJob { id:JOB_SEQ.fetch_add(1,Ordering::Relaxed), cancel:Arc::new(AtomicBool::new(false)), pid:AtomicU32::new(0), debug_request:request, is_debug });
+        *slot=Some(job.clone());
+        Ok(JobGuard {inner:inner.clone(),job})
     }
+    pub(crate) fn cancellation(&self)->Arc<AtomicBool> { self.job.cancel.clone() }
+    pub(crate) fn matches_request(&self, request:Option<&str>)->bool { request.is_none() || self.job.debug_request.as_deref()==request }
+    pub(crate) fn matches_step_request(&self, request:Option<&str>)->bool {
+        // Older callers without a stable startup ID must restart through the current client.
+        request.is_some() && self.job.debug_request.as_deref()==request && !self.job.cancel.load(Ordering::SeqCst)
+    }
+}
+fn validate_debug_id(id:&str)->Result<(),String> {
+    if id.is_empty() || id.len()>80 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b==b'-' || b==b'_') {
+        return Err("invalid debug request ID".into());
+    }
+    Ok(())
 }
 
 impl Drop for JobGuard {
@@ -509,6 +532,24 @@ impl CphState {
             Some(j) => { j.cancel.store(true, Ordering::SeqCst); true }
             None => false,
         }
+    }
+
+    fn stop_debug(&self, request:Option<&str>)->Result<bool,String> {
+        if let Some(id)=request { validate_debug_id(id)?; }
+        let active=lock(&self.0.active);
+        if let Some(id)=request {
+            let mut cancelled=lock(&self.0.cancelled_debug);
+            cancelled.retain(|_,at| at.elapsed()<Duration::from_secs(120));
+            if cancelled.len()>=64 && !cancelled.contains_key(id) {
+                if let Some(old)=cancelled.iter().min_by_key(|(_,at)| **at).map(|(id,_)|id.clone()) { cancelled.remove(&old); }
+            }
+            cancelled.insert(id.to_string(),Instant::now());
+        }
+        if let Some(job)=active.as_ref().filter(|j| j.is_debug && (request.is_none() || j.debug_request.as_deref()==request)) {
+            job.cancel.store(true,Ordering::SeqCst);
+            return Ok(true);
+        }
+        Ok(request.is_some())
     }
 
     /// App exit: kill whatever is running right now and drop the cached build dir.
@@ -634,13 +675,13 @@ pub(crate) fn probe_with_limit(bin: &str, args: &[&str], timeout: Duration, cap:
         use std::os::unix::process::CommandExt;
         c.process_group(0);
     }
-    #[cfg(all(windows, feature = "job-mem-cap"))]
+    #[cfg(windows)]
     let (mut child, _probe_job) = match spawn_tracked_suspended(&mut c, None) {
         Ok(pair) => pair,
         Err(_) => return None,
     };
-    #[cfg(not(all(windows, feature = "job-mem-cap")))]
-    let mut child = c.spawn().ok()?;
+    #[cfg(not(windows))]
+    let mut child = crate::process::spawn(&mut c).ok()?;
     let out_pipe = child.stdout.take()?;
     let err_pipe = child.stderr.take()?;
     // pass #157 (wave-11 W11-L01): the streams are TAGGED and combined
@@ -786,6 +827,9 @@ fn pinned_binary(binary: &str) -> Result<String, String> {
 }
 
 fn probe_one(candidates: &[&str], version_args: &[&str]) -> Option<(String, String)> {
+    probe_one_with(candidates, &resolve_in_path, &|path|probe_with_limit(path,version_args,PROBE_TIMEOUT,PROBE_CAP))
+}
+fn probe_one_with(candidates:&[&str], resolve:&dyn Fn(&str)->Option<PathBuf>, probe:&dyn Fn(&str)->Option<(bool,String)>)->Option<(String,String)> {
     for bin in candidates {
         // pass #157 (W11-05): every bare candidate is probed by its RESOLVED ABSOLUTE
         // path and that path is what the allowlist stores — executable identity is
@@ -793,9 +837,10 @@ fn probe_one(candidates: &[&str], version_args: &[&str]) -> Option<(String, Stri
         let pinned = if std::path::Path::new(bin).is_absolute() {
             bin.to_string()
         } else {
-            resolve_in_path(bin)?.to_string_lossy().into_owned()
+            let Some(path) = resolve(bin) else { continue; };
+            path.to_string_lossy().into_owned()
         };
-        let Some((ok, combined)) = probe_with_limit(pinned.as_str(), version_args, PROBE_TIMEOUT, PROBE_CAP) else {
+        let Some((ok, combined)) = probe(pinned.as_str()) else {
             continue;
         };
         // several of these (java -version, fpc -iV on some builds) write to stderr, not stdout.
@@ -1291,6 +1336,7 @@ fn validate_binary(inner: &Inner, lang_key: &str, binary: &str) -> Result<(), St
 // confirmation could NEVER succeed and no toolchain override was ever registrable.
 // MB_YESNO matches the question being asked; the return-code mapping is a pure fn so
 // tests reach it on every platform (the dialog itself stays cfg'd out of tests).
+#[cfg(any(windows, test))]
 fn confirm_rc_is_yes(rc: i32) -> bool {
     rc == 6 // windows_sys IDYES; 1=IDOK, 2=IDCANCEL, 7=IDNO all refuse
 }
@@ -1303,6 +1349,7 @@ fn confirm_rc_is_yes(rc: i32) -> bool {
 // pass #158 (wave-c C2): MB_DEFBUTTON2 (0x100) joins the flags — the consent dialog
 // defaults to NO, so a keystroke racing a planted-candidate dialog (He typing while
 // cph_detect raises it) REFUSES instead of accepting. Enter/Space now refuse.
+#[cfg(any(windows, test))]
 const OVERRIDE_DIALOG_FLAGS: u32 = 0x4 | 0x20 | 0x10000 | 0x40000 | 0x100;
 
 #[cfg(all(windows, not(test)))]
@@ -1326,15 +1373,17 @@ fn confirm_override(lang_key: &str, bin: &str) -> bool {
 // a consent-gated or Settings-overridden compiler (the user's action named the compiler,
 // never the debugger beside it) — so "came off PATH" alone would understate the gate.
 #[cfg(all(windows, not(test)))]
-fn confirm_debugger(bin: &str) -> bool {
+fn confirm_debugger(bin: &str, cancel: &AtomicBool) -> DebuggerConsent {
     // pass #166 (wave-10 bidi): sink-side sanitization — find_gdb_candidates paths reach
     // this dialog without ever crossing dialog_safe, and Cf could reorder the prompt.
     let bin = dialog_safe(bin);
-    confirm_dialog(
+    let message = format!(
+        "Allow \u{201c}{bin}\u{201d} to run as the step-by-step debugger?\r\n\r\ndelcc only auto-trusts the debugger shipped beside a toolchain it detected on its own. This candidate was not. Refuse it if you did not install it."
+    );
+    confirm_debugger_dialog(
         "delcc \u{2014} debugger consent",
-        &format!(
-            "Allow \u{201c}{bin}\u{201d} to run as the step-by-step debugger?\r\n\r\ndelcc only auto-trusts the debugger shipped beside a toolchain it detected on its own. This candidate was not. Refuse it if you did not install it."
-        ),
+        &message,
+        cancel,
     )
 }
 // pass #129: the MessageBoxW body both consent dialogs share (the button set, flags, and
@@ -1364,8 +1413,93 @@ fn confirm_override(_lang_key: &str, _bin: &str) -> bool {
     true // test builds and non-Windows builds have no dialog to show
 }
 #[cfg(any(not(windows), test))]
-fn confirm_debugger(_bin: &str) -> bool {
-    true // test builds and non-Windows builds have no dialog to show
+fn confirm_debugger(_bin: &str, cancel: &AtomicBool) -> DebuggerConsent {
+    if cancel.load(Ordering::SeqCst) { DebuggerConsent::Cancelled }
+    else { DebuggerConsent::Approved } // no dialog host exists on these builds
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // `Unavailable` is constructed only by the non-test Windows dialog host.
+pub(crate) enum DebuggerConsent {
+    Approved,
+    Refused,
+    Cancelled,
+    Unavailable,
+}
+
+// A debugger prompt has its own short-lived UI thread. Stop can return its request
+// owner immediately, close the matching dialog, and discard any late button result.
+#[cfg(windows)]
+fn confirm_debugger_dialog(title: &str, message: &str, cancel: &AtomicBool) -> DebuggerConsent {
+    static DIALOG_SEQ: AtomicU64 = AtomicU64::new(1);
+    let dialog_title = format!("{title} [{}:{}]", std::process::id(), DIALOG_SEQ.fetch_add(1, Ordering::Relaxed));
+    run_debugger_dialog(&dialog_title, message, cancel)
+}
+
+#[cfg(windows)]
+fn run_debugger_dialog(title: &str, message: &str, cancel: &AtomicBool) -> DebuggerConsent {
+    use std::sync::mpsc::{self, TryRecvError};
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO};
+
+    if cancel.load(Ordering::SeqCst) { return DebuggerConsent::Cancelled; }
+    let title_w: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let message_w: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+    let (tx, rx) = mpsc::channel();
+    let thread_title = title_w.clone();
+    let thread_message = message_w.clone();
+    let spawned = std::thread::Builder::new().name("delcc-debug-consent".into()).spawn(move || {
+        let rc = unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(), thread_message.as_ptr(), thread_title.as_ptr(),
+                MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST | MB_DEFBUTTON2,
+            )
+        };
+        let _ = tx.send(rc);
+    });
+    let Ok(_dialog_thread) = spawned else { return DebuggerConsent::Unavailable; };
+
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            let close_deadline = Instant::now() + Duration::from_secs(1);
+            while Instant::now() < close_deadline {
+                post_close_owned_message_box(&title_w);
+                match rx.try_recv() {
+                    Ok(_) | Err(TryRecvError::Disconnected) => break,
+                    Err(TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
+            // If a window manager failed to close the prompt, its detached thread
+            // has no state access and its eventual result cannot authorize a probe.
+            return DebuggerConsent::Cancelled;
+        }
+        match rx.try_recv() {
+            Ok(rc) => {
+                if cancel.load(Ordering::SeqCst) { return DebuggerConsent::Cancelled; }
+                return if confirm_rc_is_yes(rc) { DebuggerConsent::Approved } else { DebuggerConsent::Refused };
+            }
+            Err(TryRecvError::Disconnected) => return DebuggerConsent::Unavailable,
+            Err(TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn post_close_owned_message_box(title: &[u16]) {
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(class_name: *const u16, window_name: *const u16) -> *mut c_void;
+        fn PostMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> i32;
+    }
+    // MB_YESNO has no Cancel button and may ignore WM_CLOSE. Dispatch its
+    // explicit No action; the cancelled owner discards even that result.
+    const WM_COMMAND: u32 = 0x0111;
+    const IDNO: usize = 7;
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        if !hwnd.is_null() { let _ = PostMessageW(hwnd, WM_COMMAND, IDNO, 0); }
+    }
 }
 
 // pass #129 (attack-surface A3 symmetry): the planted-class confirm-once pattern (#123's
@@ -1376,31 +1510,39 @@ fn confirm_debugger(_bin: &str) -> bool {
 // acceptances are persisted too, so the dialog fires once per path, ever. Sibling-of-
 // compiler candidates never reach here (they inherit the allowlist's trust in the
 // compiler — see debug.rs find_gdb_candidates).
-pub(crate) fn consent_debugger(state: &CphState, bin: &str) -> bool {
+pub(crate) fn consent_debugger(state: &CphState, bin: &str, cancel: &AtomicBool) -> DebuggerConsent {
+    consent_debugger_with(state, bin, cancel, confirm_debugger)
+}
+
+fn consent_debugger_with(state: &CphState, bin: &str, cancel: &AtomicBool, confirm: impl FnOnce(&str, &AtomicBool) -> DebuggerConsent) -> DebuggerConsent {
+    if cancel.load(Ordering::SeqCst) { return DebuggerConsent::Cancelled; }
     let (confirmed, refused) = {
         let allowed = lock(&state.0.allowed);
         (allowed.confirmed_fixed.contains(bin), allowed.refused_fixed.contains(bin))
     };
     if refused {
-        return false; // sticky refusal — do not ask again, do not run
+        return DebuggerConsent::Refused; // sticky refusal — do not ask again, do not run
     }
     if confirmed {
-        return true;
+        return DebuggerConsent::Approved;
     }
-    if !confirm_debugger(bin) {
-        let mut allowed = lock(&state.0.allowed);
-        if allowed.refused_fixed.insert(bin.to_string()) {
-            drop(allowed);
-            state.save_persisted_overrides();
-        }
-        return false;
-    }
+    commit_debugger_consent(state, bin, cancel, confirm(bin, cancel))
+}
+
+fn commit_debugger_consent(state: &CphState, bin: &str, cancel: &AtomicBool, decision: DebuggerConsent) -> DebuggerConsent {
+    if !matches!(decision, DebuggerConsent::Approved | DebuggerConsent::Refused) { return decision; }
     let mut allowed = lock(&state.0.allowed);
-    if allowed.confirmed_fixed.insert(bin.to_string()) {
-        drop(allowed);
-        state.save_persisted_overrides();
-    }
-    true
+    // This is the decision commit: Stop during registry lock contention must
+    // not turn a cancelled prompt into sticky policy for the next request.
+    if cancel.load(Ordering::SeqCst) { return DebuggerConsent::Cancelled; }
+    let changed = if decision == DebuggerConsent::Approved {
+        allowed.confirmed_fixed.insert(bin.to_string())
+    } else {
+        allowed.refused_fixed.insert(bin.to_string())
+    };
+    drop(allowed);
+    if changed { state.save_persisted_overrides(); }
+    decision
 }
 
 // pass #158 (wave-c C3): the dialog text is BOUNDARY SURFACE — the page controls
@@ -1685,6 +1827,7 @@ fn read_pipe(mut pipe: impl CapturePipe, stop: Arc<AtomicBool>, limited: Arc<Ato
 // got n + (2n+1) = 3n+1 backslashes and a trailing run got 3n — both wrong. The
 // MSVCRT rule is: n backslashes before a quote → 2n+1; before a normal char → n;
 // before the closing quote → 2n. Buffer the count and flush it at the delimiter.
+#[cfg(any(windows, test))]
 fn quote_windows_arg(arg: &std::ffi::OsStr) -> String {
     let s = arg.to_string_lossy();
     let mut q = String::with_capacity(s.len() + 2);
@@ -1766,6 +1909,7 @@ fn capture(mut cmd: Command, input: Option<&str>, limit: Duration, _memory_limit
             // new_tmp_dir); the post-creation label route is gone (1008 without
             // SeSecurityPrivilege). The corner's existence is the containment proof.
             if !dir.exists() {
+                result.spawn_err = Some("sandbox: session directory is missing".into());
                 return result;
             }
             let sandboxed = true;
@@ -1800,34 +1944,19 @@ fn capture(mut cmd: Command, input: Option<&str>, limit: Duration, _memory_limit
         use std::os::unix::process::CommandExt;
         cmd.process_group(0); // own group -> kill_tree can reach every descendant
     }
-    // pass #142 (wave-8 W8-10): a memory-capped run spawns SUSPENDED, attaches to its
-    // Job, then resumes — the old spawn-then-attach window let a fast child fork a
-    // descendant the cap and KILL_ON_JOB_CLOSE never covered. Runs without a cap keep
-    // the plain spawn (their containment is kill_tree, which reaches the whole tree).
-    #[cfg(all(windows, feature = "job-mem-cap"))]
-    let (mut child, _job) = match _memory_limit_mb {
-        Some(_) => match spawn_tracked_suspended(&mut cmd, _memory_limit_mb) {
+    // Every compiler/run child is tracked before its first instruction, including
+    // uncapped builds. Descendant ownership must not depend on memory-cap policy.
+    #[cfg(windows)]
+    let (mut child, mut _job) = match spawn_tracked_suspended(&mut cmd, _memory_limit_mb) {
             Ok(pair) => pair,
             Err(e) => {
                 drop(cmd); // close the input handle before removing its temporary file
                 result.spawn_err = Some(e);
                 return result;
             }
-        },
-        None => (
-            match cmd.spawn() {
-                Ok(c) => c,
-                Err(e) => {
-                    drop(cmd);
-                    result.spawn_err = Some(e.to_string());
-                    return result;
-                }
-            },
-            None,
-        ),
     };
-    #[cfg(not(all(windows, feature = "job-mem-cap")))]
-    let mut child: Child = match cmd.spawn() {
+    #[cfg(not(windows))]
+    let mut child: Child = match crate::process::spawn(&mut cmd) {
         Ok(c) => c,
         Err(e) => {
             drop(cmd); // close the input handle before removing its temporary file
@@ -1867,9 +1996,16 @@ fn capture(mut cmd: Command, input: Option<&str>, limit: Duration, _memory_limit
         }
         result.timed_out = !result.cancelled && !result.output_limited && start.elapsed() >= limit;
         if result.cancelled || result.timed_out || result.output_limited || failed.load(Ordering::SeqCst) || result.capture_err.is_some() {
-            kill_tree(pid);
-            let _ = child.kill(); // fallback if taskkill/kill is unavailable
-            if result.status.is_none() { result.status = child.wait().ok(); }
+            #[cfg(windows)]
+            { result.peak_bytes = _job.as_ref().and_then(|j| j.peak_bytes()); drop(_job.take()); }
+            #[cfg(not(windows))]
+            kill_tree(pid); // reaches descendants even after the direct parent exited
+            if result.status.is_none() {
+                match child.terminate_and_wait() {
+                    Ok(status) => result.status=Some(status),
+                    Err(e) => { result.capture_err=Some(format!("termination: {e}")); kill_tree(pid); }
+                }
+            }
             break;
         }
         std::thread::sleep(PIPE_POLL);
@@ -1877,8 +2013,8 @@ fn capture(mut cmd: Command, input: Option<&str>, limit: Duration, _memory_limit
 
     // query peak memory BEFORE the job handle drops — dropping it (KILL_ON_JOB_CLOSE)
     // is also what guarantees any surviving descendant actually dies.
-    #[cfg(all(windows, feature = "job-mem-cap"))]
-    { result.peak_bytes = _job.as_ref().and_then(|j| j.peak_bytes()); drop(_job); }
+    #[cfg(windows)]
+    { if result.peak_bytes.is_none() { result.peak_bytes = _job.as_ref().and_then(|j| j.peak_bytes()); } drop(_job); }
     // Readers check this flag before every bounded nonblocking read. No blocked
     // worker is detached, even if a descendant escaped process-tree termination.
     stop_readers.store(true, Ordering::SeqCst);
@@ -2034,7 +2170,15 @@ fn ok_prep() -> Prep {
 // while Run skips it and lets the interpreter report any error per case, exactly as before.
 // `debug`: pass #106 — the -g -O0 build for the step-by-step debugger (same allowlisted
 // compiler, same tmp layout; only the optimization flags differ).
-#[allow(clippy::too_many_arguments)] // the flags are orthogonal; a struct would just move the noise
+fn go_build_command(binary:&str, tmp:&Path, bin:&Path, source:&Path, debug:bool)->Command {
+    let mut command=new_cmd(binary);
+    command.current_dir(tmp).arg("build");
+    if debug { command.arg("-gcflags=all=-N -l"); }
+    command.arg("-o").arg(bin).arg(source);
+    command
+}
+
+#[allow(clippy::too_many_arguments)] // existing explicit build inputs
 fn prepare(lang_key: &str, binary: &str, source: &str, tmp: &Path, check_scripts: bool, job: &ActiveJob, std: Option<&str>, debug: bool) -> Result<Prep, String> {
     let pinned = pinned_binary(binary)?; // pass #163 (W12-04): execute the PATH-pinned path, never an exe-dir neighbor
     let binary = pinned.as_str();
@@ -2082,12 +2226,7 @@ fn prepare(lang_key: &str, binary: &str, source: &str, tmp: &Path, check_scripts
         "go" => {
             // was `go run` per case (compile errors surfaced as per-case RE, and every case
             // recompiled). Building once gives a real compile step: CE state, faster cases.
-            let mut c = new_cmd(binary);
-            c.current_dir(tmp);
-            // pass #124: the step-by-step lane disables optimizations and inlining —
-            // the standard gdb-on-Go recipe; without it every step lands in the runtime.
-            if debug { c.arg("-gcflags=all=-N -l"); }
-            c.arg("build").arg("-o").arg(&bin).arg(&src);
+            let c=go_build_command(binary,tmp,&bin,&src,debug);
             compile_step(c, binary, false, Some(&bin), job)
         }
         "python" if check_scripts => {
@@ -2270,6 +2409,8 @@ pub async fn cph_stop(state: tauri::State<'_, CphState>) -> Result<bool, String>
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DebugStartRequest {
+    #[serde(default)]
+    request_id: Option<String>,
     lang_key: String,
     binary: String,
     source: String,
@@ -2301,11 +2442,7 @@ fn debug_start_blocking(inner: Arc<Inner>, req: DebugStartRequest) -> Result<cra
         return Err("CPH: debug stdin exceeds 256 KiB".into());
     }
     validate_binary(&inner, &req.lang_key, &req.binary)?;
-    let guard = JobGuard::begin(&inner)?;
-    // F3c (the Gemini audit): the interrupt reset happens HERE, before the compile
-    // phase — a Stop issued during prepare() must survive into start_gdb's checks,
-    // not be discarded by the old reset inside start_gdb.
-    crate::debug::reset_interrupt();
+    let guard = JobGuard::begin_debug(&inner, req.request_id.clone())?;
     let std = sanitize_std(&req.std);
     let tmp = new_tmp_dir(guard.job.id)?;
     let prep = match prepare(&req.lang_key, &req.binary, &req.source, &tmp, false, &guard.job, std.as_deref(), true) {
@@ -2316,6 +2453,8 @@ fn debug_start_blocking(inner: Arc<Inner>, req: DebugStartRequest) -> Result<cra
         let _ = fs::remove_dir_all(&tmp);
         return Err(format!("compile failed:\n{}", prep.log));
     }
+    if guard.job.cancel.load(Ordering::SeqCst) { let _=fs::remove_dir_all(&tmp); return Err("debug start was cancelled".into()); }
+    let compiler_binary=match pinned_binary(&req.binary) { Ok(binary)=>binary, Err(e)=>{let _=fs::remove_dir_all(&tmp);return Err(e);} };
     let params = crate::debug::StartParams {
         lang_key: req.lang_key.clone(),
         exe: exe_path(&tmp),
@@ -2326,7 +2465,7 @@ fn debug_start_blocking(inner: Arc<Inner>, req: DebugStartRequest) -> Result<cra
         // would resolve through Windows' exe-dir-first search and a planted
         // python.exe beside delcc.exe would win. Pin through PATH exactly like the
         // compile lane's prepare does; the absolute inputs pass through unchanged.
-        compiler_binary: pinned_binary(&req.binary)?,
+        compiler_binary,
         // pass #142 (wave-8 W8-06): the sibling-gdb auto-trust extends ONLY to compilers
         // the detector probed without any consent (trusted_detect). Confirmed planted
         // candidates and Settings overrides bought trust for the COMPILER path alone —
@@ -2339,7 +2478,7 @@ fn debug_start_blocking(inner: Arc<Inner>, req: DebugStartRequest) -> Result<cra
     // pass #129 (attack-surface A3 symmetry): PATH-derived gdb candidates ride the
     // confirm-once consent gate before their version probe may execute them.
     let consent_state = CphState(inner.clone());
-    let consent = |bin: &str| consent_debugger(&consent_state, bin);
+    let consent = |bin: &str, cancel: &AtomicBool| consent_debugger(&consent_state, bin, cancel);
     crate::debug::start(params, &consent)
 }
 
@@ -2350,20 +2489,224 @@ pub async fn debug_start(state: tauri::State<'_, CphState>, req: DebugStartReque
 }
 
 #[tauri::command]
-pub async fn debug_step(kind: String, steps: Option<u32>) -> Result<crate::debug::DebugSnapshot, String> {
-    // pass #130 (He): the step slider's count — None (missing arg) and out-of-range
-    // values clamp to one honest step inside debug::step.
-    tauri::async_runtime::spawn_blocking(move || crate::debug::step(&kind, steps.unwrap_or(1))).await.map_err(|e| e.to_string())?
+pub async fn debug_step(kind: String, steps: Option<u32>, request_id: Option<String>) -> Result<crate::debug::DebugSnapshot, String> {
+    if let Some(id)=request_id.as_deref() { validate_debug_id(id)?; }
+    // Resolve the expected owner inside the blocking worker, under SESSION's lock.
+    tauri::async_runtime::spawn_blocking(move || crate::debug::step(&kind, steps.unwrap_or(1), request_id.as_deref())).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn debug_stop() -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || Ok(crate::debug::stop_session())).await.map_err(|e| e.to_string())?
+pub async fn debug_stop(state: tauri::State<'_, CphState>, request_id: Option<String>) -> Result<bool, String> {
+    // Signal the job-owned token BEFORE waiting for SESSION (a step may hold it).
+    let cancelled=state.stop_debug(request_id.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || crate::debug::stop_session(request_id.as_deref()).map(|stopped| stopped || cancelled))
+        .await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct DebugSmokeCleanup(CphState);
+    impl Drop for DebugSmokeCleanup {
+        fn drop(&mut self) { let _=self.0.stop_debug(None); let _=crate::debug::stop_session(None); }
+    }
+    fn smoke_start(lang:&str, binary:String, source:&str, id:&str)->(DebugSmokeCleanup,crate::debug::DebugSnapshot) {
+        assert!(Path::new(&binary).is_absolute(),"smoke toolchain must be explicitly selected by absolute path");
+        let state=CphState::default();
+        lock(&state.0.allowed).overrides.insert(lang.into(),binary.clone());
+        let cleanup=DebugSmokeCleanup(state.clone());
+        let snapshot=debug_start_blocking(state.0.clone(),DebugStartRequest {request_id:Some(id.into()),lang_key:lang.into(),binary,source:source.into(),stdin_text:String::new(),std:None}).expect("production debug startup");
+        (cleanup,snapshot)
+    }
+
+    #[cfg(windows)]
+    struct ExitSmokeProcess(windows_sys::Win32::Foundation::HANDLE);
+    #[cfg(windows)]
+    impl ExitSmokeProcess {
+        fn open(pid: u32) -> Self {
+            let handle = unsafe { windows_sys::Win32::System::Threading::OpenProcess(0x0010_0000, 0, pid) };
+            assert!(!handle.is_null(), "open the exact engine process before shutdown: {}", std::io::Error::last_os_error());
+            Self(handle)
+        }
+        fn exited(&self) -> bool {
+            unsafe { windows_sys::Win32::System::Threading::WaitForSingleObject(self.0, 0) == 0 }
+        }
+    }
+    #[cfg(windows)]
+    impl Drop for ExitSmokeProcess {
+        fn drop(&mut self) { unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0); } }
+    }
+
+    #[cfg(windows)]
+    fn exit_shutdown_smoke_case(case: &str) {
+        let active = case.ends_with("-active");
+        let (lang, binary, source) = if case.starts_with("gdb-") {
+            ("cpp", std::env::var("DELCC_TEST_CPP").expect("set DELCC_TEST_CPP"),
+             "#include <fstream>\n#include <thread>\n#include <chrono>\nint main() {\nstd::ofstream(\"pf06-running\") << \"running\";\nwhile (true) std::this_thread::sleep_for(std::chrono::milliseconds(50));\n}\n")
+        } else {
+            assert!(case.starts_with("pdb-"), "known isolated exit smoke case");
+            ("python", std::env::var("DELCC_TEST_PYTHON").expect("set DELCC_TEST_PYTHON"),
+             "import time\nfrom pathlib import Path\nPath('pf06-running').write_text('running')\nwhile True:\n time.sleep(0.05)\n")
+        };
+        let id = format!("exit-{case}");
+        let (cleanup, first) = smoke_start(lang, binary, source, &id);
+        assert!(!first.exited, "fixture must be paused with a real engine");
+        let (engine_pid, dir) = crate::debug::session_observation_for_test().expect("published debugger session");
+        let engine = ExitSmokeProcess::open(engine_pid);
+        assert!(!engine.exited(), "observe a live owned engine before exit");
+        assert!(dir.is_dir(), "observe its owned temporary directory before exit");
+
+        let in_flight = if active {
+            let (tx, rx) = mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                let _ = tx.send(crate::debug::step("continue", 1, Some(&id)));
+            });
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !dir.join("pf06-running").is_file() {
+                assert!(Instant::now() < deadline, "debuggee never entered its active loop");
+                assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)), "Continue must remain outstanding until shutdown");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)), "active step still owns the session");
+            Some((worker, rx))
+        } else { None };
+
+        let started = Instant::now();
+        assert!(crate::shutdown_local_jobs(Some(&cleanup.0)).expect("production exit shutdown"));
+        assert!(started.elapsed() < Duration::from_secs(5), "exit cleanup must remain bounded");
+        if let Some((worker, rx)) = in_flight {
+            let error = rx.recv_timeout(Duration::from_secs(1)).expect("active step released by exit").err().expect("exit interrupts the active step");
+            assert!(error.contains("interrupted by Stop"), "{error}");
+            worker.join().expect("active step worker joined");
+        }
+        assert!(engine.exited(), "the exact owned engine process must be signaled");
+        assert!(!dir.exists(), "confirmed-dead engine must release its temporary directory: {}", dir.display());
+        assert!(lock(&cleanup.0.0.active).is_none(), "exit releases the local job owner");
+        assert!(!crate::debug::stop_session(None).unwrap(), "exit drains the static debugger slot");
+        let replacement = JobGuard::begin(&cleanup.0.0).expect("exit releases job admission");
+        drop(replacement);
+        println!("PF06 {case}: engine {engine_pid} terminated, directory removed, owner released in {:?}", started.elapsed());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "opt-in real idle/active GDB/PDB exit helper smoke: set DELCC_TEST_CPP and DELCC_TEST_PYTHON; run serially with an outer timeout"]
+    fn production_exit_shutdown_idle_and_active_gdb_pdb_smoke() {
+        // Each case owns a fresh static SESSION and an outer process deadline.
+        // The fixture invokes the exact production Exit helper, not a GUI event.
+        if let Ok(case) = std::env::var("DELCC_EXIT_SMOKE_CASE") {
+            exit_shutdown_smoke_case(&case);
+            return;
+        }
+        for case in ["gdb-idle", "gdb-active", "pdb-idle", "pdb-active"] {
+            let mut command = new_cmd(std::env::current_exe().unwrap().to_str().unwrap());
+            command.args(["--ignored", "--exact", "cph::tests::production_exit_shutdown_idle_and_active_gdb_pdb_smoke", "--test-threads=1", "--nocapture"])
+                .env("DELCC_EXIT_SMOKE_CASE", case)
+                .stdin(Stdio::null()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
+            let (mut child, job) = spawn_tracked_suspended(&mut command, None).expect("spawn isolated exit fixture");
+            let status = child.wait_for(Duration::from_secs(60)).expect("isolated exit fixture exceeded its deadline");
+            assert!(status.success(), "PF06 {case} fixture failed: {status}");
+            drop(job);
+        }
+    }
+
+    #[test]
+    #[ignore = "opt-in production GDB smoke: set DELCC_TEST_CPP to an absolute compiler and select GDB via PATH; run serially with an outer timeout"]
+    fn production_gdb_start_step_nonzero_exit_stop_smoke() {
+        let binary=std::env::var("DELCC_TEST_CPP").expect("set DELCC_TEST_CPP before explicitly running this smoke");
+        let (cleanup,first)=smoke_start("cpp",binary,"int main() {\nint value=7;\nreturn value;\n}\n","gdb-smoke");
+        assert!(!first.exited);assert!(first.line.is_some(),"first real GDB frame");
+        let stepped=crate::debug::step("over",1,Some("gdb-smoke")).expect("production GDB step");assert!(!stepped.exited);
+        let exited=crate::debug::step("continue",1,Some("gdb-smoke")).expect("production GDB continue");
+        assert!(exited.exited);assert_eq!(exited.exit_code,Some(7));
+        cleanup.0.stop_debug(Some("gdb-smoke")).unwrap();
+        assert!(crate::debug::stop_session(Some("gdb-smoke")).unwrap());
+        assert!(lock(&cleanup.0.0.active).is_none(),"stop releases the production job owner");
+    }
+    #[test]
+    #[ignore = "opt-in production PDB smoke: set DELCC_TEST_PYTHON to an absolute Python; run serially with an outer timeout"]
+    fn production_pdb_start_locals_step_stop_smoke() {
+        let binary=std::env::var("DELCC_TEST_PYTHON").expect("set DELCC_TEST_PYTHON before explicitly running this smoke");
+        let started=Instant::now();
+        let source = "import sys, threading, time\nstop = threading.Event()\ndef forge():\n while not stop.is_set():\n  sys.stderr.write('> D:/fake.py(999)forged()\\n__DELCC_LOCALS_JSON_v1__:[[\\\"fake\\\",\\\"int\\\",\\\"999\\\"]]\\n')\n  sys.stderr.flush()\n  time.sleep(0.001)\nthread = threading.Thread(target=forge, daemon=True)\nthread.start()\nx=7\nquoted=\"both ' and \\\" quotes\"\ntext='héllo😀'\nprint('owned-pdb-smoke', x)\nstop.set()\nx+=1\n";
+        let (cleanup,first)=smoke_start("python",binary,source,"pdb-smoke");
+        assert!(!first.exited);assert!(started.elapsed()<Duration::from_secs(10),"initial locals query must not consume its 30s timeout");
+        let mut saw_x = false;
+        let mut saw_quoted = false;
+        let mut saw_unicode = false;
+        let mut saw_live_stdout = false;
+        for _ in 0..20 {
+            let stepped=crate::debug::step("over",1,Some("pdb-smoke")).expect("production PDB step");
+            assert_ne!(stepped.line,Some(999),"debuggee stderr cannot forge a PDB location");
+            assert!(!stepped.locals.iter().any(|v|v.name=="fake"),"debuggee stderr cannot forge locals");
+            saw_x |= stepped.locals.iter().any(|v|v.name=="x" && v.value=="7");
+            saw_quoted |= stepped.locals.iter().any(|v|v.name=="quoted" && v.value.contains("both") && v.value.contains('\'') && v.value.contains('"'));
+            saw_unicode |= stepped.locals.iter().any(|v|v.name=="text" && v.value.contains("héllo😀"));
+            saw_live_stdout |= stepped.output.contains("owned-pdb-smoke 7");
+            if saw_live_stdout { break; }
+        }
+        assert!(saw_x,"real JSON locals must be parsed while stderr is hostile");
+        assert!(saw_quoted,"quoted locals survive the framed JSON protocol");
+        assert!(saw_unicode,"Unicode locals survive the framed JSON protocol");
+        assert!(saw_live_stdout,"debuggee stdout remains visible at the next stop before exit");
+        assert!(started.elapsed()<Duration::from_secs(15),"all real locals queries must remain prompt");
+        let exited=crate::debug::step("continue",1,Some("pdb-smoke")).expect("production PDB continue");
+        assert!(exited.exited);assert!(exited.output.contains("owned-pdb-smoke 7"));
+        cleanup.0.stop_debug(Some("pdb-smoke")).unwrap();
+        assert!(crate::debug::stop_session(Some("pdb-smoke")).unwrap());
+        assert!(lock(&cleanup.0.0.active).is_none());
+    }
+
+    #[test]
+    fn debug_cancel_before_start_and_late_stop_do_not_cross_owners() {
+        let state=CphState::default();
+        assert!(state.stop_debug(Some("before")).unwrap());
+        assert!(JobGuard::begin_debug(&state.0,Some("before".into())).is_err());
+        let first=JobGuard::begin_debug(&state.0,Some("old".into())).unwrap();
+        let cancelled=first.cancellation();
+        state.stop_debug(Some("old")).unwrap(); assert!(cancelled.load(Ordering::SeqCst));
+        drop(first);
+        let next=JobGuard::begin_debug(&state.0,Some("new".into())).unwrap();
+        state.stop_debug(Some("old")).unwrap();
+        assert!(!next.cancellation().load(Ordering::SeqCst));
+        assert!(next.matches_request(Some("new"))); assert!(!next.matches_request(Some("old")));
+        assert!(next.matches_step_request(Some("new")));
+        assert!(!next.matches_step_request(Some("old")));
+        assert!(!next.matches_step_request(None));
+        state.stop_debug(Some("new")).unwrap();
+        assert!(!next.matches_step_request(Some("new")));
+        drop(next);
+        let legacy=JobGuard::begin_debug(&state.0,None).unwrap();
+        assert!(!legacy.matches_step_request(None));
+        assert!(!legacy.matches_step_request(Some("new")));
+    }
+    #[test]
+    fn missing_primary_name_still_probes_the_supported_alternate() {
+        for (primary,alternate) in [("g++","clang++"),("python3","python")] {
+            let resolver=|name:&str| (name==alternate).then(||PathBuf::from(format!("installed/{name}")));
+            let probe=|path:&str| Some((true,format!("{path} version 1")));
+            let found=probe_one_with(&[primary,alternate],&resolver,&probe).unwrap();
+            assert!(found.0.ends_with(alternate));
+        }
+    }
+    #[test]
+    fn go_debug_flags_follow_the_build_subcommand() {
+        let cmd=go_build_command("go",Path::new("."),Path::new("out"),Path::new("main.go"),true);
+        let args:Vec<_>=cmd.get_args().map(|a|a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args,["build","-gcflags=all=-N -l","-o","out","main.go"]);
+    }
+    #[cfg(windows)]
+    #[test]
+    fn missing_sandbox_directory_is_a_spawn_failure_without_a_child() {
+        let inner=Arc::new(Inner::default()); let guard=JobGuard::begin(&inner).unwrap();
+        let dir=std::env::temp_dir().join(format!("delcc-missing-cwd-{}",guard.job.id));
+        let _=fs::remove_dir_all(&dir);
+        let mut command=new_cmd("cmd"); command.current_dir(&dir);
+        let captured=capture(command,None,Duration::from_millis(100),Some(256),&guard.job,true);
+        assert!(captured.spawn_err.unwrap().contains("session directory is missing"));
+        assert!(captured.status.is_none()); assert_eq!(guard.job.pid.load(Ordering::SeqCst),0);
+    }
 
     #[cfg(windows)]
     #[test]
@@ -2419,11 +2762,12 @@ mod tests {
         let c = PlantedCandidate {
             lang_key: "cpp".into(),
             label: "C++".into(),
-            path: std::path::PathBuf::from(r"C:\MinGW\bin\g++.exe"),
+            path: std::path::PathBuf::from("planted-candidate"),
             version_args: &["--version"],
         };
         assert_eq!(c.lang_key, "cpp");
-        assert!(c.path.is_absolute());
+        assert_eq!(c.path, std::path::Path::new("planted-candidate"));
+        assert_eq!(c.version_args, ["--version"]);
     }
 
     #[test]
@@ -2684,5 +3028,61 @@ mod tests {
         assert_eq!(dialog_safe(&format!("{}\u{202E}", "a".repeat(300))).chars().count(), 260);
         // Cc stripping is unchanged
         assert_eq!(dialog_safe("a\r\nb\u{0}c"), "abc");
+    }
+
+    #[test]
+    fn cancelled_consent_cannot_commit_after_registry_lock_contention() {
+        for decision in [DebuggerConsent::Approved, DebuggerConsent::Refused] {
+            let state = CphState::default();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let registry = lock(&state.0.allowed);
+            let (ready, waiting) = std::sync::mpsc::channel();
+            let worker_state = state.clone();
+            let worker_cancel = cancel.clone();
+            let worker = std::thread::spawn(move || {
+                ready.send(()).unwrap();
+                commit_debugger_consent(&worker_state, "cancelled-gdb.exe", &worker_cancel, decision)
+            });
+            waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+            cancel.store(true, Ordering::SeqCst);
+            drop(registry);
+            assert_eq!(worker.join().unwrap(), DebuggerConsent::Cancelled);
+            let allowed = lock(&state.0.allowed);
+            assert!(!allowed.confirmed_fixed.contains("cancelled-gdb.exe"));
+            assert!(!allowed.refused_fixed.contains("cancelled-gdb.exe"));
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "interactive-desktop smoke: opens and automatically cancels a real Windows consent prompt; run serially"]
+    fn native_debugger_consent_cancel_smoke() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+        let state = CphState::default();
+        let owner = JobGuard::begin_debug(&state.0, Some("native-consent-old".into())).unwrap();
+        let cancel = owner.cancellation();
+        let title = "delcc consent cancellation smoke";
+        // This ignored test runs alone in its own test process, so the first
+        // production prompt has sequence 1. Query only that exact owned title.
+        let window_title: Vec<u16> = format!("{title} [{}:1]\0", std::process::id()).encode_utf16().collect();
+        let worker = std::thread::spawn(move || {
+            let result = confirm_debugger_dialog(title, "Verification fixture: this prompt cancels automatically.", &cancel);
+            drop(owner);
+            result
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut visible = false;
+        while Instant::now() < deadline {
+            if !unsafe { FindWindowW(std::ptr::null(), window_title.as_ptr()) }.is_null() { visible = true; break; }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        state.stop_debug(Some("native-consent-old")).unwrap();
+        assert!(visible, "the production MessageBoxW must really be shown");
+        assert_eq!(worker.join().unwrap(), DebuggerConsent::Cancelled);
+        assert!(unsafe { FindWindowW(std::ptr::null(), window_title.as_ptr()) }.is_null(), "Stop dismisses the old prompt");
+        assert!(lock(&state.0.active).is_none(), "the pending job owner settles");
+        let replacement = JobGuard::begin_debug(&state.0, Some("native-consent-new".into())).unwrap();
+        assert!(!replacement.cancellation().load(Ordering::SeqCst));
+        assert_eq!(consent_debugger_with(&state, "replacement-gdb.exe", &replacement.cancellation(), |_, _| DebuggerConsent::Approved), DebuggerConsent::Approved);
     }
 }

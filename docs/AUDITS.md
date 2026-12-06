@@ -1,9 +1,78 @@
 # Audit trail
 
-delcc is audited by independent LLM auditors; every finding is adjudicated
-against the source (confirmed findings fixed, misfires documented) before
-anything ships. This page is the honest history — including what each
-auditor missed.
+*Tiếng Việt: [AUDITS.vi.md](AUDITS.vi.md).*
+
+This page records prior reviewers' reports and maintainer adjudications at the
+named revisions. A historical “clean” verdict is limited by its method, fixtures
+and observation date; it does not establish that the current source or an older
+released binary is defect-free. Corrections and later findings remain visible.
+
+## PF04 and PF06–08 local verification — 2026-12-06
+
+[Test-first verification and subsequent self-audit](PF04-PF06-08-VERIFICATION-2026-12-06.md)
+([Tiếng Việt](PF04-PF06-08-VERIFICATION-2026-12-06.vi.md)) closes these four
+findings locally, including two defects discovered during verification: late
+consent persistence and failed-reaper-handoff directory deletion. Native tests,
+real Windows consent cancellation, real idle/active GDB/PDB shutdown fixtures,
+Python/Rust wire boundaries and deadline pipeline barriers passed. Minimum-version,
+hosted Linux and GUI exit-event proof remain separately qualified. Historical
+open statuses below describe their dated snapshots.
+
+## PR #1 local follow-up — 2026-12-04
+
+[Claim-by-claim adjudication and repair record](PR1-FOLLOWUP-ADJUDICATION-2026-12-04.md)
+([Tiếng Việt](PR1-FOLLOWUP-ADJUDICATION-2026-12-04.vi.md)) reviews the local
+Claude Sonnet 5.5 follow-up to `f341349`. It records the corrected Git range,
+the source-supported PDB/MI/Linux findings, attributed scratch-only observations,
+the three scoped repairs and local checks. PDB framing separates stderr from
+the control pipe but is not a sandbox for code running in the same process.
+PF04, PF06–PF08, R3a/R3d and release-proof branches remain open.
+
+## 2026-12-02 post-fix residual audit (unreleased)
+
+The later [post-fix audit](POST-FIX-AUDIT-2026-12-02.md)
+([Tiếng Việt](POST-FIX-AUDIT-2026-12-02.vi.md)) records **nine open runtime
+residuals: six P2 and three P3**. Five have diagnostic reproductions; four
+remain source/concurrency-mechanism findings. These are qualified observations,
+not nine full Tauri reproductions, and the runtime remedies are not implemented
+by this publication. Four publication items (PUB01–PUB04) are fixed separately.
+Portable diagnostic tools intentionally reproduce the known behavior; their
+exit 0 is not a regression pass. The
+[95-obligation register](audit-remediation-register-2026-12-02.json) and
+[unsigned evidence receipt](audit-evidence-2026-12-02.json) preserve broader
+implementation, verification, upstream and platform boundaries. Earlier passing
+gate receipts below remain valid within their scope, not a defect-free verdict.
+
+## 2026-12-02 source repair verification (unreleased)
+
+This pass repairs the 0.3.61-alpha source based on commit
+`ad564ead98f01d672d030f66b01ded327d744a75`. The working repair tree is not a
+released binary or proof that an existing download contains these changes.
+The detailed change register is [AUDIT-FIXES.md](../AUDIT-FIXES.md).
+
+| Surface | Observed result and remaining boundary |
+|---|---|
+| Frontend | The integrated record has **16/16 stages exit 0**, with post-review affected-source checks and Vite/closure/all three app Chrome suites rerun successfully. Latest focused lifecycle/data suite: **39/39**; retained fixture counts include Markdown 28/28, session 29/29, infra 9/9, shared 21/21 and graph 11 checks. Final closure scanned **107 built files / 238 asset references**. |
+| Native | Final Windows execution: **68 passed, 0 failed, 3 ignored**. Real production GDB and expanded Unicode/quoted-locals PDB smokes separately passed **1/1 each**. All **eight native gate stages** passed: clippy --all-targets with -D warnings, five independent no-default/custom-protocol/fonts-enum/job-mem-cap/secure-store checks, test compilation and the app debug build after fresh Vite. |
+| Dependency repairs | cross-spawn 7.1.2 and KaTeX 0.19.1 replace the matched npm advisory versions. Fresh private npm ci and both production/full npm audits passed; both audits reported zero findings at all severities. RustSec reported no vulnerability matches after cookie/url repairs, with six retained notices and --no-yanked, as qualified in [SECURITY.md](SECURITY.md). |
+| Mermaid compatibility | Real system Chrome: formula SVG/MathML and semantic fraction rendered; plain and math Mermaid-to-Excalidraw calls each returned valid three-element skeletons. Zero page/console errors, warnings or external requests. This does not establish Excalidraw canvas math visual parity. |
+| CI and releases | Windows feature checks and Linux build-only are declared in CI. The manual source/build evidence workflow and explicitly enabled, separately scoped GitHub OIDC provenance job are staged but have not been dispatched. Neither supplies Windows Authenticode signing or retrospective proof for older binaries. |
+
+Tests use selected deterministic fixtures and this Windows host. Remaining
+verification includes broader navigation/account/locale/keyboard/editor and
+large-graph matrices, real supported-WebView responsiveness and reload/IPC
+stream ownership, and live server/API behavior. **No actual Tauri/WebView reload
+scenario was run. Linux build and Linux/macOS runtime behavior, minimum-version
+Node 22.13 / Rust 1.90 execution, hosted CI and signing remain unverified.**
+Standalone worker descendant cleanup,
+historical binary/source provenance, old remote-object fetchability and
+independent reproducibility remain separate evidence branches. None is closed
+merely because a narrower gate passed. No release was published by this pass.
+Five RustSec notices remain selected in the Linux normal/build dependency tree;
+chrono target attribution remains unresolved. This is not an all-target clean
+claim. See [release verification](RELEASE-VERIFICATION.md).
+
+## Historical reports
 
 | Wave | Auditor | Method | Result |
 | --- | --- | --- | --- |
@@ -32,9 +101,16 @@ auditor missed.
 
 ## Standing disclosures (not findings — owned limitations)
 
-- The nested `mermaid → katex` advisory chain (4 low, GHSA-238p-pmpm-9mq7):
-  no 0.16.x fix exists and this box's npm silently drops `overrides`;
-  the fix path is the Excalidraw 0.17.6 major upgrade, tracked upstream.
+- Six RustSec notices remain in the checked lockfile: none in the inspected Windows normal/build tree; five in Linux; chrono target attribution is unresolved. Yanked checks were excluded. See [SECURITY.md](SECURITY.md).
+
+- The previously recorded Mermaid/KaTeX chain (four low entries) is a historical result, not
+  a standing current baseline. On 2026-12-02 the dependency repair resolved
+  `cross-spawn` 7.1.2 and KaTeX 0.19.1 throughout the installed graph; a fresh
+  production-only npm audit reported zero at every severity. The first scoped
+  override attempt left an old nested lock entry; fresh lock reconciliation and
+  private npm ci, rather than an assumption about overrides, established the
+  final result. The narrow offline Chrome math/conversion gate passed. See
+  [SECURITY.md](SECURITY.md) for the dated npm/RustSec results and retained notices.
 - The AGE annotation layer (pen/erase marks) is bitmap-based screen space —
   pen marks do not follow graph zooms (v1 semantics, disclosed in the
   release notes since #152).
@@ -51,3 +127,8 @@ auditor missed.
 An auditor's misfire is documented, not hidden; a confirmed finding ships
 fixed, not argued. The audit trail is the project's face — same standard as
 the code.
+
+
+## PR #1 local review — December 3, 2026
+
+[Claim-by-claim adjudication](PR1-REVIEW-ADJUDICATION-2026-12-03.md) covers the maintainer-supplied local Claude Sonnet 5.5 review of8229aee. PF01/PF02/PF05/PF09 receive scoped follow-up repairs; five prior runtime PFs remain. The review base/version and dead-reaper blocking-send claims are corrected; CI runner/platform failures are repaired subject to fresh hosted validation. Source review is not human review, workflow dispatch, signing or release approval.

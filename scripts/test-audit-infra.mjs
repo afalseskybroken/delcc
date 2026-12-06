@@ -1,0 +1,237 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import { createOutputCapture, outputPreview, OUTPUT_CAP, TRUNCATION_MARK } from "./worker-output.mjs";
+import { supportedNode, supportedRuntime, NODE_ENGINES } from "./check-runtime.mjs";
+import { assessAdvisories } from "./check-advisory-policy.mjs";
+import { createProbeHarness } from "./probe-harness.mjs";
+import { hashFile, validateChecks, writeBuildEvidence } from "./write-build-evidence.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const temporary = fn => {
+  const base = path.join(root, ".audit-fix-evidence", "tmp");
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, "delcc-infra-test-"));
+  try { return fn(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+};
+
+test("A28: capture limits raw bytes and distinguishes exact-cap from overflow", () => {
+  for (const n of [7, 8, 9, 80]) {
+    const capture = createOutputCapture(8);
+    capture.append(Buffer.alloc(Math.min(n, 8), 65));
+    if (n > 8) capture.append(Buffer.alloc(n - 8, 66));
+    const result = capture.result();
+    assert.equal(result.retainedBytes, Math.min(n, 8));
+    assert.equal(result.totalBytes, n);
+    assert.equal(result.truncated, n > 8);
+    assert.equal(outputPreview(result.text, 8, result.truncated).includes(TRUNCATION_MARK), n > 8);
+  }
+});
+
+test("A28: split UTF-8 is decoded once; truncation does not invent a trailing character", () => {
+  const bytes = Buffer.from("🙂éz");
+  const capture = createOutputCapture(5);
+  for (const byte of bytes) capture.append(Buffer.from([byte]));
+  const result = capture.result();
+  assert.equal(result.retainedBytes, 5);
+  assert.equal(result.text, "🙂");
+  assert.equal(result.truncated, true);
+  assert.equal(outputPreview("🙂éz", 5), "🙂\n" + TRUNCATION_MARK);
+  const complete = createOutputCapture(7);
+  for (const byte of bytes) complete.append(Buffer.from([byte]));
+  assert.equal(complete.result().text, "🙂éz");
+  assert.equal(complete.result().truncated, false);
+});
+
+test("A28: result previews retain their own truncation marker", () => {
+  assert.equal(outputPreview("abcd", 4), "abcd");
+  assert.equal(outputPreview("abcde", 4), "abcd\n" + TRUNCATION_MARK);
+  assert.equal(outputPreview("abcd", 4, true), "abcd\n" + TRUNCATION_MARK);
+  assert.equal(outputPreview("", 0, true), "\n" + TRUNCATION_MARK);
+});
+
+test("PF09: capture and preview preserve a leading BOM across byte boundaries and caps", () => {
+  const input = "\uFEFFanswer\n", bytes = Buffer.from(input);
+  for (const split of [1, 2, 3, bytes.length]) {
+    const capture = createOutputCapture();
+    for (let i = 0; i < bytes.length; i += split) capture.append(bytes.subarray(i, i + split));
+    assert.equal(capture.result().text, input);
+    assert.equal(capture.result().truncated, false);
+    assert.equal(outputPreview(capture.result().text, bytes.length), input);
+  }
+  for (const cap of [0, 1, 2, 3, 4]) {
+    const capture = createOutputCapture(cap); capture.append(bytes);
+    const expected = cap < 3 ? "" : cap === 3 ? "\uFEFF" : "\uFEFFa";
+    assert.equal(capture.result().text, expected);
+    assert.equal(outputPreview(input, cap), expected + "\n" + TRUNCATION_MARK);
+  }
+  const invalid = createOutputCapture(); invalid.append(Buffer.from([0xef, 0xbb]));
+  assert.equal(invalid.result().text, "\uFFFD", "complete malformed UTF-8 remains explicit");
+  assert.equal(outputPreview("\uFEFF\uFFFD", 20), "\uFEFF\uFFFD");
+});
+
+test("PF09: worker judgment distinguishes expected and actual BOM presence", () => temporary(dir => {
+  const source = path.join(dir, "fixture.mjs"), output = path.join(dir, "result.json"), job = path.join(dir, "job.json");
+  fs.writeFileSync(source, "process.stdin.pipe(process.stdout);");
+  const bom = "\uFEFFanswer\n", plain = "answer\n";
+  fs.writeFileSync(job, JSON.stringify({ language: "python", source, timeLimitMs: 5000, cases: [
+    { input: bom, expected: bom }, { input: bom, expected: plain },
+    { input: plain, expected: bom }, { input: plain, expected: plain },
+  ] }));
+  const run = spawnSync(process.execPath, [path.join(root, "scripts/delcc-worker.mjs"), job, "--out", output], {
+    cwd: dir, env: { ...process.env, PYTHON: process.execPath }, encoding: "utf8", timeout: 10000,
+  });
+  assert.equal(run.status, 1, run.stderr);
+  const rows = JSON.parse(fs.readFileSync(output, "utf8")).cases;
+  assert.deepEqual(rows.map(row => row.verdict), ["AC", "WA", "WA", "AC"]);
+  assert.deepEqual(rows.map(row => row.output.codePointAt(0)), [65279, 65279, 97, 97]);
+  assert.ok(rows.every(row => !row.stdoutTruncated));
+}));
+
+test("A28: trusted Node fixture exercises worker result serialization without a compiler", () => temporary(dir => {
+  const source = path.join(dir, "fixture.mjs"), output = path.join(dir, "result.json"), job = path.join(dir, "job.json");
+  fs.writeFileSync(source, `process.stdout.write(Buffer.alloc(${OUTPUT_CAP},65)); process.stdout.write('B'); process.stderr.write('é'.repeat(1100));`);
+  fs.writeFileSync(job, JSON.stringify({ language: "python", source, timeLimitMs: 5000, cases: [{ input: "" }] }));
+  // Only this owned JavaScript fixture is launched. No descendant/timeout probe runs here.
+  const run = spawnSync(process.execPath, [path.join(root, "scripts/delcc-worker.mjs"), job, "--out", output], {
+    cwd: dir, env: { ...process.env, PYTHON: process.execPath }, encoding: "utf8", timeout: 10000,
+  });
+  assert.equal(run.status, 1, run.stderr);
+  const row = JSON.parse(fs.readFileSync(output, "utf8")).cases[0];
+  assert.equal(row.verdict, "OLE", JSON.stringify(row));
+  assert.equal(row.stdoutTruncated, true);
+  assert.equal(row.stderrTruncated, false);
+  assert.ok(row.output.endsWith(TRUNCATION_MARK));
+  assert.ok(row.stderr.endsWith(TRUNCATION_MARK));
+  assert.equal(Buffer.byteLength(row.output.split("\n")[0]), 4000);
+  assert.equal(Buffer.byteLength(row.stderr.split("\n")[0]), 2000);
+}));
+
+test("A29: all seven version files and both npm lock positions are sensitive", () => temporary(dir => {
+  const files = ["package.json", "package-lock.json", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/tauri.conf.json", "README.md", "README.vi.md"];
+  const originals = new Map(files.map(file => [file, fs.readFileSync(path.join(root, file), "utf8")]));
+  fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
+  fs.copyFileSync(path.join(root, "scripts/lint-versions.mjs"), path.join(dir, "scripts/lint-versions.mjs"));
+  const restore = () => { for (const [file, text] of originals) { fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), text); } };
+  const run = () => spawnSync(process.execPath, [path.join(dir, "scripts/lint-versions.mjs")], { encoding: "utf8", timeout: 5000 });
+  restore(); const baseline = run(); assert.equal(baseline.status, 0, baseline.stdout + baseline.stderr);
+  const jsonVersion = (file, nested = false) => { const value = JSON.parse(originals.get(file)); if (nested) value.packages[""].version = "0.0.0-alpha"; else value.version = "0.0.0-alpha"; return JSON.stringify(value); };
+  const mutations = [
+    ["package.json", () => jsonVersion("package.json")],
+    ["package-lock.json", () => jsonVersion("package-lock.json")],
+    ["package-lock.json", () => jsonVersion("package-lock.json", true)],
+    ["src-tauri/tauri.conf.json", () => jsonVersion("src-tauri/tauri.conf.json")],
+    ["src-tauri/Cargo.toml", () => originals.get("src-tauri/Cargo.toml").replace(/^version\s*=\s*"[^"]+"/m, 'version = "0.0.0-alpha"')],
+    ["src-tauri/Cargo.lock", () => originals.get("src-tauri/Cargo.lock").replace(/(name = "delcc-app"\r?\nversion = ")[^"]+/, (_, prefix) => prefix + '0.0.0-alpha')],
+    ["README.md", () => originals.get("README.md").replace(/^(## What works \(v)[^)]+/m, (_, prefix) => prefix + '0.0.0a-alpha')],
+    ["README.vi.md", () => originals.get("README.vi.md").replace(/^(## [^\n]*\(v)[^)]+/m, (_, prefix) => prefix + '0.0.0a-alpha')],
+  ];
+  for (const [file, mutate] of mutations) { restore(); const changed = mutate(); assert.notEqual(changed, originals.get(file), file); fs.writeFileSync(path.join(dir, file), changed); assert.equal(run().status, 1, file); }
+}));
+
+test("A29: explicit high/critical policy fails unavailable and malformed reports", () => {
+  const report = (change = {}) => ({ auditReportVersion: 2, metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0, ...change } } });
+  assert.equal(assessAdvisories(report({ low: 8, moderate: 2, total: 10 })).ok, true);
+  assert.equal(assessAdvisories(report({ high: 1, total: 1 })).ok, false);
+  assert.equal(assessAdvisories(report({ critical: 1, total: 1 })).ok, false);
+  assert.equal(assessAdvisories({ error: { code: "SERVICE_UNAVAILABLE" } }, 1).ok, false);
+  assert.equal(assessAdvisories({}).ok, false);
+  assert.equal(assessAdvisories(report(), 1).ok, false);
+  assert.equal(assessAdvisories(report({ total: NaN })).ok, false);
+  assert.equal(assessAdvisories(report({ low: 1, total: 0 })).ok, false);
+});
+
+test("A30: minimum Node predicate and package metadata agree", () => {
+  for (const value of ["20.19.0", "22.0.0", "22.12.0", "23.0.0", "23.1.0", "23.2.0", "not-a-version", "22.13.0-rc.1"]) assert.equal(supportedNode(value), false, value);
+  for (const value of ["22.13.0", "22.13.1", "22.99.0", "24.0.0", "25.0.0"]) assert.equal(supportedNode(value), true, value);
+  assert.equal(supportedRuntime("22.13.0", null), false);
+  assert.equal(supportedRuntime("24.0.0", () => {}), true);
+  assert.equal(supportedRuntime("23.2.0", () => {}), false);
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json")));
+  const lock = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json")));
+  assert.equal(pkg.engines.node, NODE_ENGINES);
+  assert.deepEqual(lock.packages[""].engines, pkg.engines);
+});
+
+test("A31: unique owned harnesses preserve a preexisting fixed-name file", () => temporary(dir => {
+  const original = path.join(dir, "probe-harness.html");
+  fs.writeFileSync(original, "user-owned content");
+  const first = createProbeHarness(dir, "one"), second = createProbeHarness(dir, "two");
+  assert.notEqual(first.name, second.name);
+  assert.equal(fs.readFileSync(path.join(dir, first.name), "utf8"), "one");
+  first.remove(); first.remove(); second.remove();
+  assert.equal(fs.readFileSync(original, "utf8"), "user-owned content");
+  assert.deepEqual(fs.readdirSync(dir), ["probe-harness.html"]);
+}));
+
+test("RH: build evidence hashes exact bytes and refuses unsupported clean/source claims", () => temporary(dir => {
+  const artifact = path.join(dir, "synthetic.bin");
+  fs.writeFileSync(artifact, Buffer.from([0, 1, 2, 255]));
+  const first = hashFile(artifact);
+  assert.equal(first.bytes, 4);
+  assert.match(first.sha256, /^[0-9a-f]{64}$/);
+  fs.appendFileSync(artifact, Buffer.from([3]));
+  assert.notEqual(hashFile(artifact).sha256, first.sha256);
+  assert.throws(() => hashFile(dir), /not a regular file/);
+  for (const checks of [[], [{ command: "synthetic", exitCode: 1 }], [{ command: "", exitCode: 0 }], {}]) assert.throws(() => validateChecks(checks));
+  assert.deepEqual(validateChecks([{ command: "node synthetic.mjs", exitCode: 0, secret: "discarded fixture" }]), [{ command: "node synthetic.mjs", exitCode: 0 }]);
+  const output = path.join(dir, "evidence.json");
+  // An owned non-repository fixture cannot masquerade as a clean committed source.
+  assert.throws(() => writeBuildEvidence(dir, output, [artifact], artifact, artifact));
+  assert.equal(fs.existsSync(output), false);
+}));
+
+test("RH: runner-dependent build environment is initialized inside a workflow step", () => {
+  const workflow = fs.readFileSync(path.join(root, ".github/workflows/build-evidence.yml"), "utf8");
+  const job = workflow.slice(workflow.indexOf("  windows-evidence:"));
+  const stepsAt = job.indexOf("    steps:");
+  assert.ok(stepsAt > 0, "manual build job has steps");
+  // GitHub resolves job env before a runner exists; runner context is step-only here.
+  assert.doesNotMatch(job.slice(0, stepsAt), /\$\{\{\s*runner\b/);
+  const initializer = job.match(/      - name: initialize build environment\r?\n        shell: pwsh\r?\n        run: \|\r?\n((?:          .*(?:\r?\n|$))*)/);
+  assert.ok(initializer, "runtime initialization uses the PowerShell step shell");
+  assert.match(initializer[1], /Join-Path \$env:RUNNER_TEMP 'delcc-evidence-target'/);
+  assert.match(initializer[1], /"CARGO_TARGET_DIR=\$target" \| Out-File -FilePath \$env:GITHUB_ENV -Encoding utf8 -Append/);
+  assert.match(initializer[1], /git config[^\r\n]*\r?\n\s+if \(\$LASTEXITCODE -ne 0\)/, "Git failure must stop initialization");
+  assert.ok(job.indexOf("name: initialize build environment") < job.indexOf("uses: actions/checkout@"), "source-byte configuration precedes checkout");
+});
+
+test("RH: private audit scratch is excluded by the versioned publication rules", () => {
+  const rules = fs.readFileSync(path.join(root, ".gitignore"), "utf8").split(/\r?\n/);
+  assert.ok(rules.includes("/.audit-fix-evidence/"), "fresh clones must not depend on .git/info/exclude for private receipts and artifacts");
+});
+
+
+test("CI05: workflows running Clippy explicitly install its pinned-toolchain component", () => {
+  function requireComponent(raw, jobName) {
+    const jobs = raw.replaceAll("\r", "").split(/(?=^  [a-z][\w-]*:\s*$)/m);
+    const job = jobs.find(value => value.startsWith(`  ${jobName}:\n`));
+    assert.ok(job, `expected ${jobName} job`);
+    const setup = job.split(/^      - /m).find(step => step.includes("uses: actions-rust-lang/setup-rust-toolchain@"));
+    assert.ok(setup, "pinned Rust setup step must exist");
+    const components = setup.match(/^          components:\s*([^\n]*)$/m)?.[1].split(",").map(value => value.trim()) ?? [];
+    assert.ok(components.includes("clippy"), `${jobName} must install Clippy for its selected toolchain`);
+  }
+  for (const [file, job] of [["ci.yml", "rust"], ["ci.yml", "linux-build"], ["build-evidence.yml", "windows-evidence"]]) {
+    const raw = fs.readFileSync(path.join(root, ".github/workflows", file), "utf8");
+    requireComponent(raw, job);
+    const missing = raw.replace(/^          components:[^\r\n]*\r?\n/gm, "");
+    assert.notEqual(missing, raw, "negative control must remove explicit installation");
+    assert.throws(() => requireComponent(missing, job), /must install Clippy/, "missing component must fail closed");
+  }
+});
+
+test("CI06: Linux runner executes Rust tests and Clippy across all targets", () => {
+  const raw = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8").replaceAll("\r", "");
+  const jobs = raw.split(/(?=^  [a-z][\w-]*:\s*$)/m);
+  const linux = jobs.find(value => value.startsWith("  linux-build:\n"));
+  assert.ok(linux, "expected Linux Rust validation job");
+  assert.match(linux, /^    runs-on:\s*ubuntu-latest$/m);
+  assert.match(linux, /^      - name: cargo test on Linux\n        run: cargo test --locked$/m);
+  assert.match(linux, /^      - name: Clippy all targets on Linux\n        run: cargo clippy --locked --all-targets -- -D warnings$/m);
+  assert.match(linux, /^          components:\s*clippy$/m);
+  assert.match(linux, /^          DELCC_LAYOUT:\s*tmath$/m);
+});

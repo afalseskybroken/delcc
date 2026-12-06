@@ -329,6 +329,8 @@ export class TmathApp {
   // destroy(), so every remount (bootTmath re-entry) stacked one more toggle per press.
   private f11Key = (e: KeyboardEvent): void => {
     if (e.key !== "F11") return;
+    // The live solve debugger owns F11/Shift+F11, including while a step is busy.
+    if (this.host.querySelector('[data-debug-shortcuts="true"]')) { e.preventDefault(); return; }
     e.preventDefault();
     void (async () => {
       try {
@@ -498,12 +500,13 @@ export class TmathApp {
   }
 
   private async identify(): Promise<void> {
+    const session = auth.sessionVersion();
     const token = auth.accessToken();
     if (!token) return;
     // /bootstrap (contract-documented, JWT) carries an OPTIONAL user object — the cold-boot
     // session payload the official Rust almost certainly reads its gravatarHash from.
     const [meR, bsR] = await Promise.allSettled([api.me(token), raw("/bootstrap", { token })]);
-    if (!auth.accessToken()) return;
+    if (session !== auth.sessionVersion() || !auth.accessToken() || this.stopped) return;
     const me: any = meR.status === "fulfilled" ? meR.value : null;
     const bs: any = bsR.status === "fulfilled" ? bsR.value : null;
     // merge, don't replace: /me is UNTYPED in the contract — unwrap every wrapper the
@@ -519,6 +522,7 @@ export class TmathApp {
     const uname = String(this.user?.username ?? "");
     if (uname && !(this.user?.gravatarHash ?? this.user?.gravatar_hash)) {
       void hydrateAvatars([uname]).then(() => {
+        if (session !== auth.sessionVersion() || this.user?.username !== uname || this.stopped) return;
         const h = cachedAvatar(uname);
         const av = document.querySelector(".tm-topbar-account .tm-avatar");
         if (!h || !av || av.querySelector("img")) return;
@@ -546,26 +550,30 @@ export class TmathApp {
     const gen = ++this.generation;
     this.disposeView?.(); this.disposeView = null; this.oauth?.abort(); this.oauth = null;
     const params = this.currentRoute();
-    if (!auth.accessToken() && this.route !== "settings") { this.login(); return; }
+    const route = this.route;
+    if (!auth.accessToken() && route !== "settings") { this.login(); return; }
     this.shell();
     const content = this.host.querySelector<HTMLElement>("#tm-content")!;
     const alive = () => gen === this.generation && !this.stopped;
-    if (this.route === "settings") {
+    if (route === "settings") {
       this.disposeView = renderSettings(content, this.prefs, (localeChanged: boolean) => { if (localeChanged) void this.render(); }); return;
     }
     content.innerHTML = loading();
     try {
-      if (this.route === "contests") await this.contests(content, params, alive);
-      if (this.route === "problems") {
-        if (params.get("code")) this.solve(content, params.get("code")!, null);
-        else await this.problems(content, params, alive);
+      switch (route) {
+        case "contests": await this.contests(content, params, alive); break;
+        case "problems":
+          if (params.get("code")) this.solve(content, params.get("code")!, null);
+          else await this.problems(content, params, alive);
+          break;
+        case "workspace": await this.workspace(content, params, alive); break;
+        case "submissions": await this.submissions(content, params, alive); break;
+        case "rankings": await this.rankings(content, alive); break;
+        case "homework": this.homework(content, params); break;
+        case "share": case "community": this.community(content, params); break;
+        case "account": await this.account(content, alive); break;
       }
-      if (this.route === "workspace") await this.workspace(content, params, alive);
-      if (this.route === "submissions") await this.submissions(content, params, alive);
-      if (this.route === "rankings") await this.rankings(content, alive);
-      if (this.route === "homework") this.homework(content, params);
-      if (this.route === "share" || this.route === "community") this.community(content, params);
-      if (this.route === "account") await this.account(content, alive);
+      if (!alive()) return;
       // every page's hero Refresh button (audit: it rendered but was never wired)
       const refresh = content.querySelector<HTMLButtonElement>('[data-action="refresh"]');
       // pass #120: on Problems the hero Refresh must actually refresh — the index IS
@@ -677,7 +685,7 @@ export class TmathApp {
     if (!dot) return;
     dot.dataset.state = this.updateState;
     const key = this.updateState === "ok" ? "app.upToDate" : this.updateState === "stale" ? "app.updateAvailable" : "app.updateUnknown";
-    const label = text(key);
+    const label = t(key);
     dot.title = label;
     dot.setAttribute("aria-label", label);
     const span = dot.querySelector<HTMLElement>("[data-update-text]");
@@ -732,7 +740,7 @@ export class TmathApp {
     // immediately; the aria-label carries the whole tagline for screen readers either way.
     const tagline = this.host.querySelector<HTMLElement>("[data-tagline]");
     if (tagline) {
-      const full = text("auth.introTitle");
+      const full = t("auth.introTitle");
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
         tagline.textContent = full;
         tagline.classList.add("tm-tagline-done");
@@ -753,7 +761,7 @@ export class TmathApp {
       reveal.setAttribute("aria-pressed", String(shown));
       reveal.classList.toggle("on", shown);
       reveal.setAttribute("aria-label", t(key));
-      reveal.title = text(key);
+      reveal.title = t(key);
     };
     const google = this.host.querySelector<HTMLButtonElement>('[data-action="google"]')!;
     const cancel = this.host.querySelector<HTMLButtonElement>('[data-action="cancel"]')!;
@@ -764,13 +772,16 @@ export class TmathApp {
     // never existed as a profile, so every boot's resume flags pointed at a stale or
     // missing slot and auto-login kept dying (He's regression).
     const finish = async () => {
+      const session = auth.sessionVersion();
       try { await this.identify(); } catch { /* next page has retry */ }
+      if (!alive() || session !== auth.sessionVersion() || !auth.accessToken()) return;
+      const sessionToken = auth.getToken();
       const name = String(this.user?.username ?? "").toLowerCase();
       if (name) {
         const profiles = loadProfiles();
         let p = profiles.find(x => (x.username || "").toLowerCase() === name);
         if (!p) p = { id: "p-" + Date.now().toString(36), username: String(this.user!.username), locked: false, lockHash: null, savedPwEnc: null, needsReauth: false, token: null };
-        if (!p.locked) { p.username = String(this.user!.username); p.token = auth.getToken(); p.needsReauth = false; }
+        if (!p.locked) { p.username = String(this.user!.username); p.token = sessionToken; p.needsReauth = false; }
         saveProfiles(upsertProfile(profiles, p));
         setActiveId(p.id);
         // pass #157 (W11-08): the binding — refreshes may persist from here on
@@ -808,13 +819,14 @@ export class TmathApp {
   }
 
   private pager(host: HTMLElement, page: number, count: number, params: URLSearchParams, pageSize = PAGE_SIZE, total?: number): void {
+    const route = this.route;
     // idempotent (audit: the progressive rankings repaint appended one pager PER batch)
     host.querySelectorAll(".tm-pager").forEach(el => el.remove());
     host.insertAdjacentHTML("beforeend", `<div class="tm-pager">${button("common.previous", "prev")}<span>${text("subs.page", {n:page})}</span>${button("common.next", "next")}</div>`);
     const prev = host.querySelector<HTMLButtonElement>('[data-action="prev"]')!;
     const next = host.querySelector<HTMLButtonElement>('[data-action="next"]')!;
     prev.disabled = page === 1; next.disabled = total == null ? count < pageSize : page * pageSize >= total;
-    const move = (n: number) => { params.set("page", String(n)); this.go(this.route, Object.fromEntries(params)); };
+    const move = (n: number) => { if (host.isConnected === false) return; params.set("page", String(n)); this.go(route, Object.fromEntries(params)); };
     prev.onclick = () => move(page - 1); next.onclick = () => move(page + 1);
   }
 
@@ -894,7 +906,7 @@ export class TmathApp {
     host.querySelectorAll<HTMLElement>("[data-starts-in]").forEach(tag => {
       const flip = () => {
         tag.removeAttribute("data-starts-in");
-        tag.textContent = text("contests.joinable");
+        tag.textContent = t("contests.joinable");
         const btn = tag.parentElement?.querySelector<HTMLButtonElement>(".tm-contest-join");
         if (btn) btn.disabled = false;
       };
@@ -1024,6 +1036,8 @@ export class TmathApp {
   }
 
   private warmProblemsIndex(): Promise<void> {
+    const listGeneration = this.generation;
+    const listHash = location.hash;
     // pass #120: an index stamped by another account is stale by definition — drop it
     // here AND at render time (problems()) so no code path can ever serve it.
     if (this.problemsIndexOwner !== (this.user?.username ?? null)) this.dropProblemsIndex();
@@ -1078,7 +1092,9 @@ export class TmathApp {
         if (!this.problemsIndex.complete) this.problemsSweep = null;
         for (const cb of this.problemsProgress) cb();
         this.problemsProgress = [];
-        if (this.problemsIndex.complete && this.route === "problems") void this.render();
+        if (this.problemsIndex.complete && this.generation === listGeneration
+          && location.hash === listHash && this.route === "problems"
+          && !new URLSearchParams(listHash.split("?")[1] ?? "").has("code")) void this.render();
       } else {
         // pass #120: the account changed mid-sweep — this sample is someone else's;
         // discard it (dropProblemsIndex already ran, so just release the waiters)
@@ -1282,7 +1298,7 @@ export class TmathApp {
       const tip = `${String(p.name ?? "")}${p.name ? " · " : ""}${String(p.code).toUpperCase()}`;
       return `<button type="button" class="tm-contest-tab${active}${score ? " " + score : ""}" data-code="${esc(p.code)}" title="${esc(tip)}" aria-label="${esc(tip)}">${esc(this.probLabel(p, i))}<span class="sr-only">${this.scoreText(p.score_status)}</span></button>`;
     };
-    host.innerHTML = `<div class="tm-workspace" data-debug-workspace><div class="tm-page-title tm-contest-head"><div><div class="tm-eyebrow">${text("contests.workspaceEyebrow")}</div><h1>${esc(contest?.name ?? key)}</h1><p class="tm-contest-meta">${esc(modeTxt)}${dlText ? ` · ${text("contests.deadlineAt")}: ${esc(dlText)}` : ""}</p></div><div class="tm-contest-side"><aside class="tm-contest-clock" aria-label="${text("contests.clockLabel")}"><div class="tm-clock-label"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span data-clock-label>${text("contests.timeUnknown")}</span></div><div class="tm-clock-value" role="timer" aria-label="${text("contests.ariaTimeLeft")}" data-clock>--:--:--</div></aside><button type="button" class="tm-button destructive" data-action="leave">${text("contests.leave")}</button></div></div><div class="tm-contest-strip"><div class="tm-contest-scroll"><nav class="tm-contest-tabs" aria-label="${text("contests.problemsListAria")}">${rows.map(tab).join("")}</nav></div><button type="button" class="tm-icon-button" data-action="refresh-problems" aria-label="${text("contests.refreshList")}" title="${text("contests.refreshList")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button></div>${workspace?.next_problem_requirement != null ? `<p class="tm-ac-banner" role="status">${t("contests.acBanner", { n: esc(String(workspace.accepted_problem_count ?? 0)), r: esc(String(workspace.next_problem_requirement)) })}</p>` : ""}<div id="tm-workspace-message" role="status"></div><div id="tm-solve-host"></div></div>`;
+    host.innerHTML = `<div class="tm-workspace" data-debug-workspace><div class="tm-page-title tm-contest-head"><div><div class="tm-eyebrow">${text("contests.workspaceEyebrow")}</div><h1>${esc(contest?.name ?? key)}</h1><p class="tm-contest-meta">${esc(modeTxt)}${dlText ? ` · ${text("contests.deadlineAt")}: ${esc(dlText)}` : ""}</p></div><div class="tm-contest-side"><aside class="tm-contest-clock" aria-label="${text("contests.clockLabel")}"><div class="tm-clock-label"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span data-clock-label>${text("contests.timeUnknown")}</span></div><div class="tm-clock-value" role="timer" aria-label="${text("contests.ariaTimeLeft")}" data-clock>--:--:--</div></aside><button type="button" class="tm-button destructive" data-action="leave">${text("contests.leave")}</button></div></div><div class="tm-contest-strip"><div class="tm-contest-scroll"><nav class="tm-contest-tabs" aria-label="${text("contests.problemsListAria")}">${rows.map(tab).join("")}</nav></div><button type="button" class="tm-icon-button" data-action="refresh-problems" aria-label="${text("contests.refreshList")}" title="${text("contests.refreshList")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button></div>${workspace?.next_problem_requirement != null ? `<p class="tm-ac-banner" role="status">${text("contests.acBanner", { n: String(workspace.accepted_problem_count ?? 0), r: String(workspace.next_problem_requirement) })}</p>` : ""}<div id="tm-workspace-message" role="status"></div><div id="tm-solve-host"></div></div>`;
     // pass #162: the Debug Mode payload (the detail + the participation merged)
     const wsHost = host.querySelector(".tm-workspace");
     if (wsHost) attachDebug(wsHost, { contest, workspace });
@@ -1366,12 +1382,13 @@ export class TmathApp {
 
   // pass #181 — code-share (inside a contest) and community browsing.
   private community(host: HTMLElement, params: URLSearchParams): void {
+    const route = this.route === "share" ? "share" : "community";
     this.disposeView = mountCommunity(host, {
-      view: this.route === "share" ? "share" : "community", params,
+      view: route, params,
       contestKey: this.contest?.key ?? "",
       participationId: this.part,
       username: this.user?.username ?? "",
-      navigate: p => this.go(this.route === "share" ? "share" : "community", p),
+      navigate: p => this.go(route, p),
     });
   }
 
@@ -1395,7 +1412,7 @@ export class TmathApp {
   }
 
   private async submissions(host: HTMLElement, params: URLSearchParams, alive: () => boolean): Promise<void> {
-    const page = Math.max(1, Number(params.get("page")) || 1);
+    let page = Math.max(1, Math.floor(Number(params.get("page"))) || 1);
     let remembered: Partial<SubsFilterPrefs> = {};
     try { remembered = JSON.parse(read(SUBS_FILTERS_KEY,"{}")) ?? {}; } catch { /* defaults */ }
     const value = (key: keyof SubsFilterPrefs, fallback = "") => params.has(key) ? params.get(key)! : typeof remembered[key] === "string" ? remembered[key]! : fallback;
@@ -1433,11 +1450,12 @@ export class TmathApp {
     const contestOver = !!this.contest
       && typeof (this.contest as { end_time?: unknown }).end_time === "string"
       && Date.parse((this.contest as { end_time: string }).end_time) < Date.now();
-    const scopeRaw = params.has("scope")
+    const requestedScope = params.has("scope")
       ? params.get("scope")!
       : this.contest && !contestOver
         ? (typeof contestScopes[this.contest.key] === "string" ? contestScopes[this.contest.key]! : `contest:${this.contest.key}`)
         : (rememberedScope || "public");
+    const scopeRaw = requestedScope === "public_practice" ? "public" : requestedScope;
     const contestKey = scopeRaw.startsWith("contest:") ? scopeRaw.slice(8) : "";
     const isContestScope = !!contestKey;
     // F5 (the Gemini audit): public_practice normalizes through to the server — the
@@ -1499,7 +1517,7 @@ export class TmathApp {
     // awaits matched indices from the worker; a hang (or an invalid pattern) is
     // remembered as proven-catastrophic and falls back to the literal substring
     // filter permanently — the main thread never compiles a user RegExp.
-    const pQ = problemQ, uQ = user.trim();
+    const pQ = subId ? "" : problemQ, uQ = user.trim();
     const pGet = (r: any) => String(r.problem_name ?? r.problem ?? "");
     const uGet = (r: any) => String(r.user_display_name ?? r.user ?? "");
     const literalFilter = (q: string, get: (r: any) => string): ((r: any) => boolean) => {
@@ -1573,7 +1591,8 @@ export class TmathApp {
     const applyContestFilters = (fresh: any[]): any[] => {
       let out = fresh.map(normContest).sort((a: any, b: any) => Number(b.id) - Number(a.id));
       if (result) out = out.filter(s => String(s.result ?? s.status) === result);
-      if (scopeProblem) out = out.filter(s => !s.problem || String(s.problem) === scopeProblem);
+      if (subId) out = out.filter(s => String(s.id) === subId);
+      else if (scopeProblem) out = out.filter(s => !s.problem || String(s.problem) === scopeProblem);
       return out;
     };
     let rows: any[];
@@ -1614,6 +1633,8 @@ export class TmathApp {
       // pass #157 (W11-07): the regex refinement runs in the terminable worker
       rows = (await refineRows(rows)).filter(s => !subId || String(s.id) === subId);
     }
+    if (!alive()) return;
+    if (isContestScope) page = Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize)));
     write(SUBS_FILTERS_KEY,JSON.stringify(filters));
     const activeFilter = Boolean(user || problem || result || mine);
     // pass #52 — official row anatomy (carve S_/public table): the ID is a
@@ -1626,14 +1647,14 @@ export class TmathApp {
       const abs = date(s.rawDate ?? s.date);
       return abs !== "—" ? abs : String(s.rawDate ?? s.date ?? "");
     };
-    const rowHtml = (s: any): string => `<tr><td><button type="button" class="tm-sub-id" data-source="${esc(s.id)}"${s.can_view_source ? "" : " disabled"} title="${text(s.can_view_source ? "subs.viewSource" : "subs.noSourcePermission")}" aria-label="${text("subs.viewSource")} #${esc(s.id)}">#${esc(s.id)}</button></td><td><a href="#/account?user=${encodeURIComponent(String(s.user ?? ""))}"${ratingStyle(s.user_rating)} title="${esc(String(s.user_display_name ?? s.user ?? "—"))} (@${esc(String(s.user ?? ""))})">${esc(s.user_display_name ?? s.user ?? "—")}</a></td><td><a href="#/problems?code=${encodeURIComponent(String(s.problem ?? ""))}">${esc(s.problem_name ?? s.problem ?? "—")}</a></td><td title="${esc(dateTip(s))}">${esc(ago(s.date))}</td><td>${esc(langName(s.language))}</td><td><span class="tm-result-pill${s.result === "AC" ? " ok" : !s.is_terminal ? " pending" : " bad"}">${esc(s.result ?? s.status ?? "—")}${!s.is_terminal && s.current_testcase ? ` · #${esc(s.current_testcase)}` : ""}</span></td><td><strong>${esc(s.points ?? "—")}</strong></td><td class="tm-col-eye"><button class="tm-icon-button" data-sub="${esc(s.id)}" aria-expanded="false"${detailEnabled(s) ? "" : " disabled"} title="${detailEnabled(s) ? text("subs.details") : text(s.can_view_detail ? "subs.waitGrading" : "subs.noDetailPermission")}" aria-label="${text("subs.showDetails", { n: esc(String(s.id)) })}">${eyeSvg}</button></td></tr>`;
+    const rowHtml = (s: any): string => `<tr><td><button type="button" class="tm-sub-id" data-source="${esc(s.id)}"${s.can_view_source ? "" : " disabled"} title="${text(s.can_view_source ? "subs.viewSource" : "subs.noSourcePermission")}" aria-label="${text("subs.viewSource")} #${esc(s.id)}">#${esc(s.id)}</button></td><td><a href="#/account?user=${encodeURIComponent(String(s.user ?? ""))}"${ratingStyle(s.user_rating)} title="${esc(String(s.user_display_name ?? s.user ?? "—"))} (@${esc(String(s.user ?? ""))})">${esc(s.user_display_name ?? s.user ?? "—")}</a></td><td><a href="#/problems?code=${encodeURIComponent(String(s.problem ?? ""))}">${esc(s.problem_name ?? s.problem ?? "—")}</a></td><td title="${esc(dateTip(s))}">${esc(ago(s.date))}</td><td>${esc(langName(s.language))}</td><td><span class="tm-result-pill${s.result === "AC" ? " ok" : !s.is_terminal ? " pending" : " bad"}">${esc(s.result ?? s.status ?? "—")}${!s.is_terminal && s.current_testcase ? ` · #${esc(s.current_testcase)}` : ""}</span></td><td><strong>${esc(s.points ?? "—")}</strong></td><td class="tm-col-eye"><button class="tm-icon-button" data-sub="${esc(s.id)}" aria-expanded="false"${detailEnabled(s) ? "" : " disabled"} title="${detailEnabled(s) ? text("subs.details") : text(s.can_view_detail ? "subs.waitGrading" : "subs.noDetailPermission")}" aria-label="${text("subs.showDetails", { n: String(s.id) })}">${eyeSvg}</button></td></tr>`;
     // expanded details survive the 10s poll repaint (audit): the detail row element
     // is kept per submission id and re-inserted after its (repainted) summary row
     const openDetails = new Map<string, { row: HTMLTableRowElement; btn: HTMLButtonElement }>();
     const eyeSwap = (btn: HTMLButtonElement, expanded: boolean): void => {
       btn.innerHTML = expanded ? chevronUpSvg : eyeSvg; // official S_: eye → upward arrow on expand
       btn.setAttribute("aria-expanded", String(expanded));
-      btn.setAttribute("aria-label", text(expanded ? "subs.hideDetails" : "subs.showDetails", { n: btn.dataset.sub ?? "" }));
+      btn.setAttribute("aria-label", t(expanded ? "subs.hideDetails" : "subs.showDetails", { n: btn.dataset.sub ?? "" }));
     };
     const wireRows = (): void => {
       host.querySelectorAll<HTMLButtonElement>("[data-source]").forEach(b => b.onclick = () => {
@@ -1742,7 +1763,9 @@ export class TmathApp {
       void req.then(fresh => {
         if (!alive()) return;
         rows = fresh;
+        if (isContestScope) page = Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize)));
         paintRows();
+        this.pager(host, page, pageView().length, params, pageSize, isContestScope ? rows.length : undefined);
       }).catch(() => { /* transient — next beat retries */ });
     };
     let pollTimer = 0;
@@ -1757,9 +1780,14 @@ export class TmathApp {
         : (scopeRaw === "global" && this.part ? [{ type: "public" }, { type: "participation", id: this.part }] : [{ type: "public" }]);
     let lastStreamUpdate = 0;
     const streams: import("../lib/substream").SubStreamHandle[] = [];
-    for (const kind of streamKinds) {
+    const streamHealth = streamKinds.map(() => false);
+    const syncPolling = (): void => {
+      if (!alive()) return;
+      if (streamHealth.length && streamHealth.every(Boolean)) stopPoll(); else startPoll();
+    };
+    for (const [streamIndex, kind] of streamKinds.entries()) {
       void openSubmissionStream(kind, auth.accessToken()!, {
-        onReady: () => { if (alive()) stopPoll(); }, // push is live — the poll sleeps
+        onReady: () => { streamHealth[streamIndex] = true; syncPolling(); }, // push is live — the poll sleeps
         onUpdate: () => {
           if (!alive()) return;
           const now = Date.now();
@@ -1767,17 +1795,23 @@ export class TmathApp {
           lastStreamUpdate = now;
           void quietRefresh();
         },
-        onDown: () => { if (alive()) startPoll(); }, // fallback transport takes over
-      }).then(h => { if (alive()) streams.push(h); else h.close(); });
+        onDown: () => { streamHealth[streamIndex] = false; syncPolling(); }, // fallback transport takes over
+      }).then(h => { if (alive()) streams.push(h); else h.close(); }).catch(() => {
+        if (!alive()) return;
+        streamHealth[streamIndex] = false;
+        // One fixed diagnostic per failed open, never transport text or credentials.
+        logError("submissions: stream unavailable; fallback polling remains active");
+        syncPolling();
+      });
     }
-    startPoll();
+    syncPolling();
     const previousSubsDispose = this.disposeView;
     this.disposeView = () => {
       previousSubsDispose?.();
       stopPoll();
       for (const h of streams) h.close();
     };
-    this.pager(host,page,isContestScope ? rows.length : pageView().length,params,pageSize);
+    this.pager(host,page,pageView().length,params,pageSize,isContestScope ? rows.length : undefined);
   }
 
   // pass #52 — official x_/b_ detail anatomy (carve @456099, live server case schema
@@ -2097,7 +2131,7 @@ export class TmathApp {
         // below is unconditional, nothing can strand stale)
         let lastPaint = 0, pending: any[] | null = null, timer = 0;
         await this.fetchAllUsers(soFar => {
-          if (busy) busy.textContent = text("rankings.sortGlobalProgress", { n: String(soFar.length) });
+          if (busy) busy.textContent = t("rankings.sortGlobalProgress", { n: String(soFar.length) });
           pending = soFar;
           const now = Date.now();
           if (now - lastPaint >= 250) { lastPaint = now; repaint(soFar); }
@@ -2322,7 +2356,7 @@ export class TmathApp {
       });
       const sig = JSON.stringify(viewRows);
       if (sig === lastLb) {
-        if (stamp) stamp.textContent = text("rankings.updatedAt", { t: new Date().toLocaleTimeString(getLocale(), hour12Opt(this.prefs.timeFormat)) });
+        if (stamp) stamp.textContent = t("rankings.updatedAt", { t: new Date().toLocaleTimeString(getLocale(), hour12Opt(this.prefs.timeFormat)) });
         return;
       }
       lastLb = sig;
@@ -2478,7 +2512,7 @@ export class TmathApp {
           && (el.dataset.acJump ?? el.dataset.drill ?? el.getAttribute("href")) === focusTarget);
         next?.focus({ preventScroll: true });
       }
-      if (stamp) stamp.textContent = text("rankings.updatedAt", { t: new Date().toLocaleTimeString(getLocale(), hour12Opt(this.prefs.timeFormat)) });
+      if (stamp) stamp.textContent = t("rankings.updatedAt", { t: new Date().toLocaleTimeString(getLocale(), hour12Opt(this.prefs.timeFormat)) });
     };
     const head = problems.map((p, i) => {
       const label = probLabel(p, i);

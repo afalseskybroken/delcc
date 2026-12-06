@@ -23,7 +23,7 @@ report, và sửa cái sai. Bản gốc tiếng Anh: [SECURITY.md](SECURITY.md).
   display có kiểu). Cảnh báo trong README vẫn đứng: delcc không dành cho các
   contest có chấm điểm, xếp hạng hay giám sát.
 
-## Toàn bộ bề mặt mạng (tính từ 0.3.37-alpha)
+## Bề mặt mạng trong source 0.3.61-alpha (cập nhật 2026-12-02)
 
 | Điểm đến | Khi nào | Vì sao |
 |---|---|---|
@@ -31,9 +31,10 @@ report, và sửa cái sai. Bản gốc tiếng Anh: [SECURITY.md](SECURITY.md).
 | `oj.tmathcoding.vn/api/v3/contests/<contest_key>/code-share/me` (GET/PUT/DELETE) và `/code-shares` (danh sách, `{student_id}`, `{student_id}/status`) (pass #181) | chỉ trong cuộc thi, khi mở Chia sẻ code | đọc có xác thực danh sách code đã chia sẻ và mã nguồn của học sinh khác; PUT/DELETE có `expected_revision` chỉ cho **bài chia sẻ của chính bạn**. Client không bao giờ ghi vào bài của người khác. |
 | `oj.tmathcoding.vn/api/v3/auth/verify-password`, `/organizations`, `/organizations/{id}`, `/years`, `/achievements`, `/achievements/featured` (pass #181) | chỉ trên tab kiểm tra tài khoản / duyệt của trang Cộng đồng | cổng xác thực mật khẩu trong Settings và các danh sách duyệt chỉ đọc. `/years` và `/achievements*` là đọc công khai không cần đăng nhập; các dòng còn lại mang token phiên. Không bên thứ ba nào được gọi thêm. |
 | `oj.tmathcoding.vn/api/v3/homework` và `oj.tmathcoding.vn/api/v3/contests/<contest_key>/homework*` (pass #181, Official 1.1.1) | chỉ khi mở trang Bài tập — danh sách chung, ngữ cảnh bài tập của cuộc thi, chi tiết/nộp bài, hoặc lịch sử/chi tiết/mã nguồn bài nộp | đọc có xác thực các bài được giao, hạn nộp/trạng thái/tiến độ và bài nộp của chính bạn. POST chỉ gửi `{language_key, source}` với cùng bộ header nộp bài đã công khai. Contract không có stream SSE cho bài tập: bài đang chấm được kiểm tra bằng REST polling có giới hạn (10 giây), không dùng endpoint tự bịa. Điều hướng Bài tập bị chặn khi đang tham gia cuộc thi, đúng như ứng dụng chính. |
-| `oj.tmathcoding.vn/api/v3/bootstrap`, `/problem-classes`, `/problem-class-requests` (GET/POST), `/problem-class-requests/{id}/votes` (POST), `/problem-class-revocations` (POST) (pass #185) | chỉ khi mở tab site/classes của trang Cộng đồng, theo yêu cầu | payload khởi động được tài liệu hóa, chỉ quan sát (không dùng làm điều hướng của delcc) và các input của hệ thống lớp bài tập nguyên văn. Các shape GET không được tài liệu hóa trong spec — view hiển thị như server gửi, phòng thủ, không bịa gì. Không liên lạc bên thứ ba mới. || `oj.tmathcoding.vn/api/v3/submissions/stream` và `oj.tmathcoding.vn/api/v3/participations/<id>/submissions/stream` (SSE) | khi mở view Submissions — feed công khai, hoặc contest bạn có tham gia | một kết nối Server-Sent Events xác thực, sống lâu, dùng làm **chuông**: mọi event không phải ready kích hoạt refresh qua lệnh gọi REST list đã document, và bản thân payload stream không bao giờ được tin là dữ liệu (pass #164). Do lệnh shell Rust `submission_stream_start` / `submission_stream_stop` mở (EventSource không mang được header Bearer và `api_fetch` buffer toàn bộ body); fallback browser-dev đọc cùng wire qua `fetch` + ReadableStream (`src/lib/substream.ts`). Mang `Authorization: Bearer <token>`. Path được ghim đúng hai dạng này với id khác rỗng, chỉ gồm chữ số, và giới hạn 256 byte. Có giới hạn: tối đa **4 stream đồng thời** (giữ chỗ nguyên tử dưới lock registry trước khi connect), dòng 64 KiB / frame 256 KiB / 64 dòng mỗi frame, watchdog idle 90 s, và pump kết thúc khi page thả channel (pass #168, wave-11 N1–N4). |
+| `oj.tmathcoding.vn/api/v3/bootstrap`, `/problem-classes`, `/problem-class-requests` (GET/POST), `/problem-class-requests/{id}/votes` (POST), `/problem-class-revocations` (POST) (pass #185) | chỉ khi mở tab site/classes của trang Cộng đồng, theo yêu cầu | payload khởi động được tài liệu hóa, chỉ quan sát (không dùng làm điều hướng của delcc) và các input của hệ thống lớp bài tập nguyên văn. Các shape GET không được tài liệu hóa trong spec — view hiển thị như server gửi, phòng thủ, không bịa gì. Không liên lạc bên thứ ba mới. |
+| `oj.tmathcoding.vn/api/v3/submissions/stream` và `oj.tmathcoding.vn/api/v3/participations/<id>/submissions/stream` (SSE) | khi mở view Submissions — feed công khai, hoặc contest bạn có tham gia | một kết nối Server-Sent Events xác thực, sống lâu, dùng làm **chuông**: mọi event không phải ready kích hoạt refresh qua lệnh gọi REST list đã document, và bản thân payload stream không bao giờ được tin là dữ liệu (pass #164). Do lệnh shell Rust `submission_stream_start` / `submission_stream_stop` mở (EventSource không mang được header Bearer và `api_fetch` buffer toàn bộ body); fallback browser-dev đọc cùng wire qua `fetch` + ReadableStream (`src/lib/substream.ts`). Mang `Authorization: Bearer <token>`. Path được ghim đúng hai dạng này với id khác rỗng, chỉ gồm chữ số, và giới hạn 256 byte. Có giới hạn: tối đa **4 stream đồng thời** (giữ chỗ nguyên tử dưới lock registry trước khi connect), dòng 64 KiB / frame 256 KiB / 64 dòng data mỗi frame ở browser (native có cap riêng), watchdog idle 90 s. Registry gắn với label cửa sổ; page-load Started/window Destroyed huỷ các stream của owner đó, kể cả lúc chờ header và chỉ có heartbeat. Send channel thất bại cũng dọn pump. Không coi đây là detector chung cho mọi Channel bị thả; vẫn cần quan sát reload WebView thật để xác minh tích hợp. |
 | `oj.tmathcoding.vn/api/v3/client-releases/downloads` POST | chỉ khi bạn bấm nút "open official installer" trên banner cập nhật | bộ đếm tải của chính feed release — cùng lệnh gọi mà client chính thức thực hiện; chỉ mang channel, platform và release id, không có gì về bạn |
-| `oj.tmathcoding.vn/<trang profile người dùng>` | chỉ khi xem profile của người dùng khác | đọc trang profile **công khai** của site — đúng những byte mà bất kỳ browser ẩn danh nào cũng nhận được, CORS mở — để lấy hash gravatar mà chính site công bố ở đó. Được validate, cache tại máy (giới hạn FIFO); một GET *thành công* mỗi người dùng, trượt thì thử lại ở lần xem sau. Do shell Rust (`site_fetch`) thực hiện — các trang này không có header CORS cho webview. Xem `src/tmath/avatars.ts`. |
+| `oj.tmathcoding.vn/<trang profile người dùng>` | chỉ khi xem profile của người dùng khác | đọc trang profile **công khai** của site — đúng những byte mà browser ẩn danh nhận được — để lấy hash gravatar mà chính site công bố ở đó. Được validate, cache tại máy (giới hạn FIFO); một GET *thành công* mỗi người dùng, trượt thì thử lại ở lần xem sau. Do shell Rust (`site_fetch`) thực hiện — các trang này không có header CORS cho webview. Xem `src/tmath/avatars.ts`. |
 | `api.github.com/repos/afalseskybroken/delcc/releases?per_page=1` | một lần mỗi lần khởi động (pass #134, chấm trạng thái update ở footnote) | kiểm tra READ-ONLY xem có bản delcc mới hơn không — chấm màu ở footnote của sidebar (xanh [Đã mới nhất] / đỏ [Có bản cập nhật], bấm mở trang phát hành). Feed client-releases của sàn không thể trả lời câu này (delcc nhận phiên bản client mà feed đó yêu cầu, qua shim ở trên, nên luôn "đồng bộ" với sàn một cách hiển nhiên). Không mang token hay cookie; `Accept: application/vnd.github+json` + user agent delcc; timeout 10 s; cùng giới hạn 8 MiB như mọi đường byte khác; URL được ghim vào đúng một host:path bên trong lệnh `update_check` — nội dung webview không thể nhắm nó đi đâu khác; lỗi thì chấm chuyển xám trung tính (không bằng chứng, không khẳng định) |
 | `www.gravatar.com/avatar/<sha256>` | mỗi khi có hash gravatar: của chính bạn VÀ của người dùng khác — hash lấy từ trang profile công khai qua `site_fetch` và từ các danh sách công khai | ảnh avatar, gợi với `referrerpolicy="no-referrer"`, `d=404` nên không thứ gì khác được fetch |
 | `www.youtube-nocookie.com/embed/<id>` (+ `www.youtube.com/embed/<id>`) | chỉ khi About của một profile nhúng video YouTube (client chính thức render cùng kiểu embed) | iframe sanitizer CHỈ giữ cho hai origin này (kiểm tra scheme+host+path); CSP `frame-src` của app đóng khung đúng hai host đó |
@@ -86,14 +87,14 @@ Hết. Cụ thể là KHÔNG có:
   — page bị chiếm không cần đánh bại sandbox, nó chỉ cần gọi debug lane. Ranh giới
   page (CSP, các sanitizer, boot gate) mới là bức tường thật
 
-Mã mạng nằm ở bốn nơi có tên rõ ràng. `src/lib/transport.ts` chở toàn bộ lưu lượng
-API (shell Rust trước, `fetch` WebView dự phòng). Hai ngoại lệ `fetch` trực tiếp có
-chủ đích: `src/lib/verdict.ts` (stream SSE kết quả chấm của MỘT submission) và
-`src/tmath/avatars.ts` (GET trang profile công khai, đi qua lệnh `site_fetch` của
-shell). Nơi thứ tư là `src/lib/substream.ts` (pass #164): stream SSE danh sách
-submission, do lệnh shell Rust `submission_stream_start` / `submission_stream_stop`
-mở (fallback `fetch` browser-dev), đã công khai trong bảng trên. Kiểm toán bề mặt
-mạng = đọc bốn file đó cộng với hai lệnh stream trong `src-tauri/src/main.rs`.
+JSON API dùng src/lib/transport.ts (proxy Rust trước, fetch browser khi không
+có bridge). Stream ở src/lib/substream.ts dùng lệnh native và fallback browser
+có giới hạn; src/lib/verdict.ts dùng cùng transport. Profile công khai dùng
+src/tmath/avatars.ts và site_fetch; update delcc dùng updateCheck() trong src/lib/transport.ts và lệnh update_check;
+src/lib/updater.ts dùng API cho release của judge.
+Bảng trên còn kê ảnh/embed. Cần đọc các module đó và lệnh Rust; không có một
+danh sách “bốn file” chứng minh toàn bộ bề mặt.
+
 
 Bảo vệ đường dẫn (pass #163, wave-12 W12-24/25): `api_fetch`/`site_fetch` từ chối path
 không bắt đầu bằng `/`, chứa `..` literal, hoặc dạng canonical của nó
@@ -103,8 +104,9 @@ cùng host vẫn nằm trong origin tin cậy — path không được re-scope 
 tự redirect chính nó là trong ranh giới tin cậy, không phải escape cross-origin. Phần
 còn lại (W12-25, giả thuyết): `%252e%252e` mã hoá KÉP sống sót qua canonicalization
 (parser giải `%25`→`%` một lần và không quét lại) và lọt qua bảo vệ phía client; để thoát
-`/api/v3` khi đó cần SERVER giải mã kép path. Judge (Django/DRF trên WSGI) giải mã một
-lần, nên không thể chạm tới với nó — công khai, không phải lỗ hổng sống.
+`/api/v3` khi đó cần SERVER giải mã kép path. Ghi chú trước giả định server chỉ
+giải mã một lần. Pass sửa này không kiểm tra lại server đã triển khai, nên giả
+định lịch sử đó không phải chứng minh hiện tại về tính không thể chạm tới.
 
 Đường đọc nặng duy nhất là **chỉ mục bài tập**. Trang Bài tập có bộ lọc tiến độ
 (đã giải / đã thử / chưa đụng tới), mà API công khai không cho biết trạng thái
@@ -114,15 +116,16 @@ từng trang (năm request song song, nhận biết trang ngắn, có chặn tr�
 trong bộ nhớ, mất khi đóng delcc, và bật bộ lọc khi quét xong; trước đó bộ lọc
 hiện rõ là bị tắt kèm dòng tiến độ. Không ghi key lưu trữ nào.
 
-## Dữ liệu xác thực tại máy — bức tranh trung thực (tính từ 0.2.26-alpha)
+## Dữ liệu xác thực tại máy — bức tranh trung thực (source 0.3.61-alpha, cập nhật 2026-12-02)
 
 - Refresh token nằm trong **secure store mã hoá DPAPI** (pass #78): shell Rust
   mã hoá bằng `CryptProtectData` và ghi blob vào
   `%APPDATA%\vn.delcc.app\secure\*.bin`. `localStorage` của webview không còn
-  giữ token; các bản plaintext trước #78 (`delcc-auth`, `delcc-profiles`) được
-  migrate ở lần boot đầu rồi bị xoá. Trường hợp xấu nhất của migration thất bại
-  là đăng nhập lại một lần (lỗi được log trong Settings → Diagnostics, không
-  bao giờ im lặng).
+  giữ token mới. Bản plaintext cũ (delcc-auth, delcc-profiles) chỉ bị xoá
+  sau khi migration có giới hạn publish secure thành công. Khởi tạo profile
+  chạy migration trước projection cho mọi layout. Nếu publication thất bại,
+  giữ plaintext cũ để phục hồi và ghi chẩn đoán; bản còn lại vẫn là dữ liệu
+  nhạy cảm. Không mô tả thất bại chỉ là đăng nhập lại một lần.
 - **DPAPI không phải sandbox.** Nó ở scope user và gắn vào máy: malware đã
   chạy bằng user Windows *của bạn* giải mã được các blob này, y như nó có thể
   đánh cắp entry Credential Manager của client chính thức. Điều migrate này
@@ -145,6 +148,9 @@ Giảm thiểu khả dụng hiện tại: profile có thể không token (`needs
 năng khoá chặn việc dùng profile sau một hash, và đăng xuất xoá session đã lưu
 (blob secure store cùng các key localStorage).
 
+Orchestration CPH không gọi mạng judge/coordinator. Code compile/debug/job
+vẫn có thể dùng mạng của host; restricted Run token không phải firewall.
+
 ## Dữ liệu khác tại máy
 
 - drafts/filters/preferences: khoá `localStorage`, toàn bộ tiền tố `delcc-`
@@ -152,10 +158,35 @@ năng khoá chặn việc dùng profile sau một hash, và đăng xuất xoá s
   đang hoạt động)
 - token + profile đã lưu: blob mã hoá DPAPI tại
   `%APPDATA%\vn.delcc.app\secure\*.bin` (như trên)
-- build dir CPH: temp dir mỗi lần chạy (`delcc-cph-*`), bị xoá trên mọi đường
-  chạy; cache dir bị xoá khi app thoát qua `cleanup()`. Dừng chạy gọi `taskkill.exe` bằng đường dẫn tuyệt đối từ
+- build dir CPH: temp dir từng lần chạy (`delcc-cph-*`) và thư mục build cache.
+  Dọn theo ownership/thoát bình thường; crash/lỗi OS có thể để lại file, và
+  code thực thi có thể ghi nơi khác. Dừng chạy gọi `taskkill.exe` bằng đường dẫn tuyệt đối từ
   `%SystemRoot%\System32` (chỉ dùng tên trần khi không lấy được biến môi trường),
   nên một `taskkill.exe` đặt cạnh app không thể che khuất nó (#154)
+
+## Luồng điều khiển Python và giới hạn locals (cập nhật 2026-12-06)
+
+delcc tạo wrapper trong thư mục temp của phiên để chạy bản nháp dưới `pdb`.
+Stdin của chương trình là file test (`input()` không đọc pipe lệnh), còn stdout
+ghi thẳng vào file output của phiên. Frame stop/locals của PDB dùng pipe stdout
+của tiến trình con (`sys.__stdout__`); stderr thông thường của chương trình được
+đọc riêng vào đuôi chẩn đoán có giới hạn. Nonce riêng mỗi phiên phân biệt frame
+cũ hoặc vô tình trùng. Code cùng process Python có thể đọc trạng thái wrapper
+và handle, nên marker này không tạo sandbox. Bộ lệnh cố định là n/s/r/c và một
+truy vấn locals mỗi lần dừng; không chuyển tiếp lệnh tùy ý. Binary được chạy là
+Python đã qua allowlist.
+
+**Policy PF07 là từ chối toàn bộ reply có giới hạn.** Producer chọn tối đa 200
+locals và cắt `repr` của mỗi giá trị ở 2.000 ký tự trước khi mã hóa JSON. Đây là
+giới hạn hàng/ký tự: escape JSON và tên biến/kiểu chưa bị chặn có thể vượt wire
+budget. Reader giữ tối đa 256 KiB của mỗi dòng protocol vật lý, kể cả prompt
+PDB, rồi đọc bỏ phần dư. Frame locals thiếu, sai JSON hoặc quá lớn làm cả truy
+vấn trả lỗi; không công bố snapshot một phần như thành công. Reply hợp lệ,
+đầy đủ còn chịu giới hạn riêng 200 hàng và 64 KiB để hiển thị; bỏ hàng sẽ đặt
+`locals_truncated`. Regression producer
+(`tools/audit-pdb-repros-2026-12-02.py`) chạy wrapper/lệnh hiện tại với fixture
+do kiểm thử sở hữu và báo biên byte thực tế. Chỉ script này pass chưa xác nhận
+Rust consumer hoặc toàn bộ ứng dụng đã hoàn tất.
 
 ## Giấy phép font của Sketch (pass #170)
 
@@ -176,7 +207,51 @@ delcc (en/vi-VN/zh-CN — loader của Excalidraw có try/catch và rơi về ti
 ngôn ngữ đã bỏ trong picker của sketch chỉ render tiếng Anh, không crash). Cả hai lần
 xóa chạy trong build (plugin delcc-slim-dist trong vite.config.ts).
 
-## Cảnh báo phụ thuộc (tính tới 0.3.20-alpha)
+## Cảnh báo phụ thuộc — kết quả có ngày
+
+Ngày 2026-12-02, npm audit production và toàn bộ dependency trên lockfile đã sửa báo **0** lỗ hổng ở mọi
+mức độ. Trước sửa có **1 critical** (`cross-spawn` 7.0.6, GHSA-ghv9-86vm-4v8m) và 4 entry
+low lan truyền theo chuỗi Mermaid/KaTeX. `cross-spawn` nay là **7.1.2**; override KaTeX
+giải cả import root và Mermaid về **0.19.1**. npm ci riêng mới và regression Chrome
+ngoại tuyến cho math/chuyển đổi Mermaid đã pass. Đây là kết quả dependency graph
+có ngày, không chứng minh khả năng khai thác trước sửa, tương thích toàn bộ,
+clearance advisory tương lai hay điều gì về binary phát hành riêng.
+
+### Kết quả RustSec — 2026-12-02
+
+cargo-audit 0.22.2 dùng database advisory checkout
+`8b46c1ad6c00f8bf237b4b12a64652364eb3b2e8` (1.594 advisory), ban đầu khớp
+`cookie` 0.18.2 (RUSTSEC-2026-0594) và `url` 2.5.8 (RUSTSEC-2026-0592).
+Lockfile nay giải về `cookie` 0.18.3, `url` 2.5.9 và `form_urlencoded` 1.2.3
+đi kèm. Quét lại báo **không có vulnerability match** cho lockfile SHA-256
+`7042774f69d98e672bc7a9bd026b17d0832c2a13f6fb642fb1fad703b7a57770`.
+Đây là đối chiếu lockfile/database có ngày, không phải tái hiện exploit hay
+clearance mọi feature/target. Lần chạy dùng **--no-yanked**: không kiểm tra gói
+bị yanked, không có nghĩa đã chứng minh chúng sạch.
+
+Còn sáu notice:
+
+| Loại / advisory | Package | Target đã đối chiếu |
+|---|---|---|
+| unmaintained / RUSTSEC-2026-0543 | chrono 0.4.45 | vắng ở hai cây normal/build đã kiểm tra; chưa quy được target khác |
+| unmaintained / RUSTSEC-2024-0370 | proc-macro-error 1.0.4 | cây normal/build Linux |
+| unmaintained / RUSTSEC-2026-0371 | zbus_names 4.3.5 | cây normal/build Linux |
+| unmaintained / RUSTSEC-2026-0370 | zvariant 5.15.1 | cây normal/build Linux |
+| unmaintained / RUSTSEC-2026-0372 | zvariant_derive 5.15.1 | cây normal/build Linux |
+| unsound / RUSTSEC-2024-0429 | glib 0.18.5 (khoảng patched >=0.20.0) | cây normal/build Linux |
+
+Không notice nào trong sáu notice trên xuất hiện ở cây dependency normal/build
+đã kiểm tra của `x86_64-pc-windows-msvc`; năm notice có ở
+`x86_64-unknown-linux-gnu`. Đây là dữ kiện chọn dependency, không phải kiểm tra
+binary hay chạy Linux. Các notice vẫn là giới hạn bảo trì/target; không gọi là
+“không còn cảnh báo RustSec” hoặc suy ra chrono thuộc một trong hai target đó.
+
+### Bản ghi lịch sử 2026-11-01
+
+Đây là đợt quét cũ, không xác nhận advisory hiện tại. Policy chặn high/critical
+của npm production; report lỗi/không lấy được là gate thất bại. Số low/moderate
+không phải baseline đã xác minh. RustSec cần quét riêng với dữ liệu advisory
+mới; build/test offline không thay thế được.
 
 Pass #117 xử lý đợt quét RustSec đầu tiên mà cây mã này từng có (cargo-audit 0.22.2,
 1.395 advisory, chạy ngày 2026-11-01): `rustls-webpki` 0.103.15 → 0.103.16

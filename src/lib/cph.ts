@@ -82,17 +82,42 @@ export const toolchainFor = (langKey: string): CphToolchain | undefined => {
 };
 
 const tcKey = (problemCode: string) => `cph-tc:${problemCode}`;
+// A single schema serves the editor, export and import; loading never rewrites a
+// corrupt store, so the original remains recoverable until an explicit save.
+let caseSequence = 0;
+const freshCaseId = () => `tc-${Math.random().toString(36).slice(2, 10)}-${++caseSequence}`;
+export function sanitizeCases(value: unknown): CphCase[] {
+  if (!Array.isArray(value)) return [];
+  const out: CphCase[] = [], ids = new Set<string>();
+  for (const item of value) {
+    if (out.length >= MAX_CASES) break;
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    if (typeof r.input !== "string" || r.input.length > MAX_FIELD_LEN) continue;
+    if (r.expected != null && (typeof r.expected !== "string" || r.expected.length > MAX_FIELD_LEN)) continue;
+    let id = typeof r.id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(r.id) ? r.id : freshCaseId();
+    while (ids.has(id)) id = freshCaseId();
+    ids.add(id);
+    const c: CphCase = { id, input: r.input, expected: r.expected == null ? null : r.expected as string };
+    if (typeof r.enabled === "boolean") c.enabled = r.enabled;
+    if (typeof r.timeLimitMs === "number" && Number.isFinite(r.timeLimitMs)) c.timeLimitMs = Math.floor(Math.max(100, Math.min(10_000, r.timeLimitMs)));
+    if (typeof r.memoryLimitMb === "number" && Number.isFinite(r.memoryLimitMb)) c.memoryLimitMb = Math.floor(Math.max(16, Math.min(4096, r.memoryLimitMb)));
+    out.push(c);
+  }
+  return out;
+}
 export function loadCases(problemCode: string): CphCase[] {
   try {
     const raw = localStorage.getItem(tcKey(problemCode));
-    const arr = raw ? JSON.parse(raw) : [];
-    return Array.isArray(arr) ? arr : [];
+    if (!raw || raw.length > 50_000_000) return [];
+    return sanitizeCases(JSON.parse(raw));
   } catch { return []; }
 }
-export function saveCases(problemCode: string, cases: CphCase[]) {
-  try { localStorage.setItem(tcKey(problemCode), JSON.stringify(cases)); } catch { /* private mode — session only */ }
+export function saveCases(problemCode: string, cases: CphCase[]): boolean {
+  try { localStorage.setItem(tcKey(problemCode), JSON.stringify(sanitizeCases(cases))); return true; }
+  catch { return false; /* leave the previous persisted pool intact */ }
 }
-export const newCase = (): CphCase => ({ id: Math.random().toString(36).slice(2, 9), input: "", expected: "" });
+export const newCase = (): CphCase => ({ id: freshCaseId(), input: "", expected: "" });
 
 // pass #78: the shell refuses to execute any binary it has not detected or that was not
 // registered through cph_set_override — so a Settings override is mirrored (awaited, so
@@ -143,6 +168,7 @@ export function exportCasePool(code: string): string {
 
 export function importCasePool(code: string, json: string): { added: number; skipped: number } {
   let parsed: unknown;
+  if (json.length > 50_000_000) throw new Error("case pool exceeds the import size limit");
   try { parsed = JSON.parse(json); } catch { throw new Error("not valid JSON"); }
   const p = parsed as { format?: unknown; version?: unknown; cases?: unknown };
   if (!p || p.format !== CASE_POOL_FORMAT) throw new Error(`not a ${CASE_POOL_FORMAT} export`);
@@ -150,13 +176,13 @@ export function importCasePool(code: string, json: string): { added: number; ski
   if (!Array.isArray(p.cases)) throw new Error("missing cases array");
 
   const existing = loadCases(code);
-  const dedupeKey = (input: string, expected: string) => `${input}\u0000${expected}`;
+  const dedupeKey = (input: string, expected: string) => JSON.stringify([input, expected]);
   const seen = new Set(existing.map((c) => dedupeKey(c.input, c.expected ?? "")));
   let added = 0, skipped = 0;
   for (const raw of p.cases as unknown[]) {
     const r = raw as { input?: unknown; expected?: unknown };
-    if (existing.length + added >= MAX_CASES) { skipped++; continue; }
-    if (typeof r?.input !== "string" || r.input.length === 0 || r.input.length > MAX_FIELD_LEN) { skipped++; continue; }
+    if (existing.length >= MAX_CASES) { skipped++; continue; }
+    if (typeof r?.input !== "string" || r.input.length > MAX_FIELD_LEN) { skipped++; continue; }
     let expected = "";
     if (r?.expected != null) {
       if (typeof r.expected !== "string" || r.expected.length > MAX_FIELD_LEN) { skipped++; continue; }
@@ -170,7 +196,7 @@ export function importCasePool(code: string, json: string): { added: number; ski
     existing.push({ id: newCase().id, input: r.input, expected });
     added++;
   }
-  saveCases(code, existing);
+  if (!saveCases(code, existing)) throw new Error("case pool could not be saved; previous data was preserved");
   return { added, skipped };
 }
 
@@ -190,10 +216,10 @@ export const stopRun = (): Promise<boolean> => cphStop();
 // Same contract: toolchain resolution + the #78 override mirror happen HERE, so callers
 // pass only the judge-facing pieces. debugStep/debugStop need no toolchain.
 export type { DebugSnapshot, DebugLocal };
-export async function debugStart(langKey: string, source: string, stdinText: string, std?: string): Promise<DebugSnapshot> {
+export async function debugStart(langKey: string, source: string, stdinText: string, std?: string, requestId?: string): Promise<DebugSnapshot> {
   const tc = toolchainFor(langKey);
   if (!tc) throw new Error(`no ${langKey} toolchain detected`);
   await mirrorOverride(langKey);
-  return transportDebugStart(langKey, tc.binary, source, stdinText, std);
+  return transportDebugStart(langKey, tc.binary, source, stdinText, std, requestId);
 }
 export { debugStep, debugStop } from "./transport";

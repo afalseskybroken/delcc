@@ -25,7 +25,7 @@ file it, and fix whichever is wrong.
   typed display field). The README's warning stands: delcc is not for graded,
   ranked or proctored contests.
 
-## The complete network surface (as of 0.3.49-alpha)
+## Network surface in 0.3.61-alpha source (updated 2026-12-02)
 
 | Destination | When | Why |
 |---|---|---|
@@ -33,9 +33,10 @@ file it, and fix whichever is wrong.
 | `oj.tmathcoding.vn/api/v3/contests/<contest_key>/code-share/me` (GET/PUT/DELETE) and `/code-shares` (list, `{student_id}`, `{student_id}/status`) (pass #181) | only in a contest, when you open Code share | authenticated reads of the contest's shared-code list and other students' source, and a revision-gated PUT/DELETE of **your own** share (`expected_revision`, participation id, problem code, language, source). The client never writes another student's share. |
 | `oj.tmathcoding.vn/api/v3/auth/verify-password`, `/organizations`, `/organizations/{id}`, `/years`, `/achievements`, `/achievements/featured` (pass #181) | only on the Community page's account check / browsing tabs | the documented settings password-check gate and read-only browsing lists. `/years` and `/achievements*` are unauthenticated public reads; every other row carries the session token. No new third party is contacted. |
 | `oj.tmathcoding.vn/api/v3/homework` and `oj.tmathcoding.vn/api/v3/contests/<contest_key>/homework*` (pass #181, Official 1.1.1) | only while the Homework view is open — the global list, a contest's homework context, a problem detail/submit, or the submission history/detail/source | authenticated reads of assigned work, its deadline/state/progress and your own homework submissions. The POST sends only `{language_key, source}` under the same disclosed submit headers. No homework SSE path exists in the contract: non-terminal submissions are checked by bounded REST polling (10 s), never by an invented endpoint. Homework navigation is blocked while a contest is active, matching Official. |
-| `oj.tmathcoding.vn/api/v3/bootstrap`, `/problem-classes`, `/problem-class-requests` (GET/POST), `/problem-class-requests/{id}/votes` (POST), `/problem-class-revocations` (POST) (pass #185) | only on the Community page's site/classes tabs, on demand | the documented boot payload observed (never adopted as delcc's navigation) and the problem-class system's inputs verbatim (`{problem_class_id, reason}`, `{decision, comment}`, `{grant_id, reason}`). The GET shapes are undocumented in the spec — the views render whatever the server sends, defensively, nothing invented. No new third party is contacted. || `oj.tmathcoding.vn/api/v3/submissions/stream` and `oj.tmathcoding.vn/api/v3/participations/<id>/submissions/stream` (SSE) | while the Submissions view is open — the public feed, or a contest you participate in | a long-lived authenticated Server-Sent Events connection used as a **bell**: any non-ready event triggers a refresh through the documented REST list call, and the stream payload itself is never trusted as data (pass #164). Opened by the Rust shell commands `submission_stream_start` / `submission_stream_stop` (EventSource cannot carry a Bearer header and `api_fetch` buffers whole bodies); a browser-dev fallback reads the same wire via `fetch` + ReadableStream (`src/lib/substream.ts`). Carries `Authorization: Bearer <token>`. The path is pinned to exactly these two shapes with a non-empty digit-only id and a 256-byte cap. Bounded: at most **4 concurrent streams** (a slot is reserved atomically under the registry lock before the connect), 64 KiB lines / 256 KiB frames / 64 lines per frame, a 90 s idle watchdog, and the pump ends when the page drops the channel (pass #168, wave-11 N1–N4). |
+| `oj.tmathcoding.vn/api/v3/bootstrap`, `/problem-classes`, `/problem-class-requests` (GET/POST), `/problem-class-requests/{id}/votes` (POST), `/problem-class-revocations` (POST) (pass #185) | only on the Community page's site/classes tabs, on demand | the documented boot payload observed (never adopted as delcc's navigation) and the problem-class system's inputs verbatim (`{problem_class_id, reason}`, `{decision, comment}`, `{grant_id, reason}`). The GET shapes are undocumented in the spec — the views render whatever the server sends, defensively, nothing invented. No new third party is contacted. |
+| `oj.tmathcoding.vn/api/v3/submissions/stream` and `oj.tmathcoding.vn/api/v3/participations/<id>/submissions/stream` (SSE) | while the Submissions view is open — the public feed, or a contest you participate in | a long-lived authenticated Server-Sent Events connection used as a **bell**: any non-ready event triggers a refresh through the documented REST list call, and the stream payload itself is never trusted as data (pass #164). Opened by the Rust shell commands `submission_stream_start` / `submission_stream_stop` (EventSource cannot carry a Bearer header and `api_fetch` buffers whole bodies); a browser-dev fallback reads the same wire via `fetch` + ReadableStream (`src/lib/substream.ts`). Carries `Authorization: Bearer <token>`. The path is pinned to exactly these two shapes with a non-empty digit-only id and a 256-byte cap. Bounded: at most **4 concurrent streams** (a slot is reserved atomically under the registry lock before the connect), 64 KiB lines / 256 KiB frames / 64 data lines per frame in the browser (native has separate caps), a 90 s idle watchdog. Registry entries bind to the invoking window label; page-load Started/window Destroyed cancel that owner's streams, including header-wait and heartbeat-only pumps. Failed channel sends also clean up. This is not a general Channel-drop detector; real WebView reload observation remains an integration check. |
 | `oj.tmathcoding.vn/api/v3/client-releases/downloads` POST | only when you click the update banner's "open official installer" button | the official feed's own download counter — the same call the official client makes; carries the channel, platform and release id, nothing about you |
-| `oj.tmathcoding.vn/<user profile pages>` | only when viewing another user's profile | reads the site's **public** profile page — the exact bytes any anonymous browser gets, CORS-open — to pick up the gravatar hash the site itself publishes there. Validated (the site's empty-string hash placeholder is rejected), cached locally (FIFO-capped); one *successful* GET per user, retried on the next view if it missed. Fetched by the Rust shell (`site_fetch`) — these pages carry no CORS header for the webview. See `src/tmath/avatars.ts` for the honesty notes. |
+| `oj.tmathcoding.vn/<user profile pages>` | only when viewing another user's profile | reads the site's **public** profile page — the bytes an anonymous browser receives — to pick up the gravatar hash the site itself publishes there. Validated (the site's empty-string hash placeholder is rejected), cached locally (FIFO-capped); one *successful* GET per user, retried on the next view if it missed. Fetched by the Rust shell (`site_fetch`) — these pages carry no CORS header for the webview. See `src/tmath/avatars.ts` for the honesty notes. |
 | `api.github.com/repos/afalseskybroken/delcc/releases?per_page=1` | once per boot (pass #134, the footnote update dot) | a READ-ONLY check whether a newer delcc release exists — the dot in the sidebar footnote (green [Up to date] / red [Update available], click opens the releases page). The judge's client-releases feed cannot answer this (delcc adopts whatever client version that feed demands, by the shim above, so it is always "in sync" by construction). Carries no tokens or cookies; `Accept: application/vnd.github+json` + the delcc user agent; 10 s timeout; the same 8 MiB body cap as every other byte path; the URL is pinned to exactly one host:path inside the `update_check` command — webview content cannot aim it elsewhere; a failure leaves a neutral grey dot (no evidence, no claim) |
 | `www.gravatar.com/avatar/<sha256>` | whenever a gravatar hash is in play: your own (the server delivers it on self-view) AND other users' — hashes harvested from their public profile pages via the `site_fetch` row above, and from public list responses | avatar images, requested with `referrerpolicy="no-referrer"`, `d=404` so nothing else is fetched |
 | `www.youtube-nocookie.com/embed/<id>` (+ `www.youtube.com/embed/<id>`) | only when a profile's About markdown embeds a YouTube video (the official client renders the same embeds) | an iframe the sanitizer keeps ONLY for these two origins (scheme+host+path shape-checked); the shipped CSP `frame-src` pins the same two hosts — the page cannot frame anything else |
@@ -93,8 +94,9 @@ That is all. Concretely absent:
   image fetch, never a token; a failed/refused fetch degrades to a plain **link**, and
   images beyond 8 per pane degrade to links too (capped, visibly, per the honesty doctrine). The only
   other image fetches the app makes are the gravatar avatars in the table above
-- the CPH local runner (`src-tauri/src/cph.rs`) never touches the network — it
-  compiles and runs *your* code on *your* machine. pass #144 (W8-L18) states a
+- CPH orchestration (`src-tauri/src/cph.rs`) makes no judge/coordinator network
+  calls. It compiles and runs your code locally; compiled/debugged/job code may
+  use the host network, and the restricted Run token is not a firewall. pass #144 (W8-L18) states a
   platform boundary plainly: the native confirm-once dialogs (planted toolchains,
   PATH debuggers) are a WINDOWS mechanism — on a non-Windows development build
   there is no dialog to host, both gates answer true, and the consent records
@@ -141,15 +143,13 @@ That is all. Concretely absent:
   along; the write-up ENFORCEMENT of the installed label is kernel-policy-
   dependent and is exercised live by every run.
 
-Network code lives in four plainly named places. `src/lib/transport.ts` carries
-all API traffic (Rust shell first, WebView `fetch` as fallback). Two deliberate
-direct-`fetch` exceptions: `src/lib/verdict.ts` (the single-submission verdict SSE
-stream) and `src/tmath/avatars.ts` (the public profile page GET, which goes through
-the shell's `site_fetch` command). The fourth is `src/lib/substream.ts` (pass #164):
-the submission-LIST SSE streams, opened by the Rust shell commands
-`submission_stream_start` / `submission_stream_stop` (browser-dev `fetch` fallback),
-disclosed in the table above. Auditing the network surface means reading those four
-files plus the two stream commands in `src-tauri/src/main.rs`.
+JSON API requests use src/lib/transport.ts (Rust proxy first, browser fetch
+without a bridge). Streams in src/lib/substream.ts use native commands and a
+bounded browser fallback; src/lib/verdict.ts shares transport. Public profiles
+use src/tmath/avatars.ts and site_fetch; delcc release checks use updateCheck() in src/lib/transport.ts and the
+update_check native command; src/lib/updater.ts checks the judge release via API. The table also includes remote images/embeds. Read these modules
+and the Rust commands; a fixed “four files” claim is not a complete network audit.
+
 
 Path guards (pass #163, wave-12 W12-24/25): `api_fetch`/`site_fetch` reject a path that
 is not leading-`/`, contains a literal `..`, or whose canonicalized form
@@ -159,8 +159,9 @@ same-host redirect stays inside the trusted origin — the path is not re-scoped
 but the judge redirecting itself is within the trust boundary, not a cross-origin escape.
 Residual (W12-25, hypothesis): a DOUBLE-encoded `%252e%252e` survives canonicalization (the
 parser decodes `%25`→`%` once and does not re-scan) and passes the client guards; escaping
-`/api/v3` would then require the SERVER to double-decode the path. The judge (Django/DRF
-over WSGI) decodes once, so this is not reachable against it — disclosed, not a live hole.
+`/api/v3` would then require the SERVER to double-decode the path. Earlier notes
+assumed a single server decode. This repair pass did not re-test the deployed
+server, so that historical assumption is not current proof of non-reachability.
 
 The one read-heavy path is the **problems index**. The Problems page has progress
 filters (solved / attempted / untouched), and the public API exposes no per-user
@@ -170,14 +171,16 @@ solved state — so on first visit delcc reads the public problem list page by p
 dropped when delcc closes, and enables the filters once it completes; until then
 the filters are visibly disabled with a progress line. No storage key is written.
 
-## Authentication data at rest — the honest picture (as of 0.2.26-alpha)
+## Authentication data at rest — the honest picture (0.3.61-alpha source, updated 2026-12-02)
 
 - Refresh tokens live in the **DPAPI-protected secure store** (pass #78): the Rust
   shell encrypts them with `CryptProtectData` and writes the blob to
   `%APPDATA%\vn.delcc.app\secure\*.bin`. The webview's `localStorage` no longer
-  holds tokens; pre-#78 plaintext copies (`delcc-auth`, `delcc-profiles`) migrate
-  on first boot and are deleted. Worst case of a failed migration is a one-time
-  re-login (failures are logged in Settings → Diagnostics, never silent).
+  holds newly stored tokens. Legacy plaintext copies (delcc-auth, delcc-profiles)
+  are removed only after bounded secure migration publishes successfully. Profile
+  initialization migrates before modern projection for every layout. Publication
+  failure retains the legacy plaintext for recovery and records a diagnostic;
+  treat that retained copy as sensitive. Failure is not merely a one-time re-login.
 - **DPAPI is not a sandbox.** It is user-scope and machine-bound: malware already
   running as *your* Windows user can decrypt these blobs, exactly like it could
   steal the official client's Credential Manager entry. What the move buys: the
@@ -206,8 +209,9 @@ stored session (secure-store blob and localStorage keys).
   pointer)
 - tokens + saved profiles: DPAPI-protected blobs at
   `%APPDATA%\vn.delcc.app\secure\*.bin` (see above)
-- CPH build dirs: per-run temp dirs (`delcc-cph-*`), removed on every path;
-  cache dir removed on app exit via `cleanup()`
+- CPH build dirs: per-run temp dirs (`delcc-cph-*`) and a cached build directory.
+  Cleanup is attempted on normal ownership/exit paths; crashes or OS cleanup
+  failures can leave files, and executing code may write elsewhere.
 - window identity (pass #106): the custom title and icon data URL live in
   `delcc-window-title` / `delcc-window-icon` in localStorage; the icon never
   leaves the device (canvas → RGBA → the window manager, no network)
@@ -235,15 +239,29 @@ while Ctrl is held):
   blast radius as a normal run" wording predated the #159 Run sandbox and is no longer
   true); the whole gdb+inferior tree runs under a KILL_ON_JOB_CLOSE Job
   Object and `taskkill /T /F` on stop;
-- **Python (pass #124)** runs on its own lane: delcc generates a wrapper script
-  in the session temp dir that runs the draft under `pdb` with three separated
-  streams — the debuggee's stdin is swapped to the case file (`input()` reads
-  the case, never the command pipe), the program's stdout goes to the session
-  output file, and pdb's protocol stream rides stderr where it is parsed
-  Rust-side. The fixed command set is n/s/r/c plus one locals query per stop —
-  no raw passthrough, the same promise the gdb lane makes. The only binary
-  executed is the allowlisted Python itself; the wrapper is data, not code we
-  ship;
+- **Python (pass #124; control stream updated 2026-12-06)** runs on its own
+  lane: delcc generates a wrapper script in the session temp dir that runs
+  the draft under `pdb`. The debuggee's stdin is the case file (`input()`
+  reads the case, never the command pipe), and its stdout writes through to
+  the session output file. PDB stop/locals frames use the child-stdout control
+  pipe (`sys.__stdout__`); ordinary debuggee stderr is drained separately into
+  a bounded diagnostic tail. Per-session nonces distinguish stale/accidental
+  frames; code in the same Python process can inspect wrapper state and handles,
+  so these markers do not establish a sandbox. The fixed command set is n/s/r/c
+  plus one locals query per stop, with no raw passthrough. Only the allowlisted
+  Python binary is executed;
+- **Python locals use bounded whole-reply refusal (PF07).** The producer selects
+  at most 200 locals and slices each value's `repr` to 2,000 characters before
+  JSON encoding. These are character/row bounds: JSON escaping and unbounded
+  variable/type names can exceed the wire budget. The reader retains at most
+  256 KiB per physical protocol line, including any PDB prompt, and drains the
+  rest. An incomplete, malformed or oversized locals frame fails the entire
+  query with an error; it never becomes a successful partial snapshot. A valid
+  complete reply is separately limited to 200 rows and a 64 KiB display budget,
+  with `locals_truncated` set when rows are omitted. The producer regression
+  (`tools/audit-pdb-repros-2026-12-02.py`) executes the current wrapper/command
+  with owned fixtures and reports exact wire boundaries. Its success alone
+  does not establish Rust consumer or full application completion;
 - **Java and JavaScript are NOT wired yet** (pass #124): the honest error names
   the queue (jdb lane / inspector CDP lane). Nothing pretends.
 - a debug session holds the single Job slot, so no second compile/run can
@@ -343,7 +361,53 @@ carry their authoritative license texts IN the bundle — `public/excalidraw/fon
 the font files' own name tables; MIT for ComicShanns with the complete embedded copyright
 set, including Excalidraw's modifier chain). See also docs/THIRD-PARTY-NOTICES.md.
 
-## Dependency advisories (as of 0.3.20-alpha)
+## Dependency advisories — dated results
+
+On 2026-12-02, fresh production-only and full-dependency npm audits of the repaired lockfile reported
+0 vulnerabilities at every severity. The pre-repair result was **one critical**
+(`cross-spawn` 7.0.6, GHSA-ghv9-86vm-4v8m) plus four propagated low entries for the
+Mermaid/KaTeX chain. `cross-spawn` now resolves to **7.1.2**; the KaTeX override
+resolves both root and Mermaid imports to **0.19.1**. Fresh private npm ci and the offline Chrome
+Mermaid math/conversion regression passed. This is a dated dependency-graph
+result, not proof of exploitability before the fix, universal compatibility,
+future advisory clearance or proof about a separately released binary.
+
+### RustSec result — 2026-12-02
+
+cargo-audit 0.22.2, against advisory database checkout
+`8b46c1ad6c00f8bf237b4b12a64652364eb3b2e8` (1,594 advisories), initially matched
+`cookie` 0.18.2 (RUSTSEC-2026-0594) and `url` 2.5.8 (RUSTSEC-2026-0592).
+The lockfile now resolves `cookie` 0.18.3, `url` 2.5.9 and the required
+`form_urlencoded` 1.2.3. The repeated scan reported **no vulnerability matches**
+for lockfile SHA-256
+`7042774f69d98e672bc7a9bd026b17d0832c2a13f6fb642fb1fad703b7a57770`.
+This is a dated lockfile/database comparison, not a reproduced exploit or a
+clearance of every feature/target. The run explicitly used **--no-yanked**;
+yanked-package checking was excluded, not established clean.
+
+Six notices remain:
+
+| Kind / advisory | Package | Checked target attribution |
+|---|---|---|
+| unmaintained / RUSTSEC-2026-0543 | chrono 0.4.45 | absent from both checked normal/build trees; other-target attribution unresolved |
+| unmaintained / RUSTSEC-2024-0370 | proc-macro-error 1.0.4 | Linux normal/build tree |
+| unmaintained / RUSTSEC-2026-0371 | zbus_names 4.3.5 | Linux normal/build tree |
+| unmaintained / RUSTSEC-2026-0370 | zvariant 5.15.1 | Linux normal/build tree |
+| unmaintained / RUSTSEC-2026-0372 | zvariant_derive 5.15.1 | Linux normal/build tree |
+| unsound / RUSTSEC-2024-0429 | glib 0.18.5 (advisory patched range >=0.20.0) | Linux normal/build tree |
+
+None of these six appears in the inspected normal/build dependency tree for
+`x86_64-pc-windows-msvc`; five appear for `x86_64-unknown-linux-gnu`.
+Those are dependency-selection facts, not binary inspection or a Linux runtime
+result. The notices remain maintenance/target qualifications; do not call this
+“zero RustSec warnings” or infer that chrono belongs to either checked target.
+
+### Historical record from 2026-11-01
+
+This records a past sweep, not current advisory clearance. Production npm policy
+blocks high/critical findings; unavailable/malformed reports fail the gate. Low/
+moderate counts are not a verified baseline. RustSec needs a separate scan with
+current advisory data; offline builds/tests do not substitute for it.
 
 Pass #117 closes the first RustSec sweep the tree has ever had (cargo-audit 0.22.2,
 1,395 advisories, run 2026-11-01): `rustls-webpki` 0.103.15 → 0.103.16

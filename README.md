@@ -39,15 +39,20 @@ delcc boots one of three layouts (`src/main.ts`):
 
 ```
 cd delcc              # the clone directory is named after the repo
-npm install
+npm ci
 npm run dev          # frontend only, plain browser
 npm run tauri dev    # full desktop shell (needs Rust — see BUILDING.md)
 npm run tauri build  # release bundle (MSI/NSIS on Windows)
 ```
 
-Frontend-only mode covers login and lists; the desktop shell adds custom
-headers, submissions, and the local CPH runner. Per-platform details,
-prerequisites, and caveats: [BUILDING.md](docs/BUILDING.md).
+Browser fetch supports custom headers within server CORS policy. The desktop
+shell adds the native proxy, DPAPI storage and local CPH runner. Full gates/build
+require Node 22 LTS ≥ 22.13.0 (or Node ≥ 24.0.0), plus Rust ≥ 1.90.0. Platform caveats:
+[BUILDING.md](docs/BUILDING.md).
+
+## Verify a download
+
+Before running `delcc.exe`, compare its full SHA-256 with `hash.txt` for that exact release. A matching hash establishes byte agreement with that record; it does not authenticate the publisher. Publisher signing is not configured. See [release verification](docs/RELEASE-VERIFICATION.md) for commands and the limits of source/build evidence.
 
 ## What works (v0.3.61a-alpha)
 

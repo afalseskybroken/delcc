@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 mod fonts;
+mod process;
 #[cfg(windows)]
 mod restrict;
 mod cph;
@@ -54,6 +55,22 @@ fn http() -> &'static reqwest::Client {
 fn asset_clients() -> &'static Mutex<HashMap<String, reqwest::Client>> {
     static CACHE: OnceLock<Mutex<HashMap<String, reqwest::Client>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn asset_deadline_live_at(deadline: tokio::time::Instant, now: tokio::time::Instant) -> Result<(), String> {
+    if now >= deadline { Err("ASSET_FETCH_TIMEOUT".into()) } else { Ok(()) }
+}
+
+fn cached_asset_client(cache: &HashMap<String, reqwest::Client>, key: &str, deadline: tokio::time::Instant, now: tokio::time::Instant) -> Result<Option<reqwest::Client>, String> {
+    asset_deadline_live_at(deadline, now)?;
+    Ok(cache.get(key).cloned())
+}
+
+fn publish_asset_client(cache: &mut HashMap<String, reqwest::Client>, key: String, client: reqwest::Client, deadline: tokio::time::Instant, now: tokio::time::Instant) -> Result<(), String> {
+    asset_deadline_live_at(deadline, now)?;
+    if cache.len() >= 16 { cache.clear(); }
+    cache.insert(key, client);
+    Ok(())
 }
 
 // pass #129 (attack-surface A6): every other byte path in the tree is capped (asset_fetch
@@ -164,12 +181,17 @@ fn is_public_v6(ip: std::net::Ipv6Addr) -> bool {
         let v4 = std::net::Ipv4Addr::new((s[1] >> 8) as u8, s[1] as u8, (s[2] >> 8) as u8, s[2] as u8);
         return is_public_v4(v4);
     }
-    // deprecated IPv4-compatible (::a.b.c.d): embedded v4 decides.
-    if s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && (s[6] != 0 || s[7] != 0) {
+    // Explicit IPv4-compatible /96 and IPv4-translated /96 prefixes.
+    // Mapped IPv4 is unwrapped by is_public_ip before this function.
+    let compatible=s[..6].iter().all(|n| *n==0);
+    let translated=s[..4].iter().all(|n| *n==0) && s[4]==0xffff && s[5]==0;
+    if (compatible || translated) && (s[6] != 0 || s[7] != 0) {
         let v4 = std::net::Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
         return is_public_v4(v4);
     }
     !(ip.is_loopback() || ip.is_unspecified()
+        || s[0]==0 // reserved ::/16 forms outside the explicit embedded prefixes
+        || (s[0]==0x0064 && s[1]==0xff9b) // unknown translation layouts fail closed
         || (s[0] & 0xfe00) == 0xfc00 // ULA fc00::/7
         || (s[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
         || (s[0] & 0xffc0) == 0xfec0 // DEPRECATED site-local fec0::/10
@@ -208,7 +230,30 @@ fn public_https_host(url: &reqwest::Url) -> bool {
 // hostname ONCE, refuse if ANY answer is not public, and hand back a client pinned to
 // the verified address. Cached per (normalized) host — a cache hit skips the DNS
 // round-trip and reuses the client whose address was verified when it was built.
-async fn pinned_client(url: &reqwest::Url) -> Result<reqwest::Client, String> {
+fn dns_slots()->std::sync::Arc<tokio::sync::Semaphore> {
+    static SLOTS:OnceLock<std::sync::Arc<tokio::sync::Semaphore>>=OnceLock::new();
+    SLOTS.get_or_init(||std::sync::Arc::new(tokio::sync::Semaphore::new(4))).clone()
+}
+async fn bounded_resolve<F>(deadline:tokio::time::Instant, slots:std::sync::Arc<tokio::sync::Semaphore>, work:F)->Result<Vec<std::net::SocketAddr>,String>
+where F:FnOnce()->Result<Vec<std::net::SocketAddr>,String>+Send+'static {
+    let permit=tokio::time::timeout_at(deadline,slots.acquire_owned()).await
+        .map_err(|_|"DNS_RESOLUTION_TIMEOUT".to_string())?.map_err(|_|"DNS_RESOLVER_CLOSED".to_string())?;
+    let task=tauri::async_runtime::spawn_blocking(move || { let _permit=permit; work() });
+    tokio::time::timeout_at(deadline,task).await.map_err(|_|"DNS_RESOLUTION_TIMEOUT".to_string())?
+        .map_err(|e|format!("DNS_RESOLUTION_FAILED join: {e}"))?
+}
+async fn pinned_client(url: &reqwest::Url, deadline:tokio::time::Instant) -> Result<reqwest::Client, String> {
+    pinned_client_with(url, deadline, asset_clients(), &tokio::time::Instant::now, &|| {}).await
+}
+
+async fn pinned_client_with(
+    url: &reqwest::Url,
+    deadline: tokio::time::Instant,
+    clients: &Mutex<HashMap<String, reqwest::Client>>,
+    now: &(dyn Fn() -> tokio::time::Instant + Sync),
+    before_build: &(dyn Fn() + Sync),
+) -> Result<reqwest::Client, String> {
+    asset_deadline_live_at(deadline, now())?;
     let raw_host = url.host_str().ok_or("FORBIDDEN")?.to_string();
     let host = raw_host.trim_matches(|c| c == '[' || c == ']').trim_end_matches('.').to_string();
     // pass #154 (own audit): the cache key carries the PORT. Keyed by host alone, a
@@ -216,8 +261,12 @@ async fn pinned_client(url: &reqwest::Url) -> Result<reqwest::Client, String> {
     // request connected to the pinned :443 address — the wrong endpoint, silently.
     let port = url.port_or_known_default().unwrap_or(443);
     let cache_key = format!("{}:{}", host.to_lowercase(), port);
-    let cached = asset_clients().lock().unwrap_or_else(|e| e.into_inner()).get(&cache_key).cloned();
+    let cached = {
+        let cache = clients.lock().unwrap_or_else(|e| e.into_inner());
+        cached_asset_client(&cache, &cache_key, deadline, now())?
+    };
     if let Some(c) = cached {
+        asset_deadline_live_at(deadline, now())?;
         return Ok(c);
     }
     // pass #96: resolve once, verify every answer, pin. A hostname resolving to ANY
@@ -232,13 +281,10 @@ async fn pinned_client(url: &reqwest::Url) -> Result<reqwest::Client, String> {
     let host_is_literal = host.parse::<std::net::IpAddr>().is_ok();
     if !host_is_literal {
         let target = format!("{host}:{port}");
-        let addrs: Vec<std::net::SocketAddr> = tauri::async_runtime::spawn_blocking(move || {
+        let addrs = bounded_resolve(deadline,dns_slots(),move || {
             use std::net::ToSocketAddrs;
-            target.to_socket_addrs().map(|it| it.collect()).map_err(|e| e.to_string())
-        })
-        .await
-        .map_err(|e| format!("join: {e}"))?
-        .map_err(|e| format!("DNS_RESOLUTION_FAILED {e}"))?;
+            target.to_socket_addrs().map(|it|it.collect()).map_err(|e|format!("DNS_RESOLUTION_FAILED {e}"))
+        }).await?;
         if addrs.is_empty() { return Err("DNS_RESOLUTION_FAILED empty".into()); }
         if let Some(bad) = addrs.iter().find(|a| !is_public_ip(a.ip())) {
             return Err(format!("FORBIDDEN non-public address {bad}"));
@@ -250,11 +296,12 @@ async fn pinned_client(url: &reqwest::Url) -> Result<reqwest::Client, String> {
         // resolve-once-and-verify posture while letting the connector fail over.
         builder = builder.resolve_to_addrs(&host, &addrs);
     }
+    asset_deadline_live_at(deadline, now())?;
+    before_build();
     let client = builder.build().map_err(|e| format!("client: {e}"))?;
-    let mut cache = asset_clients().lock().unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= 16 { cache.clear(); }
-    cache.insert(cache_key, client.clone());
-    drop(cache);
+    asset_deadline_live_at(deadline, now())?;
+    let mut cache = clients.lock().unwrap_or_else(|e| e.into_inner());
+    publish_asset_client(&mut cache, cache_key, client.clone(), deadline, now())?;
     Ok(client)
 }
 // The hop gate (pass #142, W8-04): resolve a redirect Location against the current URL,
@@ -281,6 +328,7 @@ async fn asset_fetch(url: String) -> Result<String, String> {
     use base64::Engine as _;
     const MAX: usize = 2 * 1024 * 1024;
     const MAX_HOPS: usize = 3;
+    let deadline=tokio::time::Instant::now()+std::time::Duration::from_secs(10);
     let mut current: reqwest::Url = url.parse().map_err(|_| "INVALID_ARGUMENT".to_string())?;
     // pass #156 (wave-11 W11-01): canonicalize the host IN the URL. pinned_client
     // trims a trailing dot for validation and for the resolve override's key, but
@@ -298,8 +346,9 @@ async fn asset_fetch(url: String) -> Result<String, String> {
     if !public_https_host(&current) { return Err("FORBIDDEN".to_string()); }
     let mut resp = None;
     for hops in 0..=MAX_HOPS {
-        let client = pinned_client(&current).await?;
-        let r = client.get(current.clone()).header("Accept", "image/*").send().await.map_err(|e| format!("send: {e}"))?;
+        let client = pinned_client(&current,deadline).await?;
+        let r = tokio::time::timeout_at(deadline,client.get(current.clone()).header("Accept", "image/*").send()).await
+            .map_err(|_|"ASSET_FETCH_TIMEOUT".to_string())?.map_err(|e|format!("send: {e}"))?;
         let status = r.status().as_u16();
         if (300..400).contains(&status) {
             if hops == MAX_HOPS {
@@ -323,7 +372,8 @@ async fn asset_fetch(url: String) -> Result<String, String> {
     if !ct.starts_with("image/") { return Err("UNSUPPORTED".to_string()); }
     // pass #141 (W8-01): streamed + rejected at the cap (read_capped_body) — the old
     // bytes().await fully buffered the response before the size check ran.
-    let bytes = read_capped_body(resp, MAX).await?;
+    let bytes = tokio::time::timeout_at(deadline,read_capped_body(resp,MAX)).await
+        .map_err(|_|"ASSET_FETCH_TIMEOUT".to_string())??;
     let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
     Ok(format!("data:{ct};base64,{b64}"))
 }
@@ -346,9 +396,18 @@ async fn asset_fetch(url: String) -> Result<String, String> {
 // proof), so a silently-dead TCP peer can never hang the transport. Frame bounds: a
 // data line is capped at 64 KiB, a frame at 256 KiB — submission payloads are tiny and
 // a hostile/server bug must bound the memory, not trust it.
-fn stream_registry() -> &'static std::sync::Mutex<std::collections::HashMap<u64, std::sync::Arc<tokio::sync::Notify>>> {
-    static REG: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64, std::sync::Arc<tokio::sync::Notify>>>> = std::sync::OnceLock::new();
-    REG.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+struct NativeStreamOwner { window:String, notify:std::sync::Arc<tokio::sync::Notify> }
+fn stream_registry() -> &'static std::sync::Mutex<std::collections::HashMap<u64,NativeStreamOwner>> {
+    static REG:std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64,NativeStreamOwner>>>=std::sync::OnceLock::new();
+    REG.get_or_init(||std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+fn remove_owned_streams(registry:&mut std::collections::HashMap<u64,NativeStreamOwner>,owner:&str)->Vec<std::sync::Arc<tokio::sync::Notify>> {
+    let ids:Vec<_>=registry.iter().filter(|(_,entry)|entry.window==owner).map(|(id,_)|*id).collect();
+    ids.into_iter().filter_map(|id|registry.remove(&id).map(|entry|entry.notify)).collect()
+}
+fn stop_window_streams(owner:&str) {
+    let stops=stream_registry().lock().map(|mut r|remove_owned_streams(&mut r,owner)).unwrap_or_default();
+    for stop in stops { stop.notify_one(); }
 }
 
 fn stream_id_counter() -> &'static std::sync::atomic::AtomicU64 {
@@ -385,6 +444,7 @@ fn is_documented_stream_path(path: &str) -> bool {
 
 #[tauri::command]
 async fn submission_stream_start(
+    window: tauri::WebviewWindow,
     path: String,
     token: String,
     on_event: tauri::ipc::Channel<String>,
@@ -405,14 +465,14 @@ async fn submission_stream_start(
         if reg.len() >= MAX_STREAMS {
             return Err("stream: too many concurrent streams".into());
         }
-        reg.insert(id, notify.clone());
+        reg.insert(id,NativeStreamOwner {window:window.label().to_string(),notify:notify.clone()});
     }
     // NQA-1 (the wave-16 adjudication): the slot is reserved BEFORE the request —
     // an unbounded header wait let a held response occupy four slots and exhaust
     // every native stream. The HEADER phase is bounded (30 s); the stream BODY
     // stays unbounded by design (the idle watchdog is the liveness mechanism).
     const HEADERS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-    let resp = match tokio::time::timeout(
+    let opening=tokio::time::timeout(
         HEADERS_TIMEOUT,
         http()
             .get(format!("{BASE}{path}"))
@@ -420,8 +480,14 @@ async fn submission_stream_start(
             .header("Accept", "text/event-stream")
             .send(),
     )
-    .await
-    {
+;
+    let resp = match tokio::select! {
+        _=notify.notified()=>{
+            let _=stream_registry().lock().map(|mut r|r.remove(&id));
+            return Err("stream: owner cancelled while opening".into());
+        },
+        response=opening=>response,
+    } {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => {
             // pass #166: the slot is already reserved — release it or it leaks forever.
@@ -445,7 +511,7 @@ async fn submission_stream_start(
         use futures_util::StreamExt;
         let finish = |reg_id: u64| {
             if let Some(n) = stream_registry().lock().ok().and_then(|mut r| r.remove(&reg_id)) {
-                n.notify_waiters();
+                n.notify.notify_waiters();
             }
         };
         let mut stream = std::pin::pin!(resp.bytes_stream());
@@ -539,9 +605,18 @@ async fn submission_stream_stop(id: u64) -> Result<(), String> {
         // removed. notify_one() stores a permit, so the NEXT notified() future the
         // pump creates consumes it immediately. The stop can no longer lose the race
         // against the pump's own loop.
-        n.notify_one();
+        n.notify.notify_one();
     }
     Ok(())
+}
+
+fn api_request_url(path:&str)->Result<reqwest::Url,String> {
+    const BASE:&str="https://oj.tmathcoding.vn/api/v3";
+    let ppath=path.split_once('?').map_or(path,|(p,_)|p);
+    if !ppath.starts_with('/') || ppath.contains("..") { return Err("bad path".into()); }
+    let url=reqwest::Url::parse(&format!("{BASE}{path}")).map_err(|_|"bad path".to_string())?;
+    if url.path()!="/api/v3" && !url.path().starts_with("/api/v3/") { return Err("bad path".into()); }
+    Ok(url)
 }
 
 #[tauri::command]
@@ -551,23 +626,9 @@ async fn api_fetch(
     body: Option<String>,
     headers: HashMap<String, String>,
 ) -> Result<String, String> {
-    const BASE: &str = "https://oj.tmathcoding.vn/api/v3";
-    // pass #78 (Sonnet S5): the path guard site_fetch has always had, copied here — the
-    // WebView is content, not a trusted caller. Scoped to the path portion only: query
-    // strings legitimately carry user search text (fuzzy filters may contain dots).
-    let (ppath, _query) = match path.split_once('?') {
-        Some((p, q)) => (p, Some(q)),
-        None => (path.as_str(), None),
-    };
-    if !ppath.starts_with('/') || ppath.contains("..") { return Err("bad path".into()); }
-    // pass #158 (wave-c C4c/L14): the canonicalized check — see site_fetch
-    if let Ok(u) = reqwest::Url::parse(&format!("{BASE}{path}")) {
-        let canon = u.path();
-        if canon.contains("..") || !canon.starts_with("/api/v3") { return Err("bad path".into()); }
-    }
+    let url=api_request_url(&path)?;
     let mut req = http().request(
-        method.parse::<reqwest::Method>().map_err(|e| format!("method: {e}"))?,
-        format!("{BASE}{path}"),
+        method.parse::<reqwest::Method>().map_err(|e| format!("method: {e}"))?, url,
     );
     for (k, v) in &headers {
         req = req.header(k, v);
@@ -865,6 +926,14 @@ fn identity_apply(window: tauri::WebviewWindow, title: Option<String>, icon: Opt
     Ok(())
 }
 
+fn shutdown_local_jobs(state: Option<&CphState>) -> Result<bool, String> {
+    if let Some(state) = state {
+        state.cleanup();
+    }
+    // Cancellation must precede SESSION locking: an active step owns that lock.
+    crate::debug::stop_session(None)
+}
+
 fn main() {
     // pass #159 (wave-c C1): the restricted-launch multi-call. The CPH capture wraps
     // every untrusted contest-code RUN in this same executable with the magic argv;
@@ -910,6 +979,12 @@ fn main() {
                 let _ = w.set_focus();
             }
         }))
+        .on_page_load(|webview,payload| {
+            if payload.event()==tauri::webview::PageLoadEvent::Started { stop_window_streams(webview.window().label()); }
+        })
+        .on_window_event(|window,event| {
+            if matches!(event,tauri::WindowEvent::Destroyed) { stop_window_streams(window.label()); }
+        })
         .manage(CphState::default())
         .invoke_handler(tauri::generate_handler![api_fetch, site_fetch, asset_fetch, get_layout, toggle_fullscreen, open_url, update_check, fonts_list, cph_detect, cph_set_override, cph_run, cph_compile, cph_stop, debug_start, debug_step, debug_stop, identity_apply, secure_put, secure_get, secure_del, submission_stream_start, submission_stream_stop])
         .setup(move |app| {
@@ -937,8 +1012,9 @@ fn main() {
             // app exit: kill a still-running local job's process tree, drop the cached build dir
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;
-                if let Some(state) = app.try_state::<CphState>() {
-                    state.cleanup();
+                let state = app.try_state::<CphState>();
+                if let Err(error) = shutdown_local_jobs(state.as_deref()) {
+                    eprintln!("delcc: debug session shutdown: {error}");
                 }
             }
         });
@@ -950,6 +1026,109 @@ mod asset_tests {
 
     fn u(s: &str) -> reqwest::Url {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn window_stream_cleanup_preserves_other_owners_and_pending_notifications() {
+        let a=std::sync::Arc::new(tokio::sync::Notify::new());
+        let b=std::sync::Arc::new(tokio::sync::Notify::new());
+        let mut registry=std::collections::HashMap::new();
+        registry.insert(1,NativeStreamOwner {window:"destroyed".into(),notify:a.clone()});
+        registry.insert(2,NativeStreamOwner {window:"live".into(),notify:b});
+        let stopped=remove_owned_streams(&mut registry,"destroyed");
+        assert_eq!(stopped.len(),1);assert!(std::sync::Arc::ptr_eq(&stopped[0],&a));
+        assert!(!registry.contains_key(&1));assert!(registry.contains_key(&2));
+        assert!(remove_owned_streams(&mut registry,"destroyed").is_empty());
+    }
+
+    #[test]
+    fn asset_client_cache_hits_and_publication_obey_the_shared_deadline() {
+        let now = tokio::time::Instant::now();
+        let deadline = now + std::time::Duration::from_secs(5);
+        let expired = now;
+        let client = reqwest::Client::builder().build().unwrap();
+        let mut cache = HashMap::new();
+
+        assert!(cached_asset_client(&cache, "images.example:443", deadline, now).unwrap().is_none());
+        assert!(publish_asset_client(&mut cache, "images.example:443".into(), client.clone(), expired, now).is_err());
+        assert!(cache.is_empty(), "expired construction cannot publish into the shared cache");
+
+        publish_asset_client(&mut cache, "images.example:443".into(), client, deadline, now).unwrap();
+        assert!(cached_asset_client(&cache, "images.example:443", deadline, now).unwrap().is_some());
+        assert!(cached_asset_client(&cache, "images.example:443", expired, now).is_err(), "a cache hit cannot bypass an expired deadline");
+        assert!(asset_deadline_live_at(deadline, now).is_ok());
+        assert!(asset_deadline_live_at(deadline, deadline).is_err());
+    }
+
+    #[tokio::test]
+    async fn pinned_client_pipeline_refuses_expired_literals_hits_and_builds() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let now = tokio::time::Instant::now();
+        let deadline = now + std::time::Duration::from_secs(5);
+        let clients = Mutex::new(HashMap::new());
+        let literal = u("https://8.8.8.8/image.png");
+        assert!(pinned_client_with(&literal, now, &clients, &|| now, &|| panic!("expired literal must not build")).await.is_err());
+        assert!(clients.lock().unwrap().is_empty());
+
+        let expired = AtomicBool::new(false);
+        let clock = || if expired.load(Ordering::SeqCst) { deadline } else { now };
+        let build_barrier = || expired.store(true, Ordering::SeqCst);
+        assert!(pinned_client_with(&literal, deadline, &clients, &clock, &build_barrier).await.is_err());
+        assert!(clients.lock().unwrap().is_empty(), "construction completing after expiry cannot publish");
+
+        pinned_client_with(&literal, deadline, &clients, &|| now, &|| {}).await.unwrap();
+        assert_eq!(clients.lock().unwrap().len(), 1);
+        pinned_client_with(&literal, deadline, &clients, &|| now, &|| panic!("a live cache hit reuses its client")).await.unwrap();
+        assert!(pinned_client_with(&literal, now, &clients, &|| now, &|| panic!("expired hit must not build")).await.is_err());
+        assert_eq!(clients.lock().unwrap().len(), 1, "expired work does not mutate an existing cache");
+    }
+
+    #[test]
+    fn pinned_client_rechecks_expiry_after_cache_lock_wait() {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        let now = tokio::time::Instant::now();
+        let deadline = now + std::time::Duration::from_secs(5);
+        let clients = Arc::new(Mutex::new(HashMap::new()));
+        let held = clients.lock().unwrap();
+        let expired = Arc::new(AtomicBool::new(false));
+        let worker_clients = clients.clone();
+        let worker_expired = expired.clone();
+        let (entered, waiting) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let clock = || {
+                let _ = entered.send(());
+                if worker_expired.load(Ordering::SeqCst) { deadline } else { now }
+            };
+            tauri::async_runtime::block_on(pinned_client_with(&u("https://8.8.8.8/image.png"), deadline, &worker_clients, &clock, &|| panic!("expired lock waiter must not build")))
+        });
+        waiting.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+        expired.store(true, Ordering::SeqCst);
+        drop(held);
+        assert!(worker.join().unwrap().is_err());
+        assert!(clients.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn canonical_api_scope_requires_a_segment_boundary() {
+        for path in ["/%2e%2e/v30/x","/%2e%2e/v3extra/x","/../v30/x","not-a-path"] { assert!(api_request_url(path).is_err(),"{path}"); }
+        assert_eq!(api_request_url("/problems?q=..").unwrap().path(),"/api/v3/problems");
+    }
+    #[test]
+    fn ipv6_embedded_prefixes_are_explicit() {
+        for ip in ["::ffff:0:127.0.0.1","::ffff:127.0.0.1","::127.0.0.1","::1234:127.0.0.1","64:ff9b:1::7f00:1"] { assert!(!is_public_ip(ip.parse().unwrap()),"{ip}"); }
+        for ip in ["::ffff:0:8.8.8.8","::ffff:8.8.8.8","::8.8.8.8","2001:4860:4860::8888"] { assert!(is_public_ip(ip.parse().unwrap()),"{ip}"); }
+    }
+    #[tokio::test]
+    async fn dns_timeout_retains_worker_permit_until_lookup_really_finishes() {
+        let slots=std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+        let (release,wait)=std::sync::mpsc::channel();
+        let deadline=tokio::time::Instant::now()+std::time::Duration::from_millis(40);
+        let result=bounded_resolve(deadline,slots.clone(),move || { let _=wait.recv(); Ok(Vec::new()) }).await;
+        assert!(result.unwrap_err().contains("TIMEOUT"));
+        assert_eq!(slots.available_permits(),0,"timing out does not release an in-flight OS lookup's capacity");
+        release.send(()).unwrap();
+        for _ in 0..100 { if slots.available_permits()==1 {return;} tokio::time::sleep(std::time::Duration::from_millis(5)).await; }
+        panic!("resolver permit was not released after actual completion");
     }
 
     #[test]

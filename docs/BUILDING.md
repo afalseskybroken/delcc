@@ -10,9 +10,9 @@ written to work and flagged where they are untested — see honest caveats below
 
 | Tool | Version | Notes |
 |---|---|---|
-| Node.js | ≥ 20 (built with 22/24) | Vite 6 |
+| Node.js | 22 LTS ≥ 22.13.0 or ≥ 24.0.0 | Gates use `node:module.stripTypeScriptTypes`; check with `node scripts/check-runtime.mjs` |
 | npm | bundled with Node | |
-| Rust | stable ≥ 1.80 | `rustup` recommended |
+| Rust | ≥ 1.90.0 | `rustup` recommended |
 | Platform webview | see below | Tauri uses the system webview |
 | C/C++ compiler | only for CPH *usage*, not for building delcc itself | picked up from PATH at runtime |
 
@@ -29,7 +29,7 @@ Platform webview notes:
 
 ```
 cd delcc   # the clone directory is named after the repo
-npm install
+npm ci
 npm run dev      # vite dev server — login/lists work in a plain browser
 npm run build    # tsc + vite → dist/
 ```
@@ -58,7 +58,7 @@ tokens live. Do not change it casually.
 ### Windows specifics (proven path)
 
 1. Install VS Build Tools (C++ workload) + Rust MSVC + Node.
-2. `npm install`, then `npm run tauri build`.
+2. `npm ci`, then `npm run tauri build`.
 3. First cargo build pulls ~400 crates; expect minutes, and **verify the real
    exit code** — see the pipe-eaten-exit warning in README's versioning
    section. A build that "succeeds" with an invalid version string is a false
@@ -71,7 +71,7 @@ tokens live. Do not change it casually.
   `poll(2)` readiness, process-group `kill -KILL`) written to be correct, but
   they have **never run on a real unix box**. Treat first-run CPH on
   macOS/Linux as the test. The Windows Job Object memory cap is
-  Windows-only by design (`--features job-mem-cap`), a no-op elsewhere.
+  Windows-only and enabled by default in Cargo; it is unavailable on other platforms.
 - Bundle signing/notarization (macOS) is unconfigured; unsigned binaries will
   need Gatekeeper exceptions.
 
@@ -98,6 +98,12 @@ as "TMATH Code Client", matching the official client's title for seamless use).
 | Suite | Command |
 |---|---|
 | Type check | `npx tsc --noEmit` |
+| Node runtime | `node scripts/check-runtime.mjs` |
+| Infrastructure regressions | `node --test scripts/test-audit-infra.mjs` |
+| Shared auth/storage/streams | `node --experimental-vm-modules scripts/test-audit-shared.mjs` |
+| Frontend lifecycle/data | `node --experimental-vm-modules scripts/test-audit-frontend.mjs` |
+| Graph regressions | `node scripts/test-audit-frontend-graph.mjs` |
+| Bundle closure | `node scripts/test-dist-closure.mjs` — after build |
 | i18n key drift (3 locales + Dict interface) | `node scripts/lint-i18n.mjs` |
 | Version consistency (manifests + README release names) | `node scripts/lint-versions.mjs` |
 | Markdown statement rendering | `node --experimental-vm-modules scripts/test-tmath-md.mjs` |
@@ -107,9 +113,14 @@ as "TMATH Code Client", matching the official client's title for seamless use).
 | Statement renderer (browser) | `node scripts/test-tmath-statement.mjs` — offline Vite fixture, system Chrome |
 | CSP boot gate (browser) | `node scripts/test-tmath-boot.mjs` |
 | Tools panel lifecycle (browser) | `node scripts/test-tmath-tools.mjs` |
-| Dependency advisories | `npm audit --omit=dev` — the documented baseline must not grow |
-| Rust unit tests | `cargo test -j 2` in `src-tauri/` |
-| Rust lints | `cargo clippy -j 2 -- -D warnings` — warnings are failures |
+| Mermaid/KaTeX compatibility (offline browser) | `node scripts/test-audit-mermaid.mjs` |
+| Dependency advisories | `npm audit --omit=dev --audit-level=high` — block production high/critical; see policy below |
+| Rust unit tests | `cargo test --locked -j 2` in `src-tauri/` |
+| Rust lints | `cargo clippy --locked -j 2 -- -D warnings` — warnings are failures |
+
+The advisory policy blocks production high/critical findings; low/moderate remain reviewable. CI validates JSON and the real exit status with `scripts/check-advisory-policy.mjs`; service failures or incomplete reports fail the gate. This is not a no-growth baseline or a claim that current advisories are absent. When the advisory service is unreachable, current status is unverified.
+
+The pass #75 and 2026-10-25 machine notes below are dated history, not results for the current checkout. Removed `tools/claude11/verify/*` paths are not executable current gates.
 
 Pass #75 note: the former auxiliary rows (transport-probe, CPH stop-semantics
 scratch recipe, solve-jsdom) lived under `tools/claude11/verify/` — that lane
@@ -117,19 +128,59 @@ payload was removed; the i18n linter was vendored to `scripts/i18n-lint.mjs`
 (wrapped by `scripts/lint-i18n.mjs`). The transport-probe harness was already
 rotted (0/6 — its VM fixture rejected transport.ts's `import "./applog"`).
 
-Environment caveat (documented 2026-10-25): on the current dev box, spawned
+Historical environment caveat (2026-10-25, that machine/run): spawned
 MinGW-g++ binaries segfault and PATH `python3` is a Store stub, so cph tests
 needing a real g++/python fail here. The stop-semantics suite is immune
 (rustc-built fixture). A red result is not a code regression until you have
 ruled out the box.
+
+## Opt-in native debugger verification
+
+The default Rust suite leaves real toolchain and interactive-desktop smokes
+ignored. On Windows, select installed tools by absolute path, put the matching
+GDB on PATH, and run serially with an outer timeout (for example, a three-minute
+CI step). Do not interpret the default ignored count as runtime evidence:
+
+```powershell
+$env:DELCC_TEST_CPP = 'C:\path\to\g++.exe'
+$env:DELCC_TEST_PYTHON = 'C:\path\to\python.exe'
+# From src-tauri, with DELCC_LAYOUT=tmath and a valid frontend dist:
+cargo test --locked cph::tests::production_ -- --ignored --test-threads=1
+cargo test --locked production_pdb_locals_wire_boundaries_smoke -- --ignored --test-threads=1
+cargo test --locked native_debugger_consent_cancel_smoke -- --ignored --test-threads=1
+```
+
+The first command includes isolated idle/active GDB/PDB shutdown fixtures. They
+exercise the same helper called by application Exit, observing process death,
+directory cleanup and ownership release; they do not deliver a GUI exit event.
+The final command briefly displays and automatically dismisses an owned Windows
+consent prompt. Run it on an interactive desktop. Producer regressions are also
+available from the repo root with Python 3.12+:
+`python tools/audit-pdb-repros-2026-12-02.py`. CI runs that producer suite and
+the Rust producer/consumer smoke on Windows and Linux; hosted success must be
+checked separately from local Windows results.
 
 ## Release ritual
 
 1. Pass entry in `todo.md` (what / why / gates / hashes).
 2. All gates above green; `vite build` output fresh (watch stale-dist).
 3. Version bump per the two-spellings rule: release name `delcc-v0.2.1a-alpha`,
-   machine fields `0.2.1-alpha` (package.json, Cargo.toml, tauri.conf.json — all
-   three must agree).
+   machine fields `0.2.1-alpha`: `package.json`, `package-lock.json` (both root
+   version positions), `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` (the app
+   package), `src-tauri/tauri.conf.json`, and both README headings — all seven
+   files must agree.
 4. Stage `../ship-staging/delcc-v<name>/`: binary, README.txt (EN+VI, what's-new,
    honest network use, limitations), `hash.txt` (SHA256 of exe + zip).
-5. Zip, record both hashes in the pass entry.
+5. Zip, record both hashes in the pass entry. Attach the full source commit,
+   tool versions and build evidence. Follow [release verification](RELEASE-VERIFICATION.md);
+   unsigned evidence does not establish publisher identity or reproducibility.
+
+## CI target and feature coverage
+
+CI declares Windows default build/test/clippy, no-default checks and independent
+custom-protocol, fonts-enum, job-mem-cap and secure-store feature checks. Linux
+installs explicit Tauri desktop prerequisites and runs locked build, unit tests
+and all-target Clippy. A successful hosted run proves those commands for that run;
+editing CI on Windows does not establish Linux execution or broader Unix sandbox
+behavior. See
+RELEASE-VERIFICATION.md for the manual unsigned evidence job.
