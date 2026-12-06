@@ -12,7 +12,7 @@ agent work mergeable. Human contributors: [CONTRIBUTING.md](CONTRIBUTING.md).
 2. **Honest-client doctrine is the spine.** No fake features, no stubbed
    flows, no telemetry, no analytics, no forced updates, no undocumented
    endpoints. Violating it is the only mistake that gets a whole pass
-   reverted. Full digest: [CONTRIBUTING.md](CONTRIBUTING.md §Doctrine digest).
+   reverted. Full digest: [CONTRIBUTING.md](CONTRIBUTING.md#doctrine-digest-the-short-version--see-successionmd-for-the-full-text).
 3. **The API contract is read-only.** Never invent endpoints. The public canon
    is the live spec at `https://oj.tmathcoding.vn/api/v3/openapi.json`;
    `docs/api-docs.md` references in this repo point at the maintainer's
@@ -88,9 +88,10 @@ agent work mergeable. Human contributors: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Known platform quirks (documented, not yours to "fix")
 
-- The dev box used for this project has chronic memory pressure: builds run in
-  retry loops with `-j 1` and a redirected `CARGO_TARGET_DIR`. On normal
-  machines none of that is needed; on that box it is mandatory.
+- The maintainer's dev box uses `-j 1` and a redirected `CARGO_TARGET_DIR`
+  to manage build resources. Preserve each command's exit status and diagnose
+  resource failures before retrying. Other machines may choose suitable
+  concurrency and cache locations.
 - Rust-side behaviors verified against the live judge (e.g. literal query
   parameters like `scope=` on `/submissions`, the 504-hanging unscoped
   `/submissions`) are probe-verified facts — do not "simplify" them away.

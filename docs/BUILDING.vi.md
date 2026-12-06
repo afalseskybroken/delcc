@@ -1,9 +1,9 @@
 # BUILDING.vi.md — công cụ, nền tảng, gate phát hành
 
-delcc build được trên mọi nền tảng mà Tauri v2 hỗ trợ. Đường chạy đã kiểm chứng
-đầy đủ là Windows x64 (nền tảng maintainer dùng); đường macOS/Linux được viết để
-hoạt động và được gắn cờ ở những chỗ CHƯA kiểm thử — xem các caveat trung thực
-bên dưới. Bản gốc tiếng Anh: [BUILDING.md](BUILDING.md).
+delcc hướng tới các nền tảng Tauri v2 hỗ trợ. Windows x64 là nền tảng desktop
+của maintainer. CI hosted cũng chạy build, unit test, Clippy và các fixture
+debugger Python/Rust trên Linux. Các ghi chú dưới đây chỉ rõ phần kiểm chứng
+runtime còn thiếu. Bản gốc tiếng Anh tại [BUILDING.md](BUILDING.md).
 
 ## Yêu cầu
 
@@ -13,7 +13,8 @@ bên dưới. Bản gốc tiếng Anh: [BUILDING.md](BUILDING.md).
 | npm | đi kèm Node | |
 | Rust | ≥ 1.90.0 | khuyến nghị `rustup` |
 | Webview nền tảng | xem dưới | Tauri dùng webview hệ thống |
-| Compiler C/C++ | chỉ để *sử dụng* CPH, không cần để build delcc | được dò từ PATH lúc chạy |
+| Công cụ build native | VS C++ Build Tools trên Windows, Xcode CLT trên macOS, build-essential trên Linux | Cần cho build Rust/Tauri native |
+| Toolchain CPH | Compiler C/C++ hoặc Python theo ngôn ngữ đã chọn | Được dò từ PATH hoặc executable đã cấu hình lúc chạy |
 
 Ghi chú webview theo nền tảng:
 
@@ -62,12 +63,16 @@ Windows), tức là nơi profile và token sống. Đừng đổi tùy tiện.
    "thành công" với chuỗi version sai là false positive do exit code bị pipe nuốt.
    Chuyện này từng xảy ra; được ghi lại để không lặp lại.
 
-### macOS / Linux — caveat trung thực (chưa kiểm thử)
+### Phạm vi kiểm chứng runtime trên macOS / Linux
 
-- Rust CPH runner có đường unix (`process_group(0)`, readiness `poll(2)`, kill
-  theo process-group `kill -KILL`) được viết để đúng, nhưng **chưa từng chạy trên
-  máy unix thật**. Coi lần chạy CPH đầu tiên trên macOS/Linux là bài test. Cap
-  bộ nhớ Windows Job Object là chỉ áp dụng trên Windows, bật mặc định trong Cargo; không áp dụng ở nền tảng khác.
+- CI hosted trên Linux đã qua locked build, unit test, Clippy cho mọi target và
+  fixture producer Python 3.12/consumer Rust. Bản ghi kiểm chứng ngày 6 tháng 12
+  ghi rõ commit nguồn và lần chạy thành công.
+  [Bản ghi kiểm chứng](PF04-PF06-08-VERIFICATION-2026-12-06.vi.md)
+- CPH tương tác và vòng đời GUI trên Linux, việc thực thi trên macOS cùng phạm
+  vi dọn tiến trình con rộng hơn trên Unix vẫn cần kiểm chứng riêng. Runner Unix
+  dùng process group và readiness polling. Giới hạn bộ nhớ bằng Windows Job
+  Object áp dụng trên Windows và được bật mặc định trong Cargo.
 - Ký/notarize bundle (macOS) chưa cấu hình; binary unsigned sẽ cần Gatekeeper
   exception.
 
@@ -110,8 +115,8 @@ tiêu đề client chính thức để dùng liền mạch).
 | Vòng đời panel Tools (browser) | `node scripts/test-tmath-tools.mjs` |
 | Tương thích Mermaid/KaTeX (browser ngoại tuyến) | `node scripts/test-audit-mermaid.mjs` |
 | Advisory phụ thuộc | `npm audit --omit=dev --audit-level=high` — chặn high/critical production |
-| Test Rust | `cargo test --locked -j 2` trong `src-tauri/` |
-| Lint Rust | `cargo clippy --locked -j 2 -- -D warnings` — warning là lỗi |
+| Test Rust | `cargo test --locked` trong `src-tauri/` |
+| Lint Rust | `cargo clippy --locked --all-targets -- -D warnings` — warning là lỗi |
 | Security markup | `node --test scripts/security-markup.test.mjs` |
 
 Policy advisory chặn high/critical production; low/moderate vẫn cần review. CI kiểm tra JSON và exit code thật bằng `scripts/check-advisory-policy.mjs`; lỗi dịch vụ hoặc báo cáo thiếu dữ liệu là gate thất bại. Không có policy “baseline không tăng” hay tuyên bố không có advisory hiện tại. Khi dịch vụ không truy cập được, trạng thái là chưa xác minh.

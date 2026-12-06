@@ -2,9 +2,10 @@
 
 *Người dùng Việt Nam? Xem [BUILDING.vi.md](BUILDING.vi.md).*
 
-delcc builds on any platform Tauri v2 supports. The fully proven path is
-Windows x64 (it is the platform the maintainer runs); macOS/Linux paths are
-written to work and flagged where they are untested — see honest caveats below.
+delcc targets the platforms supported by Tauri v2. Windows x64 is the
+maintainer's desktop platform. Hosted CI also exercises Linux builds, unit
+tests, Clippy and the Python/Rust debugger fixtures. The platform notes below
+identify the remaining runtime coverage gaps.
 
 ## Prerequisites
 
@@ -14,7 +15,8 @@ written to work and flagged where they are untested — see honest caveats below
 | npm | bundled with Node | |
 | Rust | ≥ 1.90.0 | `rustup` recommended |
 | Platform webview | see below | Tauri uses the system webview |
-| C/C++ compiler | only for CPH *usage*, not for building delcc itself | picked up from PATH at runtime |
+| Native build tools | VS C++ Build Tools on Windows, Xcode CLT on macOS, build-essential on Linux | Required by the Rust/Tauri native build |
+| CPH toolchain | C/C++ compiler or Python for the selected language | Detected from PATH or a configured executable at runtime |
 
 Platform webview notes:
 
@@ -34,8 +36,9 @@ npm run dev      # vite dev server — login/lists work in a plain browser
 npm run build    # tsc + vite → dist/
 ```
 
-Plain-browser mode cannot carry custom headers or talk to the shell; detail
-views, submit, and CPH need the full Tauri build.
+Plain-browser mode uses `fetch` and can send custom headers when the server
+allows them through CORS. It has no Tauri bridge, DPAPI, native HTTP proxy or
+CPH runner. API access depends on the server CORS policy.
 
 ## Full build (Tauri)
 
@@ -65,13 +68,16 @@ tokens live. Do not change it casually.
    positive from a pipe-eaten exit. This happened once; it is documented so it
    does not happen twice.
 
-### macOS / Linux caveats (honest, untested)
+### macOS / Linux runtime coverage
 
-- The Rust CPH runner has unix code paths (`process_group(0)`,
-  `poll(2)` readiness, process-group `kill -KILL`) written to be correct, but
-  they have **never run on a real unix box**. Treat first-run CPH on
-  macOS/Linux as the test. The Windows Job Object memory cap is
-  Windows-only and enabled by default in Cargo; it is unavailable on other platforms.
+- Hosted Linux CI has passed locked builds, unit tests, all-target Clippy and
+  Python 3.12 producer/Rust consumer fixtures. The December 6 verification
+  record identifies the source commit and successful run.
+  [Verification record](PF04-PF06-08-VERIFICATION-2026-12-06.md)
+- Interactive CPH and GUI lifecycle behavior on Linux, macOS execution, and
+  broader Unix descendant cleanup remain separate verification work. The Unix
+  runner uses process groups and readiness polling. The Windows Job Object
+  memory cap applies on Windows and is enabled by default in Cargo.
 - Bundle signing/notarization (macOS) is unconfigured; unsigned binaries will
   need Gatekeeper exceptions.
 
@@ -115,8 +121,8 @@ as "TMATH Code Client", matching the official client's title for seamless use).
 | Tools panel lifecycle (browser) | `node scripts/test-tmath-tools.mjs` |
 | Mermaid/KaTeX compatibility (offline browser) | `node scripts/test-audit-mermaid.mjs` |
 | Dependency advisories | `npm audit --omit=dev --audit-level=high` — block production high/critical; see policy below |
-| Rust unit tests | `cargo test --locked -j 2` in `src-tauri/` |
-| Rust lints | `cargo clippy --locked -j 2 -- -D warnings` — warnings are failures |
+| Rust unit tests | `cargo test --locked` in `src-tauri/` |
+| Rust lints | `cargo clippy --locked --all-targets -- -D warnings` — warnings are failures |
 
 The advisory policy blocks production high/critical findings; low/moderate remain reviewable. CI validates JSON and the real exit status with `scripts/check-advisory-policy.mjs`; service failures or incomplete reports fail the gate. This is not a no-growth baseline or a claim that current advisories are absent. When the advisory service is unreachable, current status is unverified.
 

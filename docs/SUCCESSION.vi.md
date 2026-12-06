@@ -9,10 +9,12 @@ tiếng Anh: [SUCCESSION.md](SUCCESSION.md).
 ## delcc là gì, trong một đoạn
 
 delcc là một client desktop độc lập, có thể kiểm toán, cho sàn lập trình thi
-đấu TMATH (`oj.tmathcoding.vn`). Nó chỉ nói chuyện với API công khai đã được
-tài liệu hoá của sàn. Không telemetry, không analytics, không crash reporting,
-không hành vi ẩn: mọi lượt gọi mạng nó có thể thực hiện được liệt kê trong
-[SECURITY.vi.md](SECURITY.vi.md), và danh sách đó là hợp đồng. Nó ra đời vì
+đấu TMATH (`oj.tmathcoding.vn`). Nó dùng API công khai đã được tài liệu hoá
+của sàn và các dịch vụ mạng bổ sung được liệt kê trong SECURITY.vi.md. Không
+telemetry, analytics hay crash reporting. Danh mục mạng là hợp đồng.
+[SECURITY.vi.md](SECURITY.vi.md)
+
+Nó ra đời vì
 client chính thức là closed-source, và một bộ phận người dùng muốn có thứ gì đó
 họ đọc được, kiểm toán được, tự sửa được. Nó bắt đầu như một thí nghiệm giảm
 thiểu nhỏ rồi muốn tuyết lở. Đó là toàn bộ câu chuyện — bạn không mất gì khi
@@ -24,12 +26,19 @@ bắt đầu từ đây.
 2. [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) — các mảnh ghép và lý do chúng vậy.
 3. [BUILDING.vi.md](BUILDING.vi.md) — toolchain, ghi chú theo nền tảng, gate phát hành.
 4. [SECURITY.vi.md](SECURITY.vi.md) — hợp đồng client trung thực và threat model hiện tại.
-5. `todo.md` — sổ cái. Mọi pass từ đầu dự án đều được log tại đó, kèm lý do.
-   Nó là thứ gần nhất với lịch sử mà dự án này có. (Lưu ý: sổ cái là file làm
-   việc riêng của maintainer — đi theo workspace, không đi theo repo công khai.)
-6. `states.md` — trạng thái tính năng hiện tại, cái gì xong, cái gì đang stage.
-7. `../docs/api-docs.md` + `../tools/openapi-frontend.json` — hợp đồng API mà
-   delcc viết against. Tham chiếu chỉ đọc; delcc không bao giờ định nghĩa lại.
+5. Lịch sử Git, pull request và [AUDITS.vi.md](AUDITS.vi.md) — các thay đổi,
+   adjudication và giới hạn kiểm chứng đã công bố.
+6. [CONTRIBUTING.vi.md](../CONTRIBUTING.vi.md) và [AGENTS.md](../AGENTS.md) — hướng
+   dẫn đóng góp và hướng dẫn agent, cùng các gate thực thi trong
+   [workflow CI](../.github/workflows/ci.yml).
+7. Đặc tả OpenAPI trực tuyến là hợp đồng API công khai, chỉ đọc.
+   [OpenAPI](https://oj.tmathcoding.vn/api/v3/openapi.json)
+
+Sổ cái `todo.md`, `states.md` và các bản sao API
+(`../docs/api-docs.md`, `../tools/openapi-frontend.json`) của maintainer là tài
+liệu bàn giao riêng, tuỳ có sẵn. Clone mới chứa các nguồn công khai ở trên. Ghi
+các quyết định cần thiết cho người kế nhiệm vào commit, PR và tài liệu công khai
+sau khi bỏ chi tiết workspace riêng.
 
 ## Các tree (layout)
 
@@ -64,18 +73,23 @@ tinh thần, bất kể repo ghi gì:
    sáng chế rõ ràng. Nói thẳng: PolyForm không có ShareAlike, nên fork được phép
    đóng thay đổi của mình (vẫn phải phi thương mại); tính "fork buộc mở" của CC
    SA cũ không còn. Nếu cần lại tính đó, hướng revisit đã định là họ Fair Core.
-6. **Sổ cái.** Mọi pass được ghi một entry vào `todo.md`: what, why, hashes,
-   gates. Công việc phân tán, relay-driven vẫn giữ tính nhất quán là nhờ nó. Giữ.
+6. **Bản ghi thay đổi.** Ghi thay đổi, lý do, commit nguồn và các kiểm tra
+   liên quan trong commit và PR. Maintainer còn giữ sổ cái `todo.md` riêng với
+   hash bản build và bối cảnh tại máy.
 
 ## Nghi thức phát hành (như đã thực hành)
 
-1. Pass entry vào `todo.md` mô tả thay đổi.
-2. Gate: `tsc --noEmit` sạch, i18n lint sạch, `vite build` sạch, `cargo build`/
-   `cargo test` xác minh exit-code thật (xem cảnh báo pipe-eaten-exit).
-3. Bump version theo luật hai cách viết (tên release người dùng vs semver máy).
-4. Artifact vào `../ship-staging/delcc-v<version>/` kèm README (EN+VI), exe, và
-   `hash.txt` (SHA256 của exe và zip). Zip nó.
-5. `states.md` cập nhật nếu trạng thái tính năng dịch chuyển.
+1. Ghi phạm vi release và commit nguồn đầy đủ trong PR hoặc release notes.
+   Maintainer có thể lưu thêm entry sổ cái riêng.
+2. Chạy các gate hiện hành và giữ exit code thật.
+   [BUILDING.vi.md](BUILDING.vi.md)
+3. Bump cả bảy nơi mang version theo luật hai cách viết.
+4. Stage binary, README song ngữ, zip và hash SHA-256 đầy đủ. Ghi phiên bản công
+   cụ và kiểm tra hỗ trợ các tuyên bố về artifact.
+   [RELEASE-VERIFICATION.vi.md](RELEASE-VERIFICATION.vi.md)
+5. Công bố release đã được cho phép theo quy trình đóng góp hiện hành, cập nhật
+   tài liệu tính năng hoặc giới hạn khi nội dung tương ứng thay đổi.
+   [CONTRIBUTING.vi.md](../CONTRIBUTING.vi.md)
 
 ## Về nguồn gốc (để có bối cảnh, không để khoe)
 
@@ -88,15 +102,16 @@ Phương pháp đó — không phải tính năng nào cả — mới là thứ 
 
 ## Nếu maintainer biến mất ngày mai
 
-Fork nó — đó chính là lý do giấy phép tồn tại. delcc là **PolyForm
-Noncommercial 1.0.0** ([LICENSE](../LICENSE)): mọi fork kế thừa ràng buộc
-phi-thương-mại, nên chiếm dụng thương mại bị loại trừ về pháp lý ngay từ đầu,
-không chỉ bị nhíu mày. Fork có thể giữ thay đổi của mình ở chế độ đóng
-(PolyForm không có ShareAlike) — giấy phép bảo vệ tính kiểm-toán-được của CHÍNH
-repo này. Repo tự đứng
-được. Các doc trong bộ này cộng sổ cái chứa toàn bộ tri thức vận hành. Mở một
-pass entry `todo.md` với tên của bạn — mọi maintainer ở đây ký công việc của họ
-như vậy, và bạn cũng ký vậy.
+Bạn có thể fork delcc theo **PolyForm Noncommercial 1.0.0** cho các mục đích
+được giấy phép cho phép. Giấy phép có hạn chế về mục đích phi thương mại và
+nghĩa vụ giữ thông báo. Bên cấp phép có thể cấp giấy phép khác, và PolyForm
+không yêu cầu công bố source của fork. Khả năng kiểm tra source công khai có
+được nhờ việc công bố repository này. Văn bản giấy phép quy định các quyền.
+[LICENSE](../LICENSE)
+
+Dùng thứ tự đọc công khai ở trên để xác định source hiện tại và công việc còn
+mở. Ghi thay đổi và kết quả kiểm chứng trong commit và PR để maintainer sau có
+thể tiếp tục từ lịch sử đã công bố.
 
 Về dòng epigraph trong README — *"and in that light, I find deliverance"*: đó
 của người sáng lập, mượn từ một thứ họ từng yêu, được giữ lại vì nó hợp. Bạn
