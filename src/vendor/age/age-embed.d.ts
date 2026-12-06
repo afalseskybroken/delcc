@@ -9,6 +9,7 @@ export interface AgeData {
   lock: boolean;
   dark: boolean;
 }
-export function mountAge(host: HTMLElement, data: AgeData): void;
-export function updateAge(data: AgeData): void;
-export function unmountAge(): void;
+export interface AgeStats { nodes: number; edges: number; }
+export function mountAge(host: HTMLElement, data: AgeData): AgeStats;
+export function updateAge(data: AgeData, host?: HTMLElement): AgeStats | undefined;
+export function unmountAge(host?: HTMLElement): void;

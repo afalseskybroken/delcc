@@ -1,3 +1,4 @@
+import { graphSizeProblem } from "./graphLimits";
 import { PositionMap, TestCases } from "../types";
 import { Settings } from "../types";
 import {
@@ -344,15 +345,17 @@ let positionMap: PositionMap | undefined = undefined;
 let testCaseBoundingBoxes: Map<number, Bounds> | undefined = undefined;
 
 function updateNodes(graphNodes: string[]): void {
+  const incoming = new Set(graphNodes);
+  const existing = new Set(nodes);
   let deletedNodes: string[] = [];
 
   for (const u of nodes) {
-    if (!graphNodes.includes(u)) {
+    if (!incoming.has(u)) {
       deletedNodes.push(u);
     }
   }
 
-  nodes = nodes.filter((u) => !deletedNodes.includes(u));
+  nodes = nodes.filter((u) => incoming.has(u));
 
   for (const u of deletedNodes) {
     lastDeletedNodePos = nodeMap.get(u)!.pos;
@@ -362,7 +365,7 @@ function updateNodes(graphNodes: string[]): void {
   for (let i = 0; i < graphNodes.length; i++) {
     const u = graphNodes[i];
 
-    if (!nodes.includes(u)) {
+    if (!existing.has(u)) {
       let coords = generateRandomCoords();
 
       if (lastDeletedNodePos.x !== -1) {
@@ -719,6 +722,8 @@ export function updateGraph(testCases: TestCases) {
 
   localStorage.setItem("isEdgeNumeric", isEdgeNumeric.toString());
 
+  const sizeError = graphSizeProblem(rawNodes.length, rawEdges.length);
+  if (sizeError) throw new Error(sizeError);
   updateNodes(rawNodes);
   updateEdges(rawEdges);
 
@@ -1320,6 +1325,7 @@ export function animateGraph(
   generateRandomCoords();
 
   canvasAnnotation.addEventListener("pointerdown", (event) => {
+    canvasAnnotation.focus({ preventScroll: true });
     event.preventDefault();
 
     mousePos = {
@@ -1401,10 +1407,14 @@ export function animateGraph(
   const keydownHandler = (event: KeyboardEvent) => {
     const isCtrl = event.ctrlKey || event.metaKey;
     const isZ = event.key.toLowerCase() === "z";
-    const inInput = document.activeElement instanceof HTMLTextAreaElement;
+    const target = event.target instanceof Element ? event.target : document.activeElement;
+    const inInput = target instanceof Element && !!target.closest("input,textarea,select,[contenteditable=true],[role=textbox]");
+    const pane = canvas.closest<HTMLElement>("[data-pane]");
+    const activeGraph = canvas.isConnected && (!pane || !pane.hidden) && canvas.getClientRects().length > 0
+      && (canvas.contains(document.activeElement) || canvasAnnotation.contains(document.activeElement) || target === canvas || target === canvasAnnotation);
 
     if (isCtrl && isZ) {
-      if (inInput) return;
+      if (inInput || !activeGraph) return;
 
       event.preventDefault();
       const curMS = performance.now();
@@ -1416,9 +1426,12 @@ export function animateGraph(
       undoMS = curMS;
     }
   };
+  canvas.tabIndex = 0;
+  canvasAnnotation.tabIndex = 0;
   window.addEventListener("keydown", keydownHandler);
 
   canvas.addEventListener("pointerdown", (event) => {
+    canvas.focus({ preventScroll: true });
     event.preventDefault();
 
     if (draggedNodes.length === 0) prevMS = performance.now();

@@ -108,9 +108,9 @@ export class TransformedRenderer implements GraphRenderer {
   }
   stroke(): void {
     // widths scale with the view — a 2px edge is 2px at scale 1 and 4px at scale 2
-    this.inner.lineWidth = this.lineWidth * this.getView().scale;
-    this.inner.stroke();
-    this.inner.lineWidth = this.lineWidth;
+    const width = this.lineWidth;
+    this.inner.lineWidth = width * this.getView().scale;
+    try { this.inner.stroke(); } finally { this.inner.lineWidth = width; }
   }
   fill(): void { this.inner.fill(); }
   fillText(text: string, x: number, y: number, maxWidth?: number): void {

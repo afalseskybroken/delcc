@@ -38,6 +38,8 @@ jobs:
         run: node --experimental-vm-modules tools/verify-session-integrity.mjs
       - name: security markup suite
         run: node --test scripts/security-markup.test.mjs
+      - name: graph bounds and lifecycle regressions
+        run: node scripts/test-audit-frontend-graph.mjs
       - name: production build
         run: npx vite build
       - name: dist closure gate (slim invariants + chunk reachability, pass #176)
