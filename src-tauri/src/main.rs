@@ -57,6 +57,22 @@ fn asset_clients() -> &'static Mutex<HashMap<String, reqwest::Client>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn asset_deadline_live_at(deadline: tokio::time::Instant, now: tokio::time::Instant) -> Result<(), String> {
+    if now >= deadline { Err("ASSET_FETCH_TIMEOUT".into()) } else { Ok(()) }
+}
+
+fn cached_asset_client(cache: &HashMap<String, reqwest::Client>, key: &str, deadline: tokio::time::Instant, now: tokio::time::Instant) -> Result<Option<reqwest::Client>, String> {
+    asset_deadline_live_at(deadline, now)?;
+    Ok(cache.get(key).cloned())
+}
+
+fn publish_asset_client(cache: &mut HashMap<String, reqwest::Client>, key: String, client: reqwest::Client, deadline: tokio::time::Instant, now: tokio::time::Instant) -> Result<(), String> {
+    asset_deadline_live_at(deadline, now)?;
+    if cache.len() >= 16 { cache.clear(); }
+    cache.insert(key, client);
+    Ok(())
+}
+
 // pass #129 (attack-surface A6): every other byte path in the tree is capped (asset_fetch
 // 2 MiB, worker 1 MiB/stream, debug snapshot 64 KiB, secure store 256 KiB) — site_fetch and
 // api_fetch were the two widest doors without a bound. The judge is the trusted origin, but
@@ -227,6 +243,17 @@ where F:FnOnce()->Result<Vec<std::net::SocketAddr>,String>+Send+'static {
         .map_err(|e|format!("DNS_RESOLUTION_FAILED join: {e}"))?
 }
 async fn pinned_client(url: &reqwest::Url, deadline:tokio::time::Instant) -> Result<reqwest::Client, String> {
+    pinned_client_with(url, deadline, asset_clients(), &tokio::time::Instant::now, &|| {}).await
+}
+
+async fn pinned_client_with(
+    url: &reqwest::Url,
+    deadline: tokio::time::Instant,
+    clients: &Mutex<HashMap<String, reqwest::Client>>,
+    now: &(dyn Fn() -> tokio::time::Instant + Sync),
+    before_build: &(dyn Fn() + Sync),
+) -> Result<reqwest::Client, String> {
+    asset_deadline_live_at(deadline, now())?;
     let raw_host = url.host_str().ok_or("FORBIDDEN")?.to_string();
     let host = raw_host.trim_matches(|c| c == '[' || c == ']').trim_end_matches('.').to_string();
     // pass #154 (own audit): the cache key carries the PORT. Keyed by host alone, a
@@ -234,8 +261,12 @@ async fn pinned_client(url: &reqwest::Url, deadline:tokio::time::Instant) -> Res
     // request connected to the pinned :443 address — the wrong endpoint, silently.
     let port = url.port_or_known_default().unwrap_or(443);
     let cache_key = format!("{}:{}", host.to_lowercase(), port);
-    let cached = asset_clients().lock().unwrap_or_else(|e| e.into_inner()).get(&cache_key).cloned();
+    let cached = {
+        let cache = clients.lock().unwrap_or_else(|e| e.into_inner());
+        cached_asset_client(&cache, &cache_key, deadline, now())?
+    };
     if let Some(c) = cached {
+        asset_deadline_live_at(deadline, now())?;
         return Ok(c);
     }
     // pass #96: resolve once, verify every answer, pin. A hostname resolving to ANY
@@ -265,11 +296,12 @@ async fn pinned_client(url: &reqwest::Url, deadline:tokio::time::Instant) -> Res
         // resolve-once-and-verify posture while letting the connector fail over.
         builder = builder.resolve_to_addrs(&host, &addrs);
     }
+    asset_deadline_live_at(deadline, now())?;
+    before_build();
     let client = builder.build().map_err(|e| format!("client: {e}"))?;
-    let mut cache = asset_clients().lock().unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= 16 { cache.clear(); }
-    cache.insert(cache_key, client.clone());
-    drop(cache);
+    asset_deadline_live_at(deadline, now())?;
+    let mut cache = clients.lock().unwrap_or_else(|e| e.into_inner());
+    publish_asset_client(&mut cache, cache_key, client.clone(), deadline, now())?;
     Ok(client)
 }
 // The hop gate (pass #142, W8-04): resolve a redirect Location against the current URL,
@@ -894,6 +926,14 @@ fn identity_apply(window: tauri::WebviewWindow, title: Option<String>, icon: Opt
     Ok(())
 }
 
+fn shutdown_local_jobs(state: Option<&CphState>) -> Result<bool, String> {
+    if let Some(state) = state {
+        state.cleanup();
+    }
+    // Cancellation must precede SESSION locking: an active step owns that lock.
+    crate::debug::stop_session(None)
+}
+
 fn main() {
     // pass #159 (wave-c C1): the restricted-launch multi-call. The CPH capture wraps
     // every untrusted contest-code RUN in this same executable with the magic argv;
@@ -972,8 +1012,9 @@ fn main() {
             // app exit: kill a still-running local job's process tree, drop the cached build dir
             if let tauri::RunEvent::Exit = event {
                 use tauri::Manager;
-                if let Some(state) = app.try_state::<CphState>() {
-                    state.cleanup();
+                let state = app.try_state::<CphState>();
+                if let Err(error) = shutdown_local_jobs(state.as_deref()) {
+                    eprintln!("delcc: debug session shutdown: {error}");
                 }
             }
         });
@@ -998,6 +1039,73 @@ mod asset_tests {
         assert_eq!(stopped.len(),1);assert!(std::sync::Arc::ptr_eq(&stopped[0],&a));
         assert!(!registry.contains_key(&1));assert!(registry.contains_key(&2));
         assert!(remove_owned_streams(&mut registry,"destroyed").is_empty());
+    }
+
+    #[test]
+    fn asset_client_cache_hits_and_publication_obey_the_shared_deadline() {
+        let now = tokio::time::Instant::now();
+        let deadline = now + std::time::Duration::from_secs(5);
+        let expired = now;
+        let client = reqwest::Client::builder().build().unwrap();
+        let mut cache = HashMap::new();
+
+        assert!(cached_asset_client(&cache, "images.example:443", deadline, now).unwrap().is_none());
+        assert!(publish_asset_client(&mut cache, "images.example:443".into(), client.clone(), expired, now).is_err());
+        assert!(cache.is_empty(), "expired construction cannot publish into the shared cache");
+
+        publish_asset_client(&mut cache, "images.example:443".into(), client, deadline, now).unwrap();
+        assert!(cached_asset_client(&cache, "images.example:443", deadline, now).unwrap().is_some());
+        assert!(cached_asset_client(&cache, "images.example:443", expired, now).is_err(), "a cache hit cannot bypass an expired deadline");
+        assert!(asset_deadline_live_at(deadline, now).is_ok());
+        assert!(asset_deadline_live_at(deadline, deadline).is_err());
+    }
+
+    #[tokio::test]
+    async fn pinned_client_pipeline_refuses_expired_literals_hits_and_builds() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let now = tokio::time::Instant::now();
+        let deadline = now + std::time::Duration::from_secs(5);
+        let clients = Mutex::new(HashMap::new());
+        let literal = u("https://8.8.8.8/image.png");
+        assert!(pinned_client_with(&literal, now, &clients, &|| now, &|| panic!("expired literal must not build")).await.is_err());
+        assert!(clients.lock().unwrap().is_empty());
+
+        let expired = AtomicBool::new(false);
+        let clock = || if expired.load(Ordering::SeqCst) { deadline } else { now };
+        let build_barrier = || expired.store(true, Ordering::SeqCst);
+        assert!(pinned_client_with(&literal, deadline, &clients, &clock, &build_barrier).await.is_err());
+        assert!(clients.lock().unwrap().is_empty(), "construction completing after expiry cannot publish");
+
+        pinned_client_with(&literal, deadline, &clients, &|| now, &|| {}).await.unwrap();
+        assert_eq!(clients.lock().unwrap().len(), 1);
+        pinned_client_with(&literal, deadline, &clients, &|| now, &|| panic!("a live cache hit reuses its client")).await.unwrap();
+        assert!(pinned_client_with(&literal, now, &clients, &|| now, &|| panic!("expired hit must not build")).await.is_err());
+        assert_eq!(clients.lock().unwrap().len(), 1, "expired work does not mutate an existing cache");
+    }
+
+    #[test]
+    fn pinned_client_rechecks_expiry_after_cache_lock_wait() {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        let now = tokio::time::Instant::now();
+        let deadline = now + std::time::Duration::from_secs(5);
+        let clients = Arc::new(Mutex::new(HashMap::new()));
+        let held = clients.lock().unwrap();
+        let expired = Arc::new(AtomicBool::new(false));
+        let worker_clients = clients.clone();
+        let worker_expired = expired.clone();
+        let (entered, waiting) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let clock = || {
+                let _ = entered.send(());
+                if worker_expired.load(Ordering::SeqCst) { deadline } else { now }
+            };
+            tauri::async_runtime::block_on(pinned_client_with(&u("https://8.8.8.8/image.png"), deadline, &worker_clients, &clock, &|| panic!("expired lock waiter must not build")))
+        });
+        waiting.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+        expired.store(true, Ordering::SeqCst);
+        drop(held);
+        assert!(worker.join().unwrap().is_err());
+        assert!(clients.lock().unwrap().is_empty());
     }
 
     #[test]

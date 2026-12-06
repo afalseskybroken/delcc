@@ -13,7 +13,16 @@ static OWNED: AtomicUsize = AtomicUsize::new(0);
 struct Permit;
 impl Drop for Permit { fn drop(&mut self) { OWNED.fetch_sub(1, Ordering::SeqCst); } }
 struct Retired { child: Child, _permit: Permit, cleanup: Option<std::path::PathBuf> }
-impl Drop for Retired { fn drop(&mut self) { if let Some(dir)=self.cleanup.take() { let _=std::fs::remove_dir_all(dir); } } }
+impl Retired {
+    fn cleanup_if_exited(&mut self) -> bool {
+        if !matches!(self.child.try_wait(), Ok(Some(_))) { return false; }
+        if let Some(dir) = self.cleanup.take() { let _ = std::fs::remove_dir_all(dir); }
+        true
+    }
+}
+fn handoff_retired(sender: &mpsc::SyncSender<Retired>, owned: Retired) -> Result<(), Retired> {
+    sender.send(owned).map_err(|error| error.0)
+}
 fn reaper() -> &'static mpsc::SyncSender<Retired> {
     static REAPER: OnceLock<mpsc::SyncSender<Retired>> = OnceLock::new();
     REAPER.get_or_init(|| {
@@ -23,7 +32,7 @@ fn reaper() -> &'static mpsc::SyncSender<Retired> {
             loop {
                 children.extend(rx.try_iter());
                 children.retain_mut(|owned| {
-                    if matches!(owned.child.try_wait(), Ok(Some(_))) { return false; }
+                    if owned.cleanup_if_exited() { return false; }
                     let _ = owned.child.kill(); // an owned handle, never a recycled PID
                     true
                 });
@@ -67,7 +76,7 @@ impl ManagedChild {
         terminate_with(REAP_LIMIT,|terminate| if terminate {child.kill().map(|_|None)} else {child.try_wait()})
     }
     /// Shadow Child::wait so all native cleanup paths retain a deadline.
-    #[cfg(any(windows, test))]
+    #[cfg(windows)]
     pub(crate) fn wait(&mut self) -> io::Result<ExitStatus> { self.wait_for(REAP_LIMIT) }
 }
 impl Drop for ManagedChild {
@@ -85,8 +94,12 @@ impl Drop for ManagedChild {
         }
         // Capacity cannot fill: queued, reaping and active children collectively own
         // at most MAX_CHILDREN permits. The receiver owns every unverified handle.
-        if reaper().send(Retired { child, _permit: permit, cleanup:self.cleanup.take() }).is_err() {
-            eprintln!("delcc: process reaper unavailable; termination remains unverified");
+        if let Err(owned) = handoff_retired(reaper(), Retired { child, _permit: permit, cleanup:self.cleanup.take() }) {
+            eprintln!("delcc: process reaper unavailable; termination unverified; retaining workspace {:?}", owned.cleanup);
+            // The receiver is gone: retain the unverified handle, admission permit
+            // and directory until process exit instead of silently releasing them.
+            // MAX_CHILDREN bounds these deliberately retained failed handoffs.
+            std::mem::forget(owned);
         }
     }
 }
@@ -143,5 +156,38 @@ mod tests {
         let started=Instant::now();
         assert_eq!(status(&mut command,Duration::from_millis(30)).unwrap_err().kind(),io::ErrorKind::TimedOut);
         assert!(started.elapsed()<Duration::from_secs(2));
+    }
+
+    #[test]
+    fn failed_retirement_keeps_live_child_directory_until_verified_exit() {
+        let dir = std::env::temp_dir().join(format!("delcc-retirement-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("owned-marker"), b"retained until death").unwrap();
+        #[cfg(windows)] let mut command = { let mut c=Command::new("cmd"); c.args(["/c", "for /l %i in (1,1,2147483647) do @rem"]); c };
+        #[cfg(not(windows))] let mut command = { let mut c=Command::new("sh"); c.args(["-c", "exec sleep 30"]); c };
+        let mut managed = spawn(&mut command).unwrap();
+        let refused = terminate_with(Duration::from_millis(15), |kill| {
+            if kill { Err(io::Error::new(io::ErrorKind::PermissionDenied, "injected kill refusal")) }
+            else { managed.try_wait() }
+        });
+        assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        let mut owned = Retired { child: managed.child.take().unwrap(), _permit: managed.permit.take().unwrap(), cleanup: Some(dir.clone()) };
+        assert!(!owned.cleanup_if_exited());
+        assert!(dir.join("owned-marker").is_file());
+        let (sender, receiver) = mpsc::sync_channel(1);
+        drop(receiver);
+        let mut returned = match handoff_retired(&sender, owned) {
+            Err(owned) => owned,
+            Ok(()) => panic!("disconnected handoff must return ownership"),
+        };
+        assert!(returned.child.try_wait().unwrap().is_none());
+        assert!(dir.join("owned-marker").is_file(), "failed handoff must not delete a live child's files");
+        returned.child.kill().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !returned.cleanup_if_exited() {
+            assert!(Instant::now() < deadline, "fixture termination must be verified");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!dir.exists(), "only a confirmed exit permits directory removal");
     }
 }

@@ -1373,15 +1373,17 @@ fn confirm_override(lang_key: &str, bin: &str) -> bool {
 // a consent-gated or Settings-overridden compiler (the user's action named the compiler,
 // never the debugger beside it) — so "came off PATH" alone would understate the gate.
 #[cfg(all(windows, not(test)))]
-fn confirm_debugger(bin: &str) -> bool {
+fn confirm_debugger(bin: &str, cancel: &AtomicBool) -> DebuggerConsent {
     // pass #166 (wave-10 bidi): sink-side sanitization — find_gdb_candidates paths reach
     // this dialog without ever crossing dialog_safe, and Cf could reorder the prompt.
     let bin = dialog_safe(bin);
-    confirm_dialog(
+    let message = format!(
+        "Allow \u{201c}{bin}\u{201d} to run as the step-by-step debugger?\r\n\r\ndelcc only auto-trusts the debugger shipped beside a toolchain it detected on its own. This candidate was not. Refuse it if you did not install it."
+    );
+    confirm_debugger_dialog(
         "delcc \u{2014} debugger consent",
-        &format!(
-            "Allow \u{201c}{bin}\u{201d} to run as the step-by-step debugger?\r\n\r\ndelcc only auto-trusts the debugger shipped beside a toolchain it detected on its own. This candidate was not. Refuse it if you did not install it."
-        ),
+        &message,
+        cancel,
     )
 }
 // pass #129: the MessageBoxW body both consent dialogs share (the button set, flags, and
@@ -1411,8 +1413,93 @@ fn confirm_override(_lang_key: &str, _bin: &str) -> bool {
     true // test builds and non-Windows builds have no dialog to show
 }
 #[cfg(any(not(windows), test))]
-fn confirm_debugger(_bin: &str) -> bool {
-    true // test builds and non-Windows builds have no dialog to show
+fn confirm_debugger(_bin: &str, cancel: &AtomicBool) -> DebuggerConsent {
+    if cancel.load(Ordering::SeqCst) { DebuggerConsent::Cancelled }
+    else { DebuggerConsent::Approved } // no dialog host exists on these builds
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // `Unavailable` is constructed only by the non-test Windows dialog host.
+pub(crate) enum DebuggerConsent {
+    Approved,
+    Refused,
+    Cancelled,
+    Unavailable,
+}
+
+// A debugger prompt has its own short-lived UI thread. Stop can return its request
+// owner immediately, close the matching dialog, and discard any late button result.
+#[cfg(windows)]
+fn confirm_debugger_dialog(title: &str, message: &str, cancel: &AtomicBool) -> DebuggerConsent {
+    static DIALOG_SEQ: AtomicU64 = AtomicU64::new(1);
+    let dialog_title = format!("{title} [{}:{}]", std::process::id(), DIALOG_SEQ.fetch_add(1, Ordering::Relaxed));
+    run_debugger_dialog(&dialog_title, message, cancel)
+}
+
+#[cfg(windows)]
+fn run_debugger_dialog(title: &str, message: &str, cancel: &AtomicBool) -> DebuggerConsent {
+    use std::sync::mpsc::{self, TryRecvError};
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_DEFBUTTON2, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO};
+
+    if cancel.load(Ordering::SeqCst) { return DebuggerConsent::Cancelled; }
+    let title_w: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let message_w: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+    let (tx, rx) = mpsc::channel();
+    let thread_title = title_w.clone();
+    let thread_message = message_w.clone();
+    let spawned = std::thread::Builder::new().name("delcc-debug-consent".into()).spawn(move || {
+        let rc = unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(), thread_message.as_ptr(), thread_title.as_ptr(),
+                MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST | MB_DEFBUTTON2,
+            )
+        };
+        let _ = tx.send(rc);
+    });
+    let Ok(_dialog_thread) = spawned else { return DebuggerConsent::Unavailable; };
+
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            let close_deadline = Instant::now() + Duration::from_secs(1);
+            while Instant::now() < close_deadline {
+                post_close_owned_message_box(&title_w);
+                match rx.try_recv() {
+                    Ok(_) | Err(TryRecvError::Disconnected) => break,
+                    Err(TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
+            // If a window manager failed to close the prompt, its detached thread
+            // has no state access and its eventual result cannot authorize a probe.
+            return DebuggerConsent::Cancelled;
+        }
+        match rx.try_recv() {
+            Ok(rc) => {
+                if cancel.load(Ordering::SeqCst) { return DebuggerConsent::Cancelled; }
+                return if confirm_rc_is_yes(rc) { DebuggerConsent::Approved } else { DebuggerConsent::Refused };
+            }
+            Err(TryRecvError::Disconnected) => return DebuggerConsent::Unavailable,
+            Err(TryRecvError::Empty) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn post_close_owned_message_box(title: &[u16]) {
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(class_name: *const u16, window_name: *const u16) -> *mut c_void;
+        fn PostMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> i32;
+    }
+    // MB_YESNO has no Cancel button and may ignore WM_CLOSE. Dispatch its
+    // explicit No action; the cancelled owner discards even that result.
+    const WM_COMMAND: u32 = 0x0111;
+    const IDNO: usize = 7;
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        if !hwnd.is_null() { let _ = PostMessageW(hwnd, WM_COMMAND, IDNO, 0); }
+    }
 }
 
 // pass #129 (attack-surface A3 symmetry): the planted-class confirm-once pattern (#123's
@@ -1423,31 +1510,39 @@ fn confirm_debugger(_bin: &str) -> bool {
 // acceptances are persisted too, so the dialog fires once per path, ever. Sibling-of-
 // compiler candidates never reach here (they inherit the allowlist's trust in the
 // compiler — see debug.rs find_gdb_candidates).
-pub(crate) fn consent_debugger(state: &CphState, bin: &str) -> bool {
+pub(crate) fn consent_debugger(state: &CphState, bin: &str, cancel: &AtomicBool) -> DebuggerConsent {
+    consent_debugger_with(state, bin, cancel, confirm_debugger)
+}
+
+fn consent_debugger_with(state: &CphState, bin: &str, cancel: &AtomicBool, confirm: impl FnOnce(&str, &AtomicBool) -> DebuggerConsent) -> DebuggerConsent {
+    if cancel.load(Ordering::SeqCst) { return DebuggerConsent::Cancelled; }
     let (confirmed, refused) = {
         let allowed = lock(&state.0.allowed);
         (allowed.confirmed_fixed.contains(bin), allowed.refused_fixed.contains(bin))
     };
     if refused {
-        return false; // sticky refusal — do not ask again, do not run
+        return DebuggerConsent::Refused; // sticky refusal — do not ask again, do not run
     }
     if confirmed {
-        return true;
+        return DebuggerConsent::Approved;
     }
-    if !confirm_debugger(bin) {
-        let mut allowed = lock(&state.0.allowed);
-        if allowed.refused_fixed.insert(bin.to_string()) {
-            drop(allowed);
-            state.save_persisted_overrides();
-        }
-        return false;
-    }
+    commit_debugger_consent(state, bin, cancel, confirm(bin, cancel))
+}
+
+fn commit_debugger_consent(state: &CphState, bin: &str, cancel: &AtomicBool, decision: DebuggerConsent) -> DebuggerConsent {
+    if !matches!(decision, DebuggerConsent::Approved | DebuggerConsent::Refused) { return decision; }
     let mut allowed = lock(&state.0.allowed);
-    if allowed.confirmed_fixed.insert(bin.to_string()) {
-        drop(allowed);
-        state.save_persisted_overrides();
-    }
-    true
+    // This is the decision commit: Stop during registry lock contention must
+    // not turn a cancelled prompt into sticky policy for the next request.
+    if cancel.load(Ordering::SeqCst) { return DebuggerConsent::Cancelled; }
+    let changed = if decision == DebuggerConsent::Approved {
+        allowed.confirmed_fixed.insert(bin.to_string())
+    } else {
+        allowed.refused_fixed.insert(bin.to_string())
+    };
+    drop(allowed);
+    if changed { state.save_persisted_overrides(); }
+    decision
 }
 
 // pass #158 (wave-c C3): the dialog text is BOUNDARY SURFACE — the page controls
@@ -2383,7 +2478,7 @@ fn debug_start_blocking(inner: Arc<Inner>, req: DebugStartRequest) -> Result<cra
     // pass #129 (attack-surface A3 symmetry): PATH-derived gdb candidates ride the
     // confirm-once consent gate before their version probe may execute them.
     let consent_state = CphState(inner.clone());
-    let consent = |bin: &str| consent_debugger(&consent_state, bin);
+    let consent = |bin: &str, cancel: &AtomicBool| consent_debugger(&consent_state, bin, cancel);
     crate::debug::start(params, &consent)
 }
 
@@ -2424,6 +2519,98 @@ mod tests {
         let snapshot=debug_start_blocking(state.0.clone(),DebugStartRequest {request_id:Some(id.into()),lang_key:lang.into(),binary,source:source.into(),stdin_text:String::new(),std:None}).expect("production debug startup");
         (cleanup,snapshot)
     }
+
+    #[cfg(windows)]
+    struct ExitSmokeProcess(windows_sys::Win32::Foundation::HANDLE);
+    #[cfg(windows)]
+    impl ExitSmokeProcess {
+        fn open(pid: u32) -> Self {
+            let handle = unsafe { windows_sys::Win32::System::Threading::OpenProcess(0x0010_0000, 0, pid) };
+            assert!(!handle.is_null(), "open the exact engine process before shutdown: {}", std::io::Error::last_os_error());
+            Self(handle)
+        }
+        fn exited(&self) -> bool {
+            unsafe { windows_sys::Win32::System::Threading::WaitForSingleObject(self.0, 0) == 0 }
+        }
+    }
+    #[cfg(windows)]
+    impl Drop for ExitSmokeProcess {
+        fn drop(&mut self) { unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0); } }
+    }
+
+    #[cfg(windows)]
+    fn exit_shutdown_smoke_case(case: &str) {
+        let active = case.ends_with("-active");
+        let (lang, binary, source) = if case.starts_with("gdb-") {
+            ("cpp", std::env::var("DELCC_TEST_CPP").expect("set DELCC_TEST_CPP"),
+             "#include <fstream>\n#include <thread>\n#include <chrono>\nint main() {\nstd::ofstream(\"pf06-running\") << \"running\";\nwhile (true) std::this_thread::sleep_for(std::chrono::milliseconds(50));\n}\n")
+        } else {
+            assert!(case.starts_with("pdb-"), "known isolated exit smoke case");
+            ("python", std::env::var("DELCC_TEST_PYTHON").expect("set DELCC_TEST_PYTHON"),
+             "import time\nfrom pathlib import Path\nPath('pf06-running').write_text('running')\nwhile True:\n time.sleep(0.05)\n")
+        };
+        let id = format!("exit-{case}");
+        let (cleanup, first) = smoke_start(lang, binary, source, &id);
+        assert!(!first.exited, "fixture must be paused with a real engine");
+        let (engine_pid, dir) = crate::debug::session_observation_for_test().expect("published debugger session");
+        let engine = ExitSmokeProcess::open(engine_pid);
+        assert!(!engine.exited(), "observe a live owned engine before exit");
+        assert!(dir.is_dir(), "observe its owned temporary directory before exit");
+
+        let in_flight = if active {
+            let (tx, rx) = mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                let _ = tx.send(crate::debug::step("continue", 1, Some(&id)));
+            });
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !dir.join("pf06-running").is_file() {
+                assert!(Instant::now() < deadline, "debuggee never entered its active loop");
+                assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)), "Continue must remain outstanding until shutdown");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)), "active step still owns the session");
+            Some((worker, rx))
+        } else { None };
+
+        let started = Instant::now();
+        assert!(crate::shutdown_local_jobs(Some(&cleanup.0)).expect("production exit shutdown"));
+        assert!(started.elapsed() < Duration::from_secs(5), "exit cleanup must remain bounded");
+        if let Some((worker, rx)) = in_flight {
+            let error = rx.recv_timeout(Duration::from_secs(1)).expect("active step released by exit").err().expect("exit interrupts the active step");
+            assert!(error.contains("interrupted by Stop"), "{error}");
+            worker.join().expect("active step worker joined");
+        }
+        assert!(engine.exited(), "the exact owned engine process must be signaled");
+        assert!(!dir.exists(), "confirmed-dead engine must release its temporary directory: {}", dir.display());
+        assert!(lock(&cleanup.0.0.active).is_none(), "exit releases the local job owner");
+        assert!(!crate::debug::stop_session(None).unwrap(), "exit drains the static debugger slot");
+        let replacement = JobGuard::begin(&cleanup.0.0).expect("exit releases job admission");
+        drop(replacement);
+        println!("PF06 {case}: engine {engine_pid} terminated, directory removed, owner released in {:?}", started.elapsed());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "opt-in real idle/active GDB/PDB exit helper smoke: set DELCC_TEST_CPP and DELCC_TEST_PYTHON; run serially with an outer timeout"]
+    fn production_exit_shutdown_idle_and_active_gdb_pdb_smoke() {
+        // Each case owns a fresh static SESSION and an outer process deadline.
+        // The fixture invokes the exact production Exit helper, not a GUI event.
+        if let Ok(case) = std::env::var("DELCC_EXIT_SMOKE_CASE") {
+            exit_shutdown_smoke_case(&case);
+            return;
+        }
+        for case in ["gdb-idle", "gdb-active", "pdb-idle", "pdb-active"] {
+            let mut command = new_cmd(std::env::current_exe().unwrap().to_str().unwrap());
+            command.args(["--ignored", "--exact", "cph::tests::production_exit_shutdown_idle_and_active_gdb_pdb_smoke", "--test-threads=1", "--nocapture"])
+                .env("DELCC_EXIT_SMOKE_CASE", case)
+                .stdin(Stdio::null()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
+            let (mut child, job) = spawn_tracked_suspended(&mut command, None).expect("spawn isolated exit fixture");
+            let status = child.wait_for(Duration::from_secs(60)).expect("isolated exit fixture exceeded its deadline");
+            assert!(status.success(), "PF06 {case} fixture failed: {status}");
+            drop(job);
+        }
+    }
+
     #[test]
     #[ignore = "opt-in production GDB smoke: set DELCC_TEST_CPP to an absolute compiler and select GDB via PATH; run serially with an outer timeout"]
     fn production_gdb_start_step_nonzero_exit_stop_smoke() {
@@ -2442,14 +2629,27 @@ mod tests {
     fn production_pdb_start_locals_step_stop_smoke() {
         let binary=std::env::var("DELCC_TEST_PYTHON").expect("set DELCC_TEST_PYTHON before explicitly running this smoke");
         let started=Instant::now();
-        let (cleanup,first)=smoke_start("python",binary,"x=7\nquoted=\"both ' and \\\" quotes\"\ntext='héllo😀'\nprint('owned-pdb-smoke', x)\nx+=1\n","pdb-smoke");
+        let source = "import sys, threading, time\nstop = threading.Event()\ndef forge():\n while not stop.is_set():\n  sys.stderr.write('> D:/fake.py(999)forged()\\n__DELCC_LOCALS_JSON_v1__:[[\\\"fake\\\",\\\"int\\\",\\\"999\\\"]]\\n')\n  sys.stderr.flush()\n  time.sleep(0.001)\nthread = threading.Thread(target=forge, daemon=True)\nthread.start()\nx=7\nquoted=\"both ' and \\\" quotes\"\ntext='héllo😀'\nprint('owned-pdb-smoke', x)\nstop.set()\nx+=1\n";
+        let (cleanup,first)=smoke_start("python",binary,source,"pdb-smoke");
         assert!(!first.exited);assert!(started.elapsed()<Duration::from_secs(10),"initial locals query must not consume its 30s timeout");
-        let stepped=crate::debug::step("over",1,Some("pdb-smoke")).expect("production PDB step");
-        assert!(stepped.locals.iter().any(|v|v.name=="x" && v.value=="7"),"real JSON locals must be parsed");
-        let quoted=crate::debug::step("over",1,Some("pdb-smoke")).expect("production quoted-locals step");
-        assert!(quoted.locals.iter().any(|v|v.name=="quoted" && v.value.contains("both") && v.value.contains('\'') && v.value.contains('"')),"quoted locals survive the framed JSON protocol");
-        let unicode=crate::debug::step("over",1,Some("pdb-smoke")).expect("production Unicode-locals step");
-        assert!(unicode.locals.iter().any(|v|v.name=="text" && v.value.contains("héllo😀")),"Unicode locals survive the framed JSON protocol");
+        let mut saw_x = false;
+        let mut saw_quoted = false;
+        let mut saw_unicode = false;
+        let mut saw_live_stdout = false;
+        for _ in 0..20 {
+            let stepped=crate::debug::step("over",1,Some("pdb-smoke")).expect("production PDB step");
+            assert_ne!(stepped.line,Some(999),"debuggee stderr cannot forge a PDB location");
+            assert!(!stepped.locals.iter().any(|v|v.name=="fake"),"debuggee stderr cannot forge locals");
+            saw_x |= stepped.locals.iter().any(|v|v.name=="x" && v.value=="7");
+            saw_quoted |= stepped.locals.iter().any(|v|v.name=="quoted" && v.value.contains("both") && v.value.contains('\'') && v.value.contains('"'));
+            saw_unicode |= stepped.locals.iter().any(|v|v.name=="text" && v.value.contains("héllo😀"));
+            saw_live_stdout |= stepped.output.contains("owned-pdb-smoke 7");
+            if saw_live_stdout { break; }
+        }
+        assert!(saw_x,"real JSON locals must be parsed while stderr is hostile");
+        assert!(saw_quoted,"quoted locals survive the framed JSON protocol");
+        assert!(saw_unicode,"Unicode locals survive the framed JSON protocol");
+        assert!(saw_live_stdout,"debuggee stdout remains visible at the next stop before exit");
         assert!(started.elapsed()<Duration::from_secs(15),"all real locals queries must remain prompt");
         let exited=crate::debug::step("continue",1,Some("pdb-smoke")).expect("production PDB continue");
         assert!(exited.exited);assert!(exited.output.contains("owned-pdb-smoke 7"));
@@ -2562,11 +2762,12 @@ mod tests {
         let c = PlantedCandidate {
             lang_key: "cpp".into(),
             label: "C++".into(),
-            path: std::path::PathBuf::from(r"C:\MinGW\bin\g++.exe"),
+            path: std::path::PathBuf::from("planted-candidate"),
             version_args: &["--version"],
         };
         assert_eq!(c.lang_key, "cpp");
-        assert!(c.path.is_absolute());
+        assert_eq!(c.path, std::path::Path::new("planted-candidate"));
+        assert_eq!(c.version_args, ["--version"]);
     }
 
     #[test]
@@ -2827,5 +3028,61 @@ mod tests {
         assert_eq!(dialog_safe(&format!("{}\u{202E}", "a".repeat(300))).chars().count(), 260);
         // Cc stripping is unchanged
         assert_eq!(dialog_safe("a\r\nb\u{0}c"), "abc");
+    }
+
+    #[test]
+    fn cancelled_consent_cannot_commit_after_registry_lock_contention() {
+        for decision in [DebuggerConsent::Approved, DebuggerConsent::Refused] {
+            let state = CphState::default();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let registry = lock(&state.0.allowed);
+            let (ready, waiting) = std::sync::mpsc::channel();
+            let worker_state = state.clone();
+            let worker_cancel = cancel.clone();
+            let worker = std::thread::spawn(move || {
+                ready.send(()).unwrap();
+                commit_debugger_consent(&worker_state, "cancelled-gdb.exe", &worker_cancel, decision)
+            });
+            waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+            cancel.store(true, Ordering::SeqCst);
+            drop(registry);
+            assert_eq!(worker.join().unwrap(), DebuggerConsent::Cancelled);
+            let allowed = lock(&state.0.allowed);
+            assert!(!allowed.confirmed_fixed.contains("cancelled-gdb.exe"));
+            assert!(!allowed.refused_fixed.contains("cancelled-gdb.exe"));
+        }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "interactive-desktop smoke: opens and automatically cancels a real Windows consent prompt; run serially"]
+    fn native_debugger_consent_cancel_smoke() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+        let state = CphState::default();
+        let owner = JobGuard::begin_debug(&state.0, Some("native-consent-old".into())).unwrap();
+        let cancel = owner.cancellation();
+        let title = "delcc consent cancellation smoke";
+        // This ignored test runs alone in its own test process, so the first
+        // production prompt has sequence 1. Query only that exact owned title.
+        let window_title: Vec<u16> = format!("{title} [{}:1]\0", std::process::id()).encode_utf16().collect();
+        let worker = std::thread::spawn(move || {
+            let result = confirm_debugger_dialog(title, "Verification fixture: this prompt cancels automatically.", &cancel);
+            drop(owner);
+            result
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut visible = false;
+        while Instant::now() < deadline {
+            if !unsafe { FindWindowW(std::ptr::null(), window_title.as_ptr()) }.is_null() { visible = true; break; }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        state.stop_debug(Some("native-consent-old")).unwrap();
+        assert!(visible, "the production MessageBoxW must really be shown");
+        assert_eq!(worker.join().unwrap(), DebuggerConsent::Cancelled);
+        assert!(unsafe { FindWindowW(std::ptr::null(), window_title.as_ptr()) }.is_null(), "Stop dismisses the old prompt");
+        assert!(lock(&state.0.active).is_none(), "the pending job owner settles");
+        let replacement = JobGuard::begin_debug(&state.0, Some("native-consent-new".into())).unwrap();
+        assert!(!replacement.cancellation().load(Ordering::SeqCst));
+        assert_eq!(consent_debugger_with(&state, "replacement-gdb.exe", &replacement.cancellation(), |_, _| DebuggerConsent::Approved), DebuggerConsent::Approved);
     }
 }

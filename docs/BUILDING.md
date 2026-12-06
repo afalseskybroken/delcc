@@ -134,6 +134,32 @@ needing a real g++/python fail here. The stop-semantics suite is immune
 (rustc-built fixture). A red result is not a code regression until you have
 ruled out the box.
 
+## Opt-in native debugger verification
+
+The default Rust suite leaves real toolchain and interactive-desktop smokes
+ignored. On Windows, select installed tools by absolute path, put the matching
+GDB on PATH, and run serially with an outer timeout (for example, a three-minute
+CI step). Do not interpret the default ignored count as runtime evidence:
+
+```powershell
+$env:DELCC_TEST_CPP = 'C:\path\to\g++.exe'
+$env:DELCC_TEST_PYTHON = 'C:\path\to\python.exe'
+# From src-tauri, with DELCC_LAYOUT=tmath and a valid frontend dist:
+cargo test --locked cph::tests::production_ -- --ignored --test-threads=1
+cargo test --locked production_pdb_locals_wire_boundaries_smoke -- --ignored --test-threads=1
+cargo test --locked native_debugger_consent_cancel_smoke -- --ignored --test-threads=1
+```
+
+The first command includes isolated idle/active GDB/PDB shutdown fixtures. They
+exercise the same helper called by application Exit, observing process death,
+directory cleanup and ownership release; they do not deliver a GUI exit event.
+The final command briefly displays and automatically dismisses an owned Windows
+consent prompt. Run it on an interactive desktop. Producer regressions are also
+available from the repo root with Python 3.12+:
+`python tools/audit-pdb-repros-2026-12-02.py`. CI runs that producer suite and
+the Rust producer/consumer smoke on Windows and Linux; hosted success must be
+checked separately from local Windows results.
+
 ## Release ritual
 
 1. Pass entry in `todo.md` (what / why / gates / hashes).
@@ -153,7 +179,8 @@ ruled out the box.
 
 CI declares Windows default build/test/clippy, no-default checks and independent
 custom-protocol, fonts-enum, job-mem-cap and secure-store feature checks. Linux
-build-only installs explicit Tauri desktop prerequisites and builds --locked.
-These are future runner checks: editing CI on Windows does not prove Linux
-execution or Unix runner/sandbox behavior. See RELEASE-VERIFICATION.md for the
-manual unsigned evidence job.
+installs explicit Tauri desktop prerequisites and runs locked build, unit tests
+and all-target Clippy. A successful hosted run proves those commands for that run;
+editing CI on Windows does not establish Linux execution or broader Unix sandbox
+behavior. See
+RELEASE-VERIFICATION.md for the manual unsigned evidence job.

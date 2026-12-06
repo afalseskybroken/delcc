@@ -130,6 +130,29 @@ cần g++/python thật sẽ đỏ ở đây. Bộ stop-semantics miễn nhiễm
 rustc). Kết quả đỏ chưa phải là regression của code cho đến khi bạn loại trừ
 yếu tố máy.
 
+## Kiểm tra debugger native opt-in
+
+Suite Rust mặc định bỏ qua smoke cần toolchain thật hoặc desktop tương tác.
+Trên Windows, chọn compiler và Python bằng đường dẫn tuyệt đối, đặt GDB tương
+ứng vào PATH rồi chạy tuần tự với timeout ngoài (ví dụ step CI ba phút):
+
+```powershell
+$env:DELCC_TEST_CPP = 'C:\path\to\g++.exe'
+$env:DELCC_TEST_PYTHON = 'C:\path\to\python.exe'
+# Từ src-tauri, với DELCC_LAYOUT=tmath và frontend dist hợp lệ:
+cargo test --locked cph::tests::production_ -- --ignored --test-threads=1
+cargo test --locked production_pdb_locals_wire_boundaries_smoke -- --ignored --test-threads=1
+cargo test --locked native_debugger_consent_cancel_smoke -- --ignored --test-threads=1
+```
+
+Lệnh đầu gồm fixture GDB/PDB idle/active trong process riêng, gọi cùng helper
+với app Exit và kiểm process chết, dọn thư mục, giải phóng owner; không phát
+GUI exit event thật. Lệnh cuối hiện ngắn rồi tự đóng hộp consent Windows của
+fixture; cần desktop tương tác. Từ root repo, chạy producer regression bằng
+Python 3.12+: `python tools/audit-pdb-repros-2026-12-02.py`. CI chạy suite
+producer và smoke Rust producer/consumer trên Windows/Linux; kết quả Windows
+local không thay thế lần chạy hosted.
+
 ## Nghi thức phát hành
 
 1. Pass entry vào `todo.md` (what / why / gates / hashes).
@@ -146,7 +169,9 @@ yếu tố máy.
 ## CI theo target và feature
 
 CI khai báo Windows default build/test/clippy, check không default và từng feature
-custom-protocol, fonts-enum, job-mem-cap, secure-store độc lập. Linux build-only
-cài prerequisite desktop Tauri rõ trong workflow rồi build --locked. Đây là check
-tương lai: sửa workflow ở Windows local không chứng minh Linux chạy được hay
-sandbox/runner Unix đúng. Xem RELEASE-VERIFICATION.vi.md cho job chứng cứ unsigned.
+custom-protocol, fonts-enum, job-mem-cap, secure-store độc lập. Linux cài prerequisite
+desktop Tauri rõ trong workflow rồi chạy build, unit test và Clippy all-targets
+đều có khóa. Lần chạy hosted thành công chứng minh các lệnh đó trong lần chạy ấy;
+sửa workflow trên Windows local không chứng minh Linux chạy được hay sandbox Unix
+ở phạm vi rộng hơn đúng. Xem
+RELEASE-VERIFICATION.vi.md cho job chứng cứ unsigned.

@@ -164,6 +164,30 @@ vẫn có thể dùng mạng của host; restricted Run token không phải fire
   `%SystemRoot%\System32` (chỉ dùng tên trần khi không lấy được biến môi trường),
   nên một `taskkill.exe` đặt cạnh app không thể che khuất nó (#154)
 
+## Luồng điều khiển Python và giới hạn locals (cập nhật 2026-12-06)
+
+delcc tạo wrapper trong thư mục temp của phiên để chạy bản nháp dưới `pdb`.
+Stdin của chương trình là file test (`input()` không đọc pipe lệnh), còn stdout
+ghi thẳng vào file output của phiên. Frame stop/locals của PDB dùng pipe stdout
+của tiến trình con (`sys.__stdout__`); stderr thông thường của chương trình được
+đọc riêng vào đuôi chẩn đoán có giới hạn. Nonce riêng mỗi phiên phân biệt frame
+cũ hoặc vô tình trùng. Code cùng process Python có thể đọc trạng thái wrapper
+và handle, nên marker này không tạo sandbox. Bộ lệnh cố định là n/s/r/c và một
+truy vấn locals mỗi lần dừng; không chuyển tiếp lệnh tùy ý. Binary được chạy là
+Python đã qua allowlist.
+
+**Policy PF07 là từ chối toàn bộ reply có giới hạn.** Producer chọn tối đa 200
+locals và cắt `repr` của mỗi giá trị ở 2.000 ký tự trước khi mã hóa JSON. Đây là
+giới hạn hàng/ký tự: escape JSON và tên biến/kiểu chưa bị chặn có thể vượt wire
+budget. Reader giữ tối đa 256 KiB của mỗi dòng protocol vật lý, kể cả prompt
+PDB, rồi đọc bỏ phần dư. Frame locals thiếu, sai JSON hoặc quá lớn làm cả truy
+vấn trả lỗi; không công bố snapshot một phần như thành công. Reply hợp lệ,
+đầy đủ còn chịu giới hạn riêng 200 hàng và 64 KiB để hiển thị; bỏ hàng sẽ đặt
+`locals_truncated`. Regression producer
+(`tools/audit-pdb-repros-2026-12-02.py`) chạy wrapper/lệnh hiện tại với fixture
+do kiểm thử sở hữu và báo biên byte thực tế. Chỉ script này pass chưa xác nhận
+Rust consumer hoặc toàn bộ ứng dụng đã hoàn tất.
+
 ## Giấy phép font của Sketch (pass #170)
 
 Năm bộ font đi kèm tab Vẽ nháp qua @excalidraw/excalidraw (Excalifont, Nunito,

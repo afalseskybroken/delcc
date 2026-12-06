@@ -4,6 +4,26 @@ Bản EN và toàn bộ các wave lịch sử: [AUDITS.md](AUDITS.md). Một k�
 cũ chỉ có phạm vi phương pháp, fixture và ngày quan sát của nó; không chứng minh
 source hiện tại hay binary cũ không có lỗi. Các correction được giữ công khai.
 
+## Kiểm tra PF04 và PF06–08 local — 2026-12-06
+
+[Test trước, tự review sau](PF04-PF06-08-VERIFICATION-2026-12-06.vi.md)
+([English](PF04-PF06-08-VERIFICATION-2026-12-06.md)) đóng bốn finding trong phạm
+vi local, gồm race lưu consent sau Stop và lỗi xóa thư mục khi reaper handoff
+thất bại được phát hiện lúc kiểm tra. Native test, hộp consent Windows thật,
+GDB/PDB idle/active shutdown, biên wire Python/Rust và deadline barrier đều đạt.
+Proof version tối thiểu, Linux hosted và GUI exit event vẫn ghi giới hạn riêng.
+Các trạng thái mở bên dưới thuộc snapshot lịch sử theo ngày.
+
+## Follow-up PR #1 cục bộ — 2026-12-04
+
+[Phân xử khẳng định và ghi nhận sửa lỗi](PR1-FOLLOWUP-ADJUDICATION-2026-12-04.vi.md)
+([English](PR1-FOLLOWUP-ADJUDICATION-2026-12-04.md)) đối chiếu follow-up
+Claude Sonnet 5.5 cục bộ tại `f341349`. Ghi nhận diff Git chính xác, bằng chứng
+source cho PDB/MI/Linux, số liệu scratch chỉ được review báo cáo, ba sửa đổi
+phạm vi hẹp và check local. Tách PDB stderr khỏi control pipe không sandbox
+được code chạy cùng process. PF04, PF06–PF08, R3a/R3d và nhánh proof release
+vẫn mở.
+
 ## Audit residual sau sửa ngày 2026-12-02 (chưa phát hành)
 
 [Audit sau sửa](POST-FIX-AUDIT-2026-12-02.vi.md)

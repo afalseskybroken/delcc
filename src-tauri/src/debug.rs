@@ -68,6 +68,10 @@ struct MiParser<'a> {
     _src: &'a str,
 }
 
+// MI records arrive from a child debugger, so cap nesting before building MiVal.
+// The same bound also caps recursive destruction of the resulting owned tree.
+const MI_MAX_DEPTH: usize = 32;
+
 impl<'a> MiParser<'a> {
     fn new(src: &'a str) -> Self {
         MiParser { chars: src.chars().collect(), pos: 0, _src: src }
@@ -75,11 +79,14 @@ impl<'a> MiParser<'a> {
     fn peek(&self) -> Option<char> {
         self.chars.get(self.pos).copied()
     }
-    fn value(&mut self) -> Option<MiVal> {
+    fn value(&mut self, depth: usize) -> Option<MiVal> {
+        if depth > MI_MAX_DEPTH {
+            return None;
+        }
         match self.peek()? {
             '"' => self.string().map(MiVal::Str),
-            '{' => self.tuple(),
-            '[' => self.list(),
+            '{' => self.tuple(depth),
+            '[' => self.list(depth),
             _ => None,
         }
     }
@@ -122,7 +129,7 @@ impl<'a> MiParser<'a> {
         }
         Some(self.chars[start..self.pos].iter().collect())
     }
-    fn tuple(&mut self) -> Option<MiVal> {
+    fn tuple(&mut self, depth: usize) -> Option<MiVal> {
         if self.peek()? != '{' {
             return None;
         }
@@ -138,7 +145,7 @@ impl<'a> MiParser<'a> {
                 return None;
             }
             self.pos += 1;
-            let val = self.value()?;
+            let val = self.value(depth + 1)?;
             pairs.push((key, val));
             match self.peek()? {
                 ',' => {
@@ -152,7 +159,7 @@ impl<'a> MiParser<'a> {
             }
         }
     }
-    fn list(&mut self) -> Option<MiVal> {
+    fn list(&mut self, depth: usize) -> Option<MiVal> {
         if self.peek()? != '[' {
             return None;
         }
@@ -163,7 +170,7 @@ impl<'a> MiParser<'a> {
             return Some(MiVal::Lst(items));
         }
         loop {
-            items.push(self.value()?);
+            items.push(self.value(depth + 1)?);
             match self.peek()? {
                 ',' => {
                     self.pos += 1;
@@ -183,7 +190,7 @@ impl<'a> MiParser<'a> {
 pub fn parse_mi(src: &str) -> Option<MiVal> {
     let mut p = MiParser::new(src);
     let first = match p.peek() {
-        Some('{') | Some('[') | Some('"') => p.value()?,
+        Some('{') | Some('[') | Some('"') => p.value(0)?,
         _ => {
             let mut pairs: Vec<(String, MiVal)> = Vec::new();
             loop {
@@ -192,7 +199,7 @@ pub fn parse_mi(src: &str) -> Option<MiVal> {
                     return None;
                 }
                 p.pos += 1;
-                let val = p.value()?;
+                let val = p.value(0)?;
                 pairs.push((key, val));
                 if p.peek() == Some(',') {
                     p.pos += 1;
@@ -264,21 +271,32 @@ fn find_gdb_candidates(compiler: &str) -> Vec<(PathBuf, bool)> {
 /// version probe — probing is an execution. The probe itself runs deadlined and capped
 /// (pass #142, wave-8 W8-07). Returns (path, version string) or an honest error naming
 /// what was probed and what was refused.
-pub fn find_gdb(compiler: &str, compiler_trusted: bool, consent: &dyn Fn(&str) -> bool) -> Result<(PathBuf, String), String> {
-    find_gdb_from_candidates(find_gdb_candidates(compiler),compiler_trusted,consent,&|path|crate::cph::probe_with_limit(path,&["--version"],crate::cph::PROBE_TIMEOUT,crate::cph::PROBE_CAP))
+pub(crate) fn find_gdb(compiler: &str, compiler_trusted: bool, cancel: &std::sync::atomic::AtomicBool, consent: &dyn Fn(&str, &std::sync::atomic::AtomicBool) -> crate::cph::DebuggerConsent) -> Result<(PathBuf, String), String> {
+    find_gdb_from_candidates(find_gdb_candidates(compiler),compiler_trusted,cancel,consent,&|path|crate::cph::probe_with_limit(path,&["--version"],crate::cph::PROBE_TIMEOUT,crate::cph::PROBE_CAP))
 }
-fn find_gdb_from_candidates(candidates:Vec<(PathBuf,bool)>,compiler_trusted:bool,consent:&dyn Fn(&str)->bool,probe:&dyn Fn(&str)->Option<(bool,String)>)->Result<(PathBuf,String),String> {
+fn find_gdb_from_candidates(candidates:Vec<(PathBuf,bool)>,compiler_trusted:bool,cancel:&std::sync::atomic::AtomicBool,consent:&dyn Fn(&str, &std::sync::atomic::AtomicBool)->crate::cph::DebuggerConsent,probe:&dyn Fn(&str)->Option<(bool,String)>)->Result<(PathBuf,String),String> {
     let mut probed: Vec<String> = Vec::new();
     for (cand, sibling) in candidates {
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) { return Err("debug start was cancelled".into()); }
         if !cand.is_file() {
             continue;
         }
         let path_str = cand.to_string_lossy().to_string();
         let trusted = sibling && compiler_trusted;
-        if !trusted && !consent(&path_str) {
-            probed.push(format!("{path_str} (refused by the user)"));
-            continue;
+        if !trusted {
+            let decision = consent(&path_str, cancel);
+            if cancel.load(std::sync::atomic::Ordering::SeqCst) { return Err("debug start was cancelled".into()); }
+            match decision {
+                crate::cph::DebuggerConsent::Approved => {}
+                crate::cph::DebuggerConsent::Refused => {
+                    probed.push(format!("{path_str} (refused by the user)"));
+                    continue;
+                }
+                crate::cph::DebuggerConsent::Cancelled => return Err("debug start was cancelled".into()),
+                crate::cph::DebuggerConsent::Unavailable => return Err("debugger consent dialog could not be opened".into()),
+            }
         }
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) { return Err("debug start was cancelled".into()); }
         // pass #142 (wave-8 W8-07): the probe rides the shared deadline+cap runner — a
         // hung gdb can no longer pin the debug start, a flooding one cannot balloon
         // memory. Success required (probe_one's doctrine — #141).
@@ -286,6 +304,7 @@ fn find_gdb_from_candidates(candidates:Vec<(PathBuf,bool)>,compiler_trusted:bool
             probed.push(format!("{path_str} (spawn failed)"));
             continue;
         };
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) { return Err("debug start was cancelled".into()); }
         if !ok {
             probed.push(format!("{} (probe exited nonzero)", cand.display()));
             continue;
@@ -511,6 +530,15 @@ enum Engine {
 
 static SESSION: Mutex<Option<Engine>> = Mutex::new(None);
 
+#[cfg(all(test, windows))]
+pub(crate) fn session_observation_for_test() -> Option<(u32, PathBuf)> {
+    let slot = SESSION.lock().unwrap();
+    slot.as_ref().map(|engine| match engine {
+        Engine::Gdb(s) => (s.child.id(), s.out_path.parent().unwrap().to_path_buf()),
+        Engine::Pdb(s) => (s.child.id(), s.out_path.parent().unwrap().to_path_buf()),
+    })
+}
+
 const RECV_SLICE: Duration = Duration::from_millis(100);
 
 enum RecvOutcome<T> {
@@ -718,7 +746,7 @@ impl Session {
         }
         let mut s = decode_output(&bytes, truncated);
         if truncated {
-            s.push_str("\n…(output so far, truncated)");
+            s.push_str(OUTPUT_TRUNCATION_MARK);
         }
         (s, truncated)
     }
@@ -840,7 +868,7 @@ pub struct StartParams {
     pub job: Option<crate::cph::job::Job>,
 }
 
-pub fn start(params: StartParams, consent: &dyn Fn(&str) -> bool) -> Result<DebugSnapshot, String> {
+pub(crate) fn start(params: StartParams, consent: &dyn Fn(&str, &std::sync::atomic::AtomicBool) -> crate::cph::DebuggerConsent) -> Result<DebugSnapshot, String> {
     // pass #124: engine dispatch — python rides pdb (its own lane below); the compiled
     // family rides gdb with per-language entry symbols. The consent gate (A3 symmetry,
     // pass #129; provenance-aware since #142) only concerns the gdb lane's debugger
@@ -851,16 +879,20 @@ pub fn start(params: StartParams, consent: &dyn Fn(&str) -> bool) -> Result<Debu
     start_gdb(params, consent)
 }
 
-fn start_gdb(params: StartParams, consent: &dyn Fn(&str) -> bool) -> Result<DebugSnapshot, String> {
+fn start_gdb(params: StartParams, consent: &dyn Fn(&str, &std::sync::atomic::AtomicBool) -> crate::cph::DebuggerConsent) -> Result<DebugSnapshot, String> {
     let cancel=params.guard.cancellation();
     if cancel.load(std::sync::atomic::Ordering::SeqCst) { let _=std::fs::remove_dir_all(&params.dir);return Err("debug start was cancelled".into()); }
-    let (gdb_path, ver) = match find_gdb(&params.compiler_binary, params.compiler_trusted, consent) {
+    let (gdb_path, ver) = match find_gdb(&params.compiler_binary, params.compiler_trusted, &cancel, consent) {
         Ok(gv) => gv,
         // F3b (the Gemini audit): the find failure after stop_session leaked
         // params.dir (the compiled artifacts in %TEMP%) — clean it up like every
         // other failure path.
         Err(e) => { let _ = std::fs::remove_dir_all(&params.dir); return Err(e); }
     };
+    if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+        let _ = std::fs::remove_dir_all(&params.dir);
+        return Err("debug start was cancelled".into());
+    }
     let dir = params.dir.clone();
     let in_path = dir.join("stdin.txt");
     let out_path = dir.join("stdout.txt");
@@ -1040,20 +1072,22 @@ pub fn step(kind: &str, steps: u32, request:Option<&str>) -> Result<DebugSnapsho
 }
 
 // ---------- pass #124: the python lane (pdb) ----------
-// A generated wrapper runs the draft under pdb with THREE separated streams: the
-// debuggee's stdin is swapped to the case file (input() reads the case, never our
-// command pipe), the program's stdout goes to the session output file, and pdb's own
-// protocol stream (prompts, location lines, `p` results) rides stderr, which the
-// reader parses Rust-side — no raw passthrough, the same fixed-command promise the
-// gdb lane has (n/s/r/c plus one locals query per stop). set_step parks on the
-// draft's first EXECUTABLE line, which is exactly the session's first snapshot.
+// A generated wrapper runs the draft under pdb with separate control, output,
+// and diagnostic streams: stdin is the case file, process stdout is the PDB
+// control pipe, sys.stdout is the session output file, and stderr is a bounded
+// diagnostic tail. Debuggee stderr cannot forge a PDB stop/locals frame. Locals
+// carry random per-session markers to reduce accidental/stale collisions; the
+// executed code can inspect process handles and wrapper state, so none of this
+// isolates hostile same-process Python.
 
 pub struct PdbSession {
     child: Child,
     stdin: Option<ChildStdin>,
-    rx: BoundedRecv<String>,
+    rx: BoundedRecv<String>, // PDB control stdout; debuggee stderr is drained separately
     out_path: PathBuf,
-    stderr_tail: std::collections::VecDeque<String>, // debuggee stderr (tracebacks…) — display, capped
+    stderr_tail: std::sync::Arc<Mutex<VecDeque<String>>>, // drained continuously, display-capped
+    protocol_tail: VecDeque<String>,
+    locals_nonce: String,
     overflow: std::sync::Arc<std::sync::atomic::AtomicBool>,
     watcher_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1078,8 +1112,8 @@ impl Drop for PdbSession { fn drop(&mut self) { if let Err(e)=self.shutdown() { 
 
 /// The wrapper: JSON string literals are valid Python string literals for every escape
 /// we emit, so paths ride without quoting hazards. `Pdb(stdin=sys.__stdin__)` is the
-/// load-bearing line — sys.stdin was already swapped to the case file, and the COMMAND
-/// pipe must stay the original process stdin.
+/// command pipe; the case file remains sys.stdin, while sys.stdout writes through to
+/// the output file without buffering.
 /// pass #126 (He, live: "the wrapper exited before the first stop" on a valid draft):
 /// the old script called the PRIVATE `Pdb._runscript`, which does not exist in the
 /// 3.12.6/3.14.3 Windows builds at all (reproduced live — AttributeError on both).
@@ -1087,18 +1121,19 @@ impl Drop for PdbSession { fn drop(&mut self) { if let Err(e)=self.shutdown() { 
 /// EXECUTABLE line (comments/shebangs included in the file don't matter), and
 /// `Pdb.run(code, main-globals)` executes the draft with __name__ == "__main__".
 /// Verified live on 3.12.6 and 3.14.3: initial stop line 1 → n → line 2 → c → output.
-fn pdb_wrapper_script(source: &Path, stdin_file: &Path) -> String {
+fn pdb_wrapper_script(source: &Path, stdin_file: &Path, stdout_file: &Path, nonce: &str) -> String {
     let src = serde_json::to_string(&source.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| "\"\"".into());
     let inp = serde_json::to_string(&stdin_file.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| "\"\"".into());
+    let out = serde_json::to_string(&stdout_file.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| "\"\"".into());
+    let stop = serde_json::to_string(&pdb_stop_marker(nonce)).unwrap_or_else(|_| "\"\"".into());
     format!(
-        "import sys, pdb\n_t = {src}\nsys.argv = [_t]\nsys.stdin = open({inp}, \"r\", encoding=\"utf-8\", errors=\"replace\")\n_d = pdb.Pdb(stdin=sys.__stdin__, stdout=sys.stderr)\n_d.reset()\n_d.set_step()\n_g = {{\"__name__\": \"__main__\", \"__file__\": _t, \"__builtins__\": __builtins__}}\n_d.run(compile(open(_t, \"rb\").read(), _t, \"exec\"), _g)\n"
+        "import sys, pdb, io\n_t = {src}\nsys.argv = [_t]\nsys.stdin = open({inp}, \"r\", encoding=\"utf-8\", errors=\"replace\")\n_out_raw = open({out}, \"wb\", buffering=0)\nsys.stdout = io.TextIOWrapper(_out_raw, encoding=\"utf-8\", errors=\"replace\", write_through=True)\nclass _DelccPdb(pdb.Pdb):\n def print_stack_entry(self, frame_lineno, prompt_prefix='\\n-> '):\n  frame, lineno = frame_lineno\n  if frame is not self.curframe: return\n  function = frame.f_code.co_name or '<lambda>'\n  record = {stop} + '> (' + str(lineno) + ')' + function + '()\\n'\n  sys.__stdout__.write(record)\n  sys.__stdout__.flush()\n_d = _DelccPdb(stdin=sys.__stdin__, stdout=sys.__stdout__)\n_d.reset()\n_d.set_step()\n_g = {{\"__name__\": \"__main__\", \"__file__\": _t, \"__builtins__\": __builtins__}}\n_d.run(compile(open(_t, \"rb\").read(), _t, \"exec\"), _g)\n"
     )
 }
 
-/// `> <path>(<line>)<func>()` — with the pdb prompt possibly still sitting at the head
-/// of the line (it prints without a newline, so the reader only sees it once the NEXT
-/// line completes). The path may contain parens itself; the function's trailing ()
-/// strips first, which anchors the (line) scan at the right paren.
+/// Parses pdb's ordinary location text. The authenticated control frame uses a
+/// pathless `> (<line>)<func>()` body; frame boundaries and nonce are checked by
+/// `parse_pdb_stop_frame` before this parser sees it.
 pub fn parse_pdb_location(line: &str) -> Option<(u32, Option<String>)> {
     let rest = line.trim_start_matches("(Pdb) ").trim().strip_prefix("> ")?;
     let body = rest.strip_suffix("()")?;
@@ -1114,14 +1149,14 @@ pub fn parse_pdb_location(line: &str) -> Option<(u32, Option<String>)> {
 }
 
 fn spawn_line_reader(
-    child_stderr: std::process::ChildStderr,
+    child_stdout: std::process::ChildStdout,
     tx: mpsc::Sender<String>,
     pending: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) {
     use std::sync::atomic::Ordering;
     std::thread::spawn(move || {
-        let mut reader = BufReader::new(child_stderr);
+        let mut reader = BufReader::new(child_stdout);
         // pass #142 (W8-09): byte-capped lines + consumer backpressure — a python
         // draft flooding ITS stderr can no longer balloon the reader or the channel.
         while let Ok(Some(line)) = read_line_capped(&mut reader, LINE_CAP) {
@@ -1139,36 +1174,79 @@ fn spawn_line_reader(
 
 const PDB_TAIL_LINES: usize = 60;
 const PDB_TAIL_BYTES: usize = 32 * 1024;
-const PDB_LOCALS_REPLY: &str = "__DELCC_LOCALS_JSON_v1__:";
-const PDB_LOCALS_ERROR: &str = "__DELCC_LOCALS_ERROR_v1__:";
+const PDB_LINE_TRUNCATED: &str = " [line truncated]";
+const OUTPUT_TRUNCATION_MARK: &str = "\n…(output so far, truncated)";
+fn pdb_locals_reply_marker(nonce: &str) -> String { format!("__DELCC_LOCALS_JSON_v1_{nonce}__:") }
+fn pdb_locals_error_marker(nonce: &str) -> String { format!("__DELCC_LOCALS_ERROR_v1_{nonce}__:") }
+fn pdb_stop_marker(nonce: &str) -> String { format!("__DELCC_STOP_v1_{nonce}__") }
+fn parse_pdb_stop_frame(line: &str, nonce: &str) -> Option<(u32, Option<String>)> {
+    let line = line.trim_start_matches("(Pdb) ").trim();
+    let line = line.strip_prefix(&pdb_stop_marker(nonce))?;
+    parse_pdb_location(line.trim_start())
+}
+
+// Random per-session frame suffixes reduce accidental/stale frame collisions.
+// Python source is in-process and can inspect wrapper objects/handles, so this
+// is neither secrecy nor a security boundary.
+#[cfg(unix)]
+fn pdb_nonce() -> Result<String, String> {
+    use std::io::Read;
+    let mut bytes = [0u8; 16];
+    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes))
+        .map_err(|e| format!("PDB control entropy unavailable: {e}"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[cfg(windows)]
+fn pdb_nonce() -> Result<String, String> {
+    #[link(name = "bcrypt")]
+    extern "system" {
+        fn BCryptGenRandom(algorithm: *mut std::ffi::c_void, buffer: *mut u8, length: u32, flags: u32) -> i32;
+    }
+    let mut bytes = [0u8; 16];
+    // BCRYPT_USE_SYSTEM_PREFERRED_RNG; no algorithm handle or config is needed.
+    let status = unsafe { BCryptGenRandom(std::ptr::null_mut(), bytes.as_mut_ptr(), bytes.len() as u32, 2) };
+    if status != 0 { return Err(format!("PDB control entropy unavailable (NTSTATUS {status:#x})")); }
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn pdb_nonce() -> Result<String, String> { Err("PDB control entropy unavailable on this platform".into()) }
 
 fn push_pdb_tail(tail: &mut VecDeque<String>, mut line: String) {
+    if line.len() > PDB_TAIL_BYTES {
+        truncate_tail_bytes(&mut line, PDB_TAIL_BYTES - PDB_LINE_TRUNCATED.len());
+        line.push_str(PDB_LINE_TRUNCATED);
+    }
+    // Each older line contributes one separator when the snapshot joins the tail.
     while !tail.is_empty()
         && (tail.len() >= PDB_TAIL_LINES
-            || tail.iter().map(|l| l.len() + 1).sum::<usize>() + line.len() + 1 > PDB_TAIL_BYTES)
+            || tail.iter().map(|l| l.len() + 1).sum::<usize>() + line.len() > PDB_TAIL_BYTES)
     {
         tail.pop_front();
     }
-    truncate_tail_bytes(&mut line, PDB_TAIL_BYTES);
     tail.push_back(line);
 }
 
-fn pdb_locals_command() -> String {
+fn pdb_locals_command(nonce: &str) -> String {
     // PDB's p command quotes JSON using Python repr. A fixed exec command emits
-    // one explicitly marked reply; target logs, including JSON-looking text, are
-    // never mistaken for that reply. Evaluation errors also get a marked result.
+    // a session-marked reply on PDB's control stdout; ordinary debuggee stderr is
+    // drained separately. The marker reduces collisions, not same-process forgery.
     const EXPR: &str = "__import__('json').dumps([[str(k), type(v).__name__, repr(v)[:2000]] for k, v in sorted(locals().items(), key=lambda i: str(i[0]))[:200]])";
+    let reply = pdb_locals_reply_marker(nonce);
+    let error = pdb_locals_error_marker(nonce);
     let script = format!(
-        "try:\n print({PDB_LOCALS_REPLY:?} + {EXPR}, file=__import__('sys').stderr)\nexcept __import__('builtins').BaseException:\n print({PDB_LOCALS_ERROR:?} + 'evaluation failed', file=__import__('sys').stderr)"
+        "try:\n print({reply:?} + {EXPR}, file=__import__('sys').__stdout__)\nexcept __import__('builtins').BaseException:\n print({error:?} + 'evaluation failed', file=__import__('sys').__stdout__)"
     );
     format!("!exec({})", serde_json::to_string(&script).expect("fixed PDB command string"))
 }
 
-fn parse_pdb_locals_reply(line: &str) -> Result<Option<(Vec<DebugLocal>, bool)>, String> {
-    if line.starts_with(PDB_LOCALS_ERROR) {
+fn parse_pdb_locals_reply(line: &str, nonce: &str) -> Result<Option<(Vec<DebugLocal>, bool)>, String> {
+    if line.starts_with(&pdb_locals_error_marker(nonce)) {
         return Err("pdb locals evaluation failed".into());
     }
-    let Some(payload) = line.strip_prefix(PDB_LOCALS_REPLY) else { return Ok(None); };
+    let reply_marker = pdb_locals_reply_marker(nonce);
+    let Some(payload) = line.strip_prefix(&reply_marker) else { return Ok(None); };
     // read_line_capped retains at most LINE_CAP bytes. A marked frame reaching
     // that fence is incomplete/oversized, not a successful partial locals reply.
     if line.len() >= LINE_CAP { return Err("pdb locals protocol: oversized reply".into()); }
@@ -1189,6 +1267,7 @@ fn parse_pdb_locals_reply(line: &str) -> Result<Option<(Vec<DebugLocal>, bool)>,
 fn receive_pdb_locals(
     receiver: &BoundedRecv<String>,
     cancel: &std::sync::atomic::AtomicBool,
+    nonce: &str,
     tail: &mut VecDeque<String>,
     deadline: Instant,
 ) -> Result<(Vec<DebugLocal>, bool), String> {
@@ -1197,7 +1276,7 @@ fn receive_pdb_locals(
             RecvOutcome::Got(raw) => {
                 let line = raw.trim_start_matches("(Pdb) ").trim_end();
                 if line.is_empty() { continue; }
-                if let Some(reply) = parse_pdb_locals_reply(line)? { return Ok(reply); }
+                if let Some(reply) = parse_pdb_locals_reply(line, nonce)? { return Ok(reply); }
                 push_pdb_tail(tail, line.to_string());
             }
             RecvOutcome::TimedOut => return Err("pdb locals reply timed out".into()),
@@ -1205,6 +1284,49 @@ fn receive_pdb_locals(
             RecvOutcome::Interrupted => return Err("pdb locals query cancelled by Stop".into()),
         }
     }
+}
+
+fn spawn_pdb_stderr_tail_reader(
+    child_stderr: std::process::ChildStderr,
+    tail: std::sync::Arc<Mutex<VecDeque<String>>>,
+    shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    use std::sync::atomic::Ordering;
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(child_stderr);
+        while !shutdown.load(Ordering::SeqCst) {
+            // One extra byte distinguishes an exact fit from a clipped line.
+            // read_line_capped still consumes the entire physical line.
+            match read_line_capped(&mut reader, PDB_TAIL_BYTES + 1) {
+                Ok(Some(line)) => {
+                    let mut guard = tail.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    push_pdb_tail(&mut guard, line);
+                }
+                Ok(None) | Err(_) => break,
+            }
+        }
+    });
+}
+
+fn drain_pdb_stderr_tail(tail: &Mutex<VecDeque<String>>) -> Vec<String> {
+    let mut guard = tail.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.drain(..).collect()
+}
+
+fn append_pdb_output(output: &mut String, mut truncated: bool, lines: Vec<String>) -> bool {
+    let tail = lines.join("\n");
+    if !tail.is_empty() {
+        if !output.is_empty() {
+            output.push('\n');
+        }
+        output.push_str(&tail);
+    }
+    if output.len() > OUTPUT_SNAPSHOT_CAP {
+        truncate_tail_bytes(output, OUTPUT_SNAPSHOT_CAP.saturating_sub(OUTPUT_TRUNCATION_MARK.len()));
+        output.push_str(OUTPUT_TRUNCATION_MARK);
+        truncated = true;
+    }
+    truncated
 }
 
 // pass #163 (wave-12 W12-06): truncate a String to at most `cap` BYTES, on a CHAR
@@ -1251,8 +1373,8 @@ impl PdbSession {
         stdin.flush().map_err(|e| format!("pdb flush: {e}"))
     }
 
-    fn push_tail(&mut self, line: String) {
-        push_pdb_tail(&mut self.stderr_tail, line);
+    fn push_protocol_tail(&mut self, line: String) {
+        push_pdb_tail(&mut self.protocol_tail, line);
     }
 
     /// Reads stderr lines until the next location line — a stop. Ok(None) = the stream
@@ -1263,11 +1385,11 @@ impl PdbSession {
             match self.rx.recv_sliced(deadline, &self.cancel) {
                 RecvOutcome::Got(raw) => {
                     let line = raw.trim_end().to_string();
-                    if let Some((n, func)) = parse_pdb_location(&line) {
-                        return Ok(Some((n, func)));
+                    if let Some(location) = parse_pdb_stop_frame(&line, &self.locals_nonce) {
+                        return Ok(Some(location));
                     }
                     if !line.trim_start_matches("(Pdb) ").trim().is_empty() {
-                        self.push_tail(line);
+                        self.push_protocol_tail(line);
                     }
                 }
                 RecvOutcome::TimedOut => {
@@ -1291,8 +1413,8 @@ impl PdbSession {
         }
         // Source row/value bounds still precede repr evaluation; a pathological
         // __repr__ can run arbitrary Python, so the owned deadline/Stop remains live.
-        self.send(&pdb_locals_command()).map_err(|e| format!("pdb locals send failed: {e}"))?;
-        receive_pdb_locals(&self.rx, &self.cancel, &mut self.stderr_tail, Instant::now() + STEP_TIMEOUT)
+        self.send(&pdb_locals_command(&self.locals_nonce)).map_err(|e| format!("pdb locals send failed: {e}"))?;
+        receive_pdb_locals(&self.rx, &self.cancel, &self.locals_nonce, &mut self.protocol_tail, Instant::now() + STEP_TIMEOUT)
     }
 
     fn read_output(&self) -> (String, bool) {
@@ -1322,15 +1444,9 @@ impl PdbSession {
     fn snapshot(&mut self, line: Option<u32>, function: Option<String>) -> Result<DebugSnapshot, String> {
         let (locals, locals_truncated) = self.query_locals()?;
         let (mut output, output_truncated) = self.read_output();
-        if !self.stderr_tail.is_empty() {
-            let tail: String = self.stderr_tail.drain(..).collect::<Vec<_>>().join("\n");
-            if !tail.is_empty() {
-                if !output.is_empty() {
-                    output.push('\n');
-                }
-                output.push_str(&tail);
-            }
-        }
+        let diagnostics = drain_pdb_stderr_tail(&self.stderr_tail);
+        let lines = self.protocol_tail.drain(..).chain(diagnostics).collect::<Vec<_>>();
+        let output_truncated = append_pdb_output(&mut output, output_truncated, lines);
         Ok(DebugSnapshot { line, function, locals, locals_truncated, output, output_truncated, exited: false, exit_code: None, overflow: false })
     }
 
@@ -1339,15 +1455,9 @@ impl PdbSession {
         // by the output watcher's cap is flagged, never an anonymous exit_code: None
         // that the UI would paint as code 0.
         let (mut output, output_truncated) = self.read_output();
-        if !self.stderr_tail.is_empty() {
-            let tail: String = self.stderr_tail.drain(..).collect::<Vec<_>>().join("\n");
-            if !tail.is_empty() {
-                if !output.is_empty() {
-                    output.push('\n');
-                }
-                output.push_str(&tail);
-            }
-        }
+        let diagnostics = drain_pdb_stderr_tail(&self.stderr_tail);
+        let lines = self.protocol_tail.drain(..).chain(diagnostics).collect::<Vec<_>>();
+        let output_truncated = append_pdb_output(&mut output, output_truncated, lines);
         let overflow = self.overflow.load(std::sync::atomic::Ordering::SeqCst);
         DebugSnapshot { line: None, function: None, locals: Vec::new(), locals_truncated: false, output, output_truncated, exited: true, exit_code: None, overflow }
     }
@@ -1374,17 +1484,18 @@ fn start_pdb(params: StartParams) -> Result<DebugSnapshot, String> {
     let in_path = dir.join("stdin.txt");
     let out_path = dir.join("stdout.txt");
     let cleanup = |e: String| { let _ = std::fs::remove_dir_all(&dir); e };
+    let locals_nonce = pdb_nonce().map_err(&cleanup)?;
     std::fs::write(&in_path, &params.stdin_text).map_err(|e| cleanup(format!("write stdin: {e}")))?;
     let wrapper = dir.join("pdb-wrapper.py");
-    std::fs::write(&wrapper, pdb_wrapper_script(&params.source_path, &in_path))
+    std::fs::write(&wrapper, pdb_wrapper_script(&params.source_path, &in_path, &out_path, &locals_nonce))
         .map_err(|e| cleanup(format!("write pdb wrapper: {e}")))?;
-    let out_file = std::fs::File::create(&out_path).map_err(|e| cleanup(format!("open output: {e}")))?;
+    std::fs::File::create(&out_path).map_err(|e| cleanup(format!("open output: {e}")))?;
     let mut cmd = crate::cph::new_cmd(&params.compiler_binary);
     cmd.arg("-u") // unbuffered — the protocol must never sit in a stdout buffer
         .arg(wrapper.as_os_str())
         .current_dir(&dir)
         .stdin(Stdio::piped())
-        .stdout(Stdio::from(out_file))
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     // pass #142 (wave-8 W8-10): the same suspended → assign → resume order as the gdb lane.
     #[cfg(windows)]
@@ -1406,11 +1517,14 @@ fn start_pdb(params: StartParams) -> Result<DebugSnapshot, String> {
     };
     child.cleanup_dir(dir.clone());
     let stderr = child.stderr.take().ok_or("python stderr")?;
+    let stdout = child.stdout.take().ok_or("python control stdout")?;
     let stdin = child.stdin.take().ok_or("python stdin")?;
     let (tx, rx) = mpsc::channel();
     let pending = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let watcher_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    spawn_line_reader(stderr, tx, pending.clone(), watcher_stop.clone());
+    spawn_line_reader(stdout, tx, pending.clone(), watcher_stop.clone());
+    let stderr_tail = std::sync::Arc::new(Mutex::new(VecDeque::new()));
+    spawn_pdb_stderr_tail_reader(stderr, stderr_tail.clone(), watcher_stop.clone());
     let overflow = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let engine_pid=child.id();
     #[cfg(windows)]
@@ -1423,7 +1537,9 @@ fn start_pdb(params: StartParams) -> Result<DebugSnapshot, String> {
         stdin: Some(stdin),
         rx: BoundedRecv { rx, pending },
         out_path,
-        stderr_tail: std::collections::VecDeque::new(),
+        stderr_tail,
+        protocol_tail: std::collections::VecDeque::new(),
+        locals_nonce,
         overflow,
         watcher_stop,
         cancel:cancel.clone(),
@@ -1463,7 +1579,7 @@ fn start_pdb(params: StartParams) -> Result<DebugSnapshot, String> {
         // pass #126: diagnose-on-fail — the wrapper's stderr (the real traceback) rides
         // in the tail; the error carries it instead of a blind "may fail on import"
         None => {
-            let tail: String = s.stderr_tail.drain(..).collect::<Vec<_>>().join("\n");
+            let tail: String = drain_pdb_stderr_tail(&s.stderr_tail).into_iter().chain(s.protocol_tail.drain(..)).collect::<Vec<_>>().join("\n");
             Err(if tail.is_empty() {
                 "the wrapper exited before the first stop — the draft may fail on import".into()
             } else {
@@ -1506,6 +1622,7 @@ mod tests {
 
     #[test]
     fn pdb_locals_frames_preserve_quotes_unicode_and_ordinary_logs() {
+        let nonce = "nonce-for-test-only";
         let payload = serde_json::to_string(&vec![
             ["quoted", "str", "both ' and \" quotes"],
             ["text", "str", "héllo😀"],
@@ -1513,55 +1630,174 @@ mod tests {
         let receiver = pdb_test_receiver(&[
             "ordinary program stderr".into(),
             "[[\"JSON-looking\",\"program\",\"log\"]]".into(),
-            format!("(Pdb) {PDB_LOCALS_REPLY}{payload}"),
+            format!("(Pdb) {}{payload}", pdb_locals_reply_marker(nonce)),
         ]);
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let mut tail = VecDeque::new();
-        let (locals, truncated) = receive_pdb_locals(&receiver, &cancel, &mut tail, Instant::now() + Duration::from_secs(1)).unwrap();
+        let (locals, truncated) = receive_pdb_locals(&receiver, &cancel, nonce, &mut tail, Instant::now() + Duration::from_secs(1)).unwrap();
         assert!(!truncated); assert_eq!(locals.len(), 2);
         assert_eq!(locals[0].value, "both ' and \" quotes"); assert_eq!(locals[1].value, "héllo😀");
         assert_eq!(tail.len(), 2); assert_eq!(tail[0], "ordinary program stderr");
         assert!(tail[1].contains("JSON-looking"));
-        let command = pdb_locals_command();
-        assert!(command.starts_with("!exec(")); assert!(command.contains(PDB_LOCALS_REPLY));
-        assert!(command.contains(PDB_LOCALS_ERROR)); assert!(command.contains("repr(v)[:2000]"));
+        let command = pdb_locals_command(nonce);
+        assert!(command.starts_with("!exec(")); assert!(command.contains(&pdb_locals_reply_marker(nonce)));
+        assert!(command.contains(&pdb_locals_error_marker(nonce))); assert!(command.contains("repr(v)[:2000]"));
         assert!(command.contains("[:200]"));
     }
 
     #[test]
     fn pdb_locals_malformed_oversized_and_evaluation_errors_fail_promptly() {
+        let nonce = "nonce-for-test-only";
         let cancel = std::sync::atomic::AtomicBool::new(false);
         for (line, expected) in [
-            (format!("{PDB_LOCALS_REPLY}[broken"), "malformed JSON"),
-            (format!("{PDB_LOCALS_REPLY}[[\"only\",\"two\"]]"), "malformed JSON"),
-            (format!("{PDB_LOCALS_REPLY}{}", "x".repeat(LINE_CAP)), "oversized reply"),
-            (format!("{PDB_LOCALS_ERROR}evaluation failed"), "evaluation failed"),
+            (format!("{}[broken", pdb_locals_reply_marker(nonce)), "malformed JSON"),
+            (format!("{}[[\"only\",\"two\"]]", pdb_locals_reply_marker(nonce)), "malformed JSON"),
+            (format!("{}{}", pdb_locals_reply_marker(nonce), "x".repeat(LINE_CAP)), "oversized reply"),
+            (format!("{}evaluation failed", pdb_locals_error_marker(nonce)), "evaluation failed"),
         ] {
             let receiver = pdb_test_receiver(&[line]);
             let mut tail = VecDeque::new(); let started = Instant::now();
-            let error = receive_pdb_locals(&receiver, &cancel, &mut tail, Instant::now() + STEP_TIMEOUT).err().expect("marked bad reply is an error");
+            let error = receive_pdb_locals(&receiver, &cancel, nonce, &mut tail, Instant::now() + STEP_TIMEOUT).err().expect("marked bad reply is an error");
             assert!(error.contains(expected), "{error}"); assert!(started.elapsed() < Duration::from_secs(1));
             assert!(tail.is_empty(), "malformed protocol is not displayed as a program log");
         }
         let many = vec![["n", "int", "7"]; 201];
-        let (locals, truncated) = parse_pdb_locals_reply(&format!("{PDB_LOCALS_REPLY}{}", serde_json::to_string(&many).unwrap())).unwrap().unwrap();
+        let (locals, truncated) = parse_pdb_locals_reply(&format!("{}{}", pdb_locals_reply_marker(nonce), serde_json::to_string(&many).unwrap()), nonce).unwrap().unwrap();
         assert!(truncated); assert_eq!(locals.len(), 200);
         let value = "v".repeat(2000); let wide = vec![["n", "str", value.as_str()]; 64];
-        let (locals, truncated) = parse_pdb_locals_reply(&format!("{PDB_LOCALS_REPLY}{}", serde_json::to_string(&wide).unwrap())).unwrap().unwrap();
+        let (locals, truncated) = parse_pdb_locals_reply(&format!("{}{}", pdb_locals_reply_marker(nonce), serde_json::to_string(&wide).unwrap()), nonce).unwrap().unwrap();
         assert!(truncated); assert!(locals.iter().map(|v|v.name.len()+v.kind.len()+v.value.len()+24).sum::<usize>() <= LOCALS_JSON_CAP);
     }
 
     #[test]
+    fn pdb_locals_producer_wire_overflow_is_a_bounded_whole_reply_refusal() {
+        let nonce = "nonce-for-test-only";
+        let marker = pdb_locals_reply_marker(nonce);
+        let value = "x".repeat(2000);
+        let mut rows: Vec<[String; 3]> = Vec::new();
+        let mut accepted_frame = String::new();
+        for index in 0..200 {
+            rows.push([format!("v{index}"), "str".into(), value.clone()]);
+            let payload = serde_json::to_string(&rows).unwrap();
+            let candidate = format!("{marker}{payload}");
+            if candidate.len() >= LINE_CAP {
+                rows.pop();
+                break;
+            }
+            accepted_frame = candidate;
+        }
+        assert!(rows.len() < 200, "the serialized producer fixture must cross the wire fence");
+        assert!(accepted_frame.len() < LINE_CAP);
+        assert!(parse_pdb_locals_reply(&accepted_frame, nonce).is_ok(), "a complete under-cap frame remains parseable");
+
+        rows.push(["overflow".into(), "str".into(), value]);
+        let oversized = format!("{marker}{}", serde_json::to_string(&rows).unwrap());
+        assert!(oversized.len() >= LINE_CAP);
+        assert_eq!(
+            parse_pdb_locals_reply(&oversized, nonce).err().as_deref(),
+            Some("pdb locals protocol: oversized reply"),
+            "producer overflow must refuse the complete query rather than publish partial locals"
+        );
+    }
+
+    #[test]
+    #[ignore = "opt-in Python producer/wire smoke: set DELCC_TEST_PYTHON to an absolute Python; run with an outer timeout"]
+    fn production_pdb_locals_wire_boundaries_smoke() {
+        let binary = std::env::var("DELCC_TEST_PYTHON").expect("set DELCC_TEST_PYTHON");
+        assert!(std::path::Path::new(&binary).is_absolute());
+        let nonce = "nonce-for-wire-smoke";
+        let command = pdb_locals_command(nonce);
+        let script: String = serde_json::from_str(command.strip_prefix("!exec(").unwrap().strip_suffix(')').unwrap()).unwrap();
+        // Execute the actual generated producer, then send its bytes through the
+        // same bounded reader and parser as a live PDB session. The following
+        // sentinel verifies that an oversized physical line is fully drained.
+        let driver = r#"
+import builtins, io, sys
+script, cap = sys.argv[1], int(sys.argv[2])
+def frame(values):
+    scope = {'__builtins__': builtins, **values}
+    original = sys.__stdout__
+    capture = io.StringIO()
+    sys.__stdout__ = capture
+    try:
+        exec(script, scope)
+        return capture.getvalue()
+    finally:
+        sys.__stdout__ = original
+def emit(values):
+    sys.stdout.write(frame(values))
+    sys.stdout.write('ordinary-next-case\n')
+base = len(frame({'': 1}).encode('utf-8')) - 1
+for target in [cap - 1, cap, cap + 1]:
+    values = {'k' * (target - base): 1}
+    assert len(frame(values).encode('utf-8')) - 1 == target
+    emit(values)
+emit({f'v{i:03}': 'x' * 2000 for i in range(140)})
+emit({f'v{i:03}': '😀' * 2000 for i in range(23)})
+class Controls:
+    def __repr__(self): return '\x01' * 2000
+emit({f'v{i:03}': Controls() for i in range(30)})
+emit({('n' * 9000) + str(i): 1 for i in range(30)})
+LongType = type('T' * 9000, (), {'__repr__': lambda self: 'v'})
+emit({f'v{i:03}': LongType() for i in range(30)})
+emit({'quoted': 'both \' and " quotes', 'text': 'héllo😀'})
+"#;
+        let mut process = std::process::Command::new(binary);
+        process.args(["-c", driver, &script, &LINE_CAP.to_string()])
+            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::inherit());
+        let mut child = crate::process::spawn(&mut process).unwrap();
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        for (index, accepted) in [true, false, false, false, false, false, false, false, true].into_iter().enumerate() {
+            let line = read_line_capped(&mut reader, LINE_CAP).unwrap().expect("producer frame");
+            let parsed = parse_pdb_locals_reply(line.trim_end(), nonce);
+            if accepted {
+                assert!(parsed.unwrap().is_some(), "case {index} is a complete supported frame");
+            } else {
+                assert_eq!(parsed.err().as_deref(), Some("pdb locals protocol: oversized reply"), "case {index}");
+            }
+            let next = read_line_capped(&mut reader, LINE_CAP).unwrap().unwrap();
+            assert_eq!(next.trim_end(), "ordinary-next-case");
+        }
+        assert!(read_line_capped(&mut reader, LINE_CAP).unwrap().is_none());
+        assert!(child.wait_for(Duration::from_secs(5)).unwrap().success());
+    }
+
+    #[test]
+    fn pdb_prompt_and_crlf_wire_boundaries_preserve_whole_reply_semantics() {
+        let nonce = "nonce-for-physical-line-test";
+        let marker = pdb_locals_reply_marker(nonce);
+        let empty = format!("(Pdb) {marker}{}\r", serde_json::to_string(&vec![["", "int", "1"]]).unwrap());
+        for physical_bytes in [LINE_CAP - 1, LINE_CAP, LINE_CAP + 1, LINE_CAP + 2] {
+            let name = "n".repeat(physical_bytes - empty.len());
+            let frame = format!("(Pdb) {marker}{}\r", serde_json::to_string(&vec![[name.as_str(), "int", "1"]]).unwrap());
+            assert_eq!(frame.len(), physical_bytes);
+            let wire = format!("{frame}\nnext-line\n");
+            let mut reader = BufReader::new(std::io::Cursor::new(wire.as_bytes()));
+            let retained = read_line_capped(&mut reader, LINE_CAP).unwrap().unwrap();
+            let receiver = pdb_test_receiver(&[retained]);
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let result = receive_pdb_locals(&receiver, &cancel, nonce, &mut VecDeque::new(), Instant::now() + Duration::from_secs(1));
+            if physical_bytes <= LINE_CAP + 1 {
+                assert!(result.is_ok(), "only CR/prompt overhead reaches the physical fence; complete JSON stays valid");
+            } else {
+                assert!(result.is_err(), "losing JSON bytes must fail the whole reply");
+            }
+            assert_eq!(read_line_capped(&mut reader, LINE_CAP).unwrap().as_deref(), Some("next-line"));
+        }
+    }
+
+    #[test]
     fn pdb_locals_disconnect_timeout_and_stop_are_distinct_errors() {
+        let nonce = "nonce-for-test-only";
         let mut tail = VecDeque::new();
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let disconnected = pdb_test_receiver(&[]);
-        assert!(receive_pdb_locals(&disconnected, &cancel, &mut tail, Instant::now() + STEP_TIMEOUT).err().unwrap().contains("disconnected"));
+        assert!(receive_pdb_locals(&disconnected, &cancel, nonce, &mut tail, Instant::now() + STEP_TIMEOUT).err().unwrap().contains("disconnected"));
         let (_tx, rx) = mpsc::channel();
         let pending = BoundedRecv { rx, pending: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)) };
-        assert!(receive_pdb_locals(&pending, &cancel, &mut tail, Instant::now()).err().unwrap().contains("timed out"));
+        assert!(receive_pdb_locals(&pending, &cancel, nonce, &mut tail, Instant::now()).err().unwrap().contains("timed out"));
         cancel.store(true, std::sync::atomic::Ordering::SeqCst);
-        assert!(receive_pdb_locals(&pending, &cancel, &mut tail, Instant::now() + STEP_TIMEOUT).err().unwrap().contains("cancelled by Stop"));
+        assert!(receive_pdb_locals(&pending, &cancel, nonce, &mut tail, Instant::now() + STEP_TIMEOUT).err().unwrap().contains("cancelled by Stop"));
     }
 
     #[test]
@@ -1592,6 +1828,51 @@ mod tests {
         assert!(matches!(receiver.recv_sliced(Instant::now(),&owner),RecvOutcome::TimedOut));
         owner.store(true,std::sync::atomic::Ordering::SeqCst);
         assert!(matches!(receiver.recv_sliced(Instant::now()+STEP_TIMEOUT,&owner),RecvOutcome::Interrupted));
+    }
+
+    #[test]
+    fn pdb_display_tail_marks_only_clipped_lines_and_drains_overflow() {
+        let mut tail = VecDeque::new();
+        let exact = "x".repeat(PDB_TAIL_BYTES);
+        push_pdb_tail(&mut tail, exact.clone());
+        assert_eq!(tail[0], exact);
+
+        let prefix = "a".repeat(PDB_TAIL_BYTES - PDB_LINE_TRUNCATED.len() - 1);
+        let wide = format!("{prefix}😀{}\nnext\n", "z".repeat(LINE_CAP));
+        let mut reader = BufReader::with_capacity(257, wide.as_bytes());
+        let mut read = || read_line_capped(&mut reader, PDB_TAIL_BYTES + 1).unwrap();
+        push_pdb_tail(&mut tail, read().unwrap());
+        assert_eq!(tail.len(), 1);
+        assert_eq!(tail[0], format!("{prefix}{PDB_LINE_TRUNCATED}"));
+        assert!(tail[0].len() <= PDB_TAIL_BYTES);
+        push_pdb_tail(&mut tail, read().unwrap());
+        assert_eq!(tail.back().unwrap(), "next");
+        assert!(read().is_none());
+
+        let unterminated = format!("{exact}!");
+        let mut reader = unterminated.as_bytes();
+        push_pdb_tail(&mut tail, read_line_capped(&mut reader, PDB_TAIL_BYTES + 1).unwrap().unwrap());
+        assert_eq!(tail[0].len(), PDB_TAIL_BYTES);
+        assert!(tail[0].ends_with(PDB_LINE_TRUNCATED));
+        assert!(read_line_capped(&mut reader, PDB_TAIL_BYTES + 1).unwrap().is_none());
+
+        tail.clear();
+        push_pdb_tail(&mut tail, "a".into());
+        push_pdb_tail(&mut tail, "b".repeat(PDB_TAIL_BYTES - 2));
+        assert_eq!(tail.len(), 2, "joined lines fit the budget exactly");
+    }
+
+    #[test]
+    fn pdb_snapshot_combines_streams_with_the_output_budget() {
+        let mut output = "o".repeat(OUTPUT_SNAPSHOT_CAP);
+        let truncated = append_pdb_output(&mut output, false, vec!["p".repeat(PDB_TAIL_BYTES), "e".repeat(PDB_TAIL_BYTES)]);
+        assert!(truncated);
+        assert!(output.len() <= OUTPUT_SNAPSHOT_CAP);
+        assert!(output.ends_with(OUTPUT_TRUNCATION_MARK));
+
+        let mut short = "out".to_string();
+        assert!(!append_pdb_output(&mut short, false, vec!["diag".into()]));
+        assert_eq!(short, "out\ndiag");
     }
 
     #[test]
@@ -1774,20 +2055,79 @@ mod tests {
         std::fs::write(&sibling, b"not a real gdb").unwrap();
         let sibling_str = sibling.to_string_lossy().to_string();
         let asked: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());
-        let count = |p: &str| {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let count = |p: &str, _: &std::sync::atomic::AtomicBool| {
             asked.borrow_mut().push(p.to_string());
-            true
+            crate::cph::DebuggerConsent::Approved
         };
-        let _ = find_gdb_from_candidates(vec![(sibling.clone(),true)], true, &count, &|_|None);
+        let _ = find_gdb_from_candidates(vec![(sibling.clone(),true)], true, &cancel, &count, &|_|None);
         assert!(
             !asked.borrow().iter().any(|p| p == &sibling_str),
             "a trusted compiler's sibling is auto-trusted — consent is never consulted"
         );
-        let _ = find_gdb_from_candidates(vec![(sibling.clone(),true)], false, &count, &|_|None);
+        let _ = find_gdb_from_candidates(vec![(sibling.clone(),true)], false, &cancel, &count, &|_|None);
         assert!(
             asked.borrow().iter().any(|p| p == &sibling_str),
             "the sibling of an untrusted compiler rides the consent gate"
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn gdb_start_cancellation_after_consent_never_probes_candidate() {
+        let dir = std::env::temp_dir().join(format!("delcc-cancel-consent-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let candidate = dir.join("gdb.exe");
+        std::fs::write(&candidate, b"owned fixture").unwrap();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let consent = |_: &str, cancel: &std::sync::atomic::AtomicBool| {
+            cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+            crate::cph::DebuggerConsent::Approved
+        };
+        let probed = std::cell::Cell::new(false);
+        let probe = |_: &str| {
+            probed.set(true);
+            Some((true, "GNU gdb (GDB) 14.2".into()))
+        };
+        let result = find_gdb_from_candidates(vec![(candidate, false)], false, &cancel, &consent, &probe);
+        assert!(result.unwrap_err().contains("cancelled"));
+        assert!(!probed.get(), "Stop after consent must prevent the candidate version probe");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn gdb_start_cancellation_during_probe_cannot_publish_candidate() {
+        let dir = std::env::temp_dir().join(format!("delcc-cancel-probe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let candidate = dir.join("gdb.exe");
+        std::fs::write(&candidate, b"owned fixture").unwrap();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let consent = |_: &str, _: &std::sync::atomic::AtomicBool| crate::cph::DebuggerConsent::Approved;
+        let probe = |_: &str| {
+            cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+            Some((true, "GNU gdb (GDB) 14.2".into()))
+        };
+        let result = find_gdb_from_candidates(vec![(candidate, false)], false, &cancel, &consent, &probe);
+        assert!(result.unwrap_err().contains("cancelled"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn unavailable_consent_host_fails_closed_without_probing() {
+        let dir = std::env::temp_dir().join(format!("delcc-consent-unavailable-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let candidate = dir.join("gdb.exe");
+        std::fs::write(&candidate, b"owned fixture").unwrap();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let consent = |_: &str, _: &std::sync::atomic::AtomicBool| crate::cph::DebuggerConsent::Unavailable;
+        let probed = std::cell::Cell::new(false);
+        let probe = |_: &str| {
+            probed.set(true);
+            Some((true, "GNU gdb (GDB) 14.2".into()))
+        };
+        let result = find_gdb_from_candidates(vec![(candidate, false)], false, &cancel, &consent, &probe);
+        assert!(result.unwrap_err().contains("could not be opened"));
+        assert!(!probed.get());
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1851,6 +2191,31 @@ mod tests {
     }
 
     #[test]
+    fn mi_nesting_is_bounded_before_recursive_tree_construction() {
+        let nested_lists = |depth: usize| format!("{}\"leaf\"{}", "[".repeat(depth), "]".repeat(depth));
+        assert!(parse_mi(&nested_lists(MI_MAX_DEPTH)).is_some());
+        assert!(parse_mi(&nested_lists(MI_MAX_DEPTH + 1)).is_none());
+
+        let nested_tuples = |depth: usize| {
+            let mut value = "\"leaf\"".to_string();
+            for _ in 0..depth {
+                value = format!("{{value={value}}}");
+            }
+            value
+        };
+        assert!(parse_mi(&nested_tuples(MI_MAX_DEPTH)).is_some());
+        assert!(parse_mi(&nested_tuples(MI_MAX_DEPTH + 1)).is_none());
+
+        let hostile = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+        std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(move || assert!(parse_mi(&hostile).is_none()))
+            .expect("spawn small-stack parser regression")
+            .join()
+            .expect("depth rejection must not abort the parser thread");
+    }
+
+    #[test]
     fn gdb_version_gate_reads_both_real_lines() {
         assert_eq!(parse_gdb_version("GNU gdb (GDB) 7.6.1"), Some((7, "7.6.1".into())));
         assert_eq!(
@@ -1883,19 +2248,31 @@ mod tests {
     }
 
     #[test]
-    fn pdb_wrapper_separates_the_three_streams() {
-        // the load-bearing lines: the case file becomes the debuggee's stdin, the
-        // COMMAND pipe stays the original process stdin, pdb's protocol rides stderr,
-        // and the draft runs via the PUBLIC bdb surface (reset + set_step + run) —
-        // the private _runscript does not exist in the 3.12/3.14 Windows builds
-        // (reproduced live, pass #126)
-        let script = pdb_wrapper_script(Path::new(r"D:\t\d\main.py"), Path::new(r"D:\t\d\stdin.txt"));
+    fn pdb_wrapper_separates_control_output_and_diagnostics() {
+        let nonce = "nonce-for-test-only";
+        let script = pdb_wrapper_script(Path::new(r"D:\t\d\main.py"), Path::new(r"D:\t\d\stdin.txt"), Path::new(r"D:\t\d\stdout.txt"), nonce);
         assert!(script.contains(r#"_t = "D:/t/d/main.py""#));
         assert!(script.contains(r#"sys.stdin = open("D:/t/d/stdin.txt""#));
-        assert!(script.contains("pdb.Pdb(stdin=sys.__stdin__, stdout=sys.stderr)"));
+        assert!(script.contains(r#"_out_raw = open("D:/t/d/stdout.txt""#));
+        assert!(script.contains("write_through=True"));
+        assert!(script.contains("_DelccPdb(stdin=sys.__stdin__, stdout=sys.__stdout__)"));
+        assert!(script.contains("sys.__stdout__.write(record)"));
         assert!(script.contains("_d.reset()\n_d.set_step()"));
+        assert!(script.contains(&pdb_stop_marker(nonce)));
         assert!(script.contains(r#""__name__": "__main__""#));
         assert!(!script.contains("_runscript"));
+    }
+
+    #[test]
+    fn pdb_stop_frames_require_nonce_and_bind_location_atomically() {
+        let nonce = "session-nonce";
+        let other = "other-session";
+        assert_eq!(parse_pdb_stop_frame("> D:/draft.py(999)fake()", nonce), None);
+        assert_eq!(parse_pdb_stop_frame(&format!("{} > D:/draft.py(999)fake()", pdb_stop_marker(other)), nonce), None);
+        assert_eq!(parse_pdb_stop_frame(&format!("{} > (7)main()", pdb_stop_marker(nonce)), nonce), Some((7, Some("main".into()))));
+        assert_eq!(parse_pdb_stop_frame(&pdb_stop_marker(nonce), nonce), None);
+        assert!(parse_pdb_locals_reply(&format!("{}[[\"fake\",\"int\",\"9\"]]", pdb_locals_reply_marker(other)), nonce).unwrap().is_none());
+        assert_eq!(parse_pdb_locals_reply(&format!("{}[[\"real\",\"int\",\"7\"]]", pdb_locals_reply_marker(nonce)), nonce).unwrap().unwrap().0[0].name, "real");
     }
 
     #[test]

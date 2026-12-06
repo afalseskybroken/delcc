@@ -123,6 +123,22 @@ jobs:
         working-directory: src-tauri
         env:
           DELCC_LAYOUT: tmath
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: PDB producer and stream regressions
+        timeout-minutes: 3
+        run: python tools/audit-pdb-repros-2026-12-02.py
+      - name: PDB producer through bounded Rust consumer
+        timeout-minutes: 3
+        working-directory: src-tauri
+        shell: pwsh
+        env:
+          DELCC_LAYOUT: tmath
+        run: |
+          $env:DELCC_TEST_PYTHON = (& python -c "import sys; print(sys.executable)")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked production_pdb_locals_wire_boundaries_smoke -- --ignored --test-threads=1
       - name: clippy (blocking — setup-rust-toolchain pins RUSTFLAGS=-D warnings)
         run: cargo clippy --locked -- -D warnings
         working-directory: src-tauri
@@ -163,7 +179,8 @@ jobs:
           & cargo @arguments
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-  # Build-only coverage; it does not establish Unix runner/sandbox behavior.
+  # Linux build, unit-test and all-target lint coverage; this does not establish
+  # Unix sandbox behavior beyond the exercised runner and fixtures.
   linux-build:
     runs-on: ubuntu-latest
     steps:
@@ -183,8 +200,33 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
         with:
           toolchain: 1.90.0
+          components: clippy
           cache-workspaces: src-tauri -> target
       - run: cargo build --locked
+        working-directory: src-tauri
+        env:
+          DELCC_LAYOUT: tmath
+      - name: cargo test on Linux
+        run: cargo test --locked
+        working-directory: src-tauri
+        env:
+          DELCC_LAYOUT: tmath
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: PDB producer and stream regressions
+        timeout-minutes: 3
+        run: python tools/audit-pdb-repros-2026-12-02.py
+      - name: PDB producer through bounded Rust consumer
+        timeout-minutes: 3
+        working-directory: src-tauri
+        env:
+          DELCC_LAYOUT: tmath
+        run: |
+          export DELCC_TEST_PYTHON="$(python -c 'import sys; print(sys.executable)')"
+          cargo test --locked production_pdb_locals_wire_boundaries_smoke -- --ignored --test-threads=1
+      - name: Clippy all targets on Linux
+        run: cargo clippy --locked --all-targets -- -D warnings
         working-directory: src-tauri
         env:
           DELCC_LAYOUT: tmath

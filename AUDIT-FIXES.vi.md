@@ -1,5 +1,10 @@
 # Sổ sửa lỗi và phân xử kiểm toán — 2026-12-02
 
+**Kiểm tra ngày 6 tháng 12:** [PF04 và PF06–08](docs/PF04-PF06-08-VERIFICATION-2026-12-06.vi.md)
+đã sửa và xác minh local bằng consent Windows thật, exit helper, failed retirement,
+producer/consumer và deadline. Trạng thái row bên dưới là snapshot lịch sử;
+proof hosted/toolchain tối thiểu và GUI event được ghi giới hạn riêng.
+
 **Cập nhật ngày 3 tháng 12:** [phân xử review PR cục bộ](docs/PR1-REVIEW-ADJUDICATION-2026-12-03.vi.md) ghi sửa PF01/PF02/PF05/PF09, hai lỗi CI và năm PF runtime còn mở. Biên nhận/artifact/trạng thái ngày 2 tháng 12 bên dưới là lịch sử tại8229aee; dùng báo cáo mới để xem trạng thái tiếp theo, không suy ra đóng toàn bộ.
 
 Nhánh: `auditfix/2026-12-02`

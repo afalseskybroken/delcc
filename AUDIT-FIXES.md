@@ -1,5 +1,11 @@
 # Audit fixes and adjudication ledger — 2026-12-02
 
+**December 6 verification:** [PF04 and PF06–08](docs/PF04-PF06-08-VERIFICATION-2026-12-06.md)
+are repaired and locally verified, with native consent, exit-helper, failed
+retirement, producer/consumer and deadline evidence. The historical row states
+below remain at their dated snapshot; hosted/minimum-toolchain and GUI event
+proof are qualified separately in the new record.
+
 **December 3 follow-up:** [local PR review adjudication](docs/PR1-REVIEW-ADJUDICATION-2026-12-03.md) records scoped repairs for PF01/PF02/PF05/PF09, two CI failure repairs and the remaining five runtime PFs. The December 2 receipts, artifact and row states below are historical at 8229aee; the follow-up supplies current status without claiming universal closure.
 
 Branch: `auditfix/2026-12-02`

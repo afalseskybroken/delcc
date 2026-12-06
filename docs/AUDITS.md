@@ -7,6 +7,27 @@ named revisions. A historical “clean” verdict is limited by its method, fixt
 and observation date; it does not establish that the current source or an older
 released binary is defect-free. Corrections and later findings remain visible.
 
+## PF04 and PF06–08 local verification — 2026-12-06
+
+[Test-first verification and subsequent self-audit](PF04-PF06-08-VERIFICATION-2026-12-06.md)
+([Tiếng Việt](PF04-PF06-08-VERIFICATION-2026-12-06.vi.md)) closes these four
+findings locally, including two defects discovered during verification: late
+consent persistence and failed-reaper-handoff directory deletion. Native tests,
+real Windows consent cancellation, real idle/active GDB/PDB shutdown fixtures,
+Python/Rust wire boundaries and deadline pipeline barriers passed. Minimum-version,
+hosted Linux and GUI exit-event proof remain separately qualified. Historical
+open statuses below describe their dated snapshots.
+
+## PR #1 local follow-up — 2026-12-04
+
+[Claim-by-claim adjudication and repair record](PR1-FOLLOWUP-ADJUDICATION-2026-12-04.md)
+([Tiếng Việt](PR1-FOLLOWUP-ADJUDICATION-2026-12-04.vi.md)) reviews the local
+Claude Sonnet 5.5 follow-up to `f341349`. It records the corrected Git range,
+the source-supported PDB/MI/Linux findings, attributed scratch-only observations,
+the three scoped repairs and local checks. PDB framing separates stderr from
+the control pipe but is not a sandbox for code running in the same process.
+PF04, PF06–PF08, R3a/R3d and release-proof branches remain open.
+
 ## 2026-12-02 post-fix residual audit (unreleased)
 
 The later [post-fix audit](POST-FIX-AUDIT-2026-12-02.md)

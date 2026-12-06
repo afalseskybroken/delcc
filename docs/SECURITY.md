@@ -239,15 +239,29 @@ while Ctrl is held):
   blast radius as a normal run" wording predated the #159 Run sandbox and is no longer
   true); the whole gdb+inferior tree runs under a KILL_ON_JOB_CLOSE Job
   Object and `taskkill /T /F` on stop;
-- **Python (pass #124)** runs on its own lane: delcc generates a wrapper script
-  in the session temp dir that runs the draft under `pdb` with three separated
-  streams — the debuggee's stdin is swapped to the case file (`input()` reads
-  the case, never the command pipe), the program's stdout goes to the session
-  output file, and pdb's protocol stream rides stderr where it is parsed
-  Rust-side. The fixed command set is n/s/r/c plus one locals query per stop —
-  no raw passthrough, the same promise the gdb lane makes. The only binary
-  executed is the allowlisted Python itself; the wrapper is data, not code we
-  ship;
+- **Python (pass #124; control stream updated 2026-12-06)** runs on its own
+  lane: delcc generates a wrapper script in the session temp dir that runs
+  the draft under `pdb`. The debuggee's stdin is the case file (`input()`
+  reads the case, never the command pipe), and its stdout writes through to
+  the session output file. PDB stop/locals frames use the child-stdout control
+  pipe (`sys.__stdout__`); ordinary debuggee stderr is drained separately into
+  a bounded diagnostic tail. Per-session nonces distinguish stale/accidental
+  frames; code in the same Python process can inspect wrapper state and handles,
+  so these markers do not establish a sandbox. The fixed command set is n/s/r/c
+  plus one locals query per stop, with no raw passthrough. Only the allowlisted
+  Python binary is executed;
+- **Python locals use bounded whole-reply refusal (PF07).** The producer selects
+  at most 200 locals and slices each value's `repr` to 2,000 characters before
+  JSON encoding. These are character/row bounds: JSON escaping and unbounded
+  variable/type names can exceed the wire budget. The reader retains at most
+  256 KiB per physical protocol line, including any PDB prompt, and drains the
+  rest. An incomplete, malformed or oversized locals frame fails the entire
+  query with an error; it never becomes a successful partial snapshot. A valid
+  complete reply is separately limited to 200 rows and a 64 KiB display budget,
+  with `locals_truncated` set when rows are omitted. The producer regression
+  (`tools/audit-pdb-repros-2026-12-02.py`) executes the current wrapper/command
+  with owned fixtures and reports exact wire boundaries. Its success alone
+  does not establish Rust consumer or full application completion;
 - **Java and JavaScript are NOT wired yet** (pass #124): the honest error names
   the queue (jdb lane / inspector CDP lane). Nothing pretends.
 - a debug session holds the single Job slot, so no second compile/run can

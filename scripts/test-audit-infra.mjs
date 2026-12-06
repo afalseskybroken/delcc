@@ -215,11 +215,23 @@ test("CI05: workflows running Clippy explicitly install its pinned-toolchain com
     const components = setup.match(/^          components:\s*([^\n]*)$/m)?.[1].split(",").map(value => value.trim()) ?? [];
     assert.ok(components.includes("clippy"), `${jobName} must install Clippy for its selected toolchain`);
   }
-  for (const [file, job] of [["ci.yml", "rust"], ["build-evidence.yml", "windows-evidence"]]) {
+  for (const [file, job] of [["ci.yml", "rust"], ["ci.yml", "linux-build"], ["build-evidence.yml", "windows-evidence"]]) {
     const raw = fs.readFileSync(path.join(root, ".github/workflows", file), "utf8");
     requireComponent(raw, job);
     const missing = raw.replace(/^          components:[^\r\n]*\r?\n/gm, "");
     assert.notEqual(missing, raw, "negative control must remove explicit installation");
     assert.throws(() => requireComponent(missing, job), /must install Clippy/, "missing component must fail closed");
   }
+});
+
+test("CI06: Linux runner executes Rust tests and Clippy across all targets", () => {
+  const raw = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8").replaceAll("\r", "");
+  const jobs = raw.split(/(?=^  [a-z][\w-]*:\s*$)/m);
+  const linux = jobs.find(value => value.startsWith("  linux-build:\n"));
+  assert.ok(linux, "expected Linux Rust validation job");
+  assert.match(linux, /^    runs-on:\s*ubuntu-latest$/m);
+  assert.match(linux, /^      - name: cargo test on Linux\n        run: cargo test --locked$/m);
+  assert.match(linux, /^      - name: Clippy all targets on Linux\n        run: cargo clippy --locked --all-targets -- -D warnings$/m);
+  assert.match(linux, /^          components:\s*clippy$/m);
+  assert.match(linux, /^          DELCC_LAYOUT:\s*tmath$/m);
 });
