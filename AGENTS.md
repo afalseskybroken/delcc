@@ -88,9 +88,10 @@ agent work mergeable. Human contributors: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Known platform quirks (documented, not yours to "fix")
 
-- The dev box used for this project has chronic memory pressure: builds run in
-  retry loops with `-j 1` and a redirected `CARGO_TARGET_DIR`. On normal
-  machines none of that is needed; on that box it is mandatory.
+- The maintainer's dev box uses `-j 1` and a redirected `CARGO_TARGET_DIR`
+  to manage build resources. Preserve each command's exit status and diagnose
+  resource failures before retrying. Other machines may choose suitable
+  concurrency and cache locations.
 - Rust-side behaviors verified against the live judge (e.g. literal query
   parameters like `scope=` on `/submissions`, the 504-hanging unscoped
   `/submissions`) are probe-verified facts — do not "simplify" them away.

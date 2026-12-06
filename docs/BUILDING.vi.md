@@ -13,7 +13,8 @@ runtime còn thiếu. Bản gốc tiếng Anh tại [BUILDING.md](BUILDING.md).
 | npm | đi kèm Node | |
 | Rust | ≥ 1.90.0 | khuyến nghị `rustup` |
 | Webview nền tảng | xem dưới | Tauri dùng webview hệ thống |
-| Compiler C/C++ | chỉ để *sử dụng* CPH, không cần để build delcc | được dò từ PATH lúc chạy |
+| Công cụ build native | VS C++ Build Tools trên Windows, Xcode CLT trên macOS, build-essential trên Linux | Cần cho build Rust/Tauri native |
+| Toolchain CPH | Compiler C/C++ hoặc Python theo ngôn ngữ đã chọn | Được dò từ PATH hoặc executable đã cấu hình lúc chạy |
 
 Ghi chú webview theo nền tảng:
 

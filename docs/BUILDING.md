@@ -15,7 +15,8 @@ identify the remaining runtime coverage gaps.
 | npm | bundled with Node | |
 | Rust | ≥ 1.90.0 | `rustup` recommended |
 | Platform webview | see below | Tauri uses the system webview |
-| C/C++ compiler | only for CPH *usage*, not for building delcc itself | picked up from PATH at runtime |
+| Native build tools | VS C++ Build Tools on Windows, Xcode CLT on macOS, build-essential on Linux | Required by the Rust/Tauri native build |
+| CPH toolchain | C/C++ compiler or Python for the selected language | Detected from PATH or a configured executable at runtime |
 
 Platform webview notes:
 
