@@ -2649,7 +2649,9 @@ mod tests {
         // pass #163 (wave-12 W12-14): page-named distinct paths cannot grow the map without
         // bound — at the cap, a new path evicts the oldest instead of adding an entry.
         let mut a = AllowedBinaries::default();
-        let old = std::time::Instant::now() - std::time::Duration::from_secs(3600);
+        // Distinct paths do not hit the per-path cooldown. Their age is irrelevant
+        // to eviction, and subtracting an hour can underflow on a fresh runner.
+        let old = std::time::Instant::now();
         for i in 0..128 {
             a.last_dialog.insert(format!("C:\\old\\{i}.exe"), old);
         }
