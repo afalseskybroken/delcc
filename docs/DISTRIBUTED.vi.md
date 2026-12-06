@@ -26,6 +26,11 @@ python dùng python (đổi bằng PYTHON). Commit kết quả vào branch job v
 results: <job name> — <handle>. Timings là số máy báo, chỉ dùng so tương đối giữa
 máy. Bản ghi gửi đi là file người dùng chủ động commit, không tự upload.
 
+Đường dẫn tương đối của file job, giá trị `source` và `--out` được tính từ
+thư mục gọi lệnh worker. Nếu job nằm trong thư mục con, đường dẫn source phải
+tính từ thư mục gọi lệnh hoặc dùng đường dẫn tuyệt đối. Compiler và chương trình
+bài giải chạy với thư mục làm việc là thư mục tạm riêng của worker.
+
 ## Các giới hạn thật
 
 - Deadline wall-clock từng case tối đa 60 giây. Khi hết hạn worker Node kết thúc

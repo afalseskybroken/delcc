@@ -10,10 +10,12 @@ written down, treat it as not existing — and fix that by writing it down.
 ## What delcc is, in one paragraph
 
 delcc is an independent, inspectable desktop client for the TMATH competitive
-programming judge (`oj.tmathcoding.vn`). It talks only to the judge's documented
-public API. It has no telemetry, no analytics, no crash reporting, and no
-undocumented behavior: every network call it can make is listed in
-[SECURITY.md](SECURITY.md), and that list is the contract. It exists because the
+programming judge (`oj.tmathcoding.vn`). It uses the judge's documented public
+API and the additional network services listed in SECURITY.md. It has no
+telemetry, analytics or crash reporting. The network inventory is the contract.
+[SECURITY.md](SECURITY.md)
+
+It exists because the
 official client is closed-source, and some of its users wanted one they could
 read, audit, and fix. It started as a small mitigation experiment and snowballed.
 That is the whole story — you lose nothing by starting here.
@@ -24,11 +26,19 @@ That is the whole story — you lose nothing by starting here.
 2. [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit and why they are that way.
 3. [BUILDING.md](BUILDING.md) — toolchains, per-platform notes, release gates.
 4. [SECURITY.md](SECURITY.md) — the honest-client contract and the current threat model.
-5. `todo.md` — the ledger. Every pass since the beginning is logged there, with
-   the reasoning. It is the closest thing to history this project has.
-6. `states.md` — current feature state, what is done, what is staged.
-7. `../docs/api-docs.md` + `../tools/openapi-frontend.json` — the API contract
-   delcc is written against. Read-only references; delcc never redefines them.
+5. Git history, pull requests and [AUDITS.md](AUDITS.md) — published changes,
+   adjudications and their verification boundaries.
+6. [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md) — contribution
+   and agent guidance, with the executable gates in the
+   [CI workflow](../.github/workflows/ci.yml).
+7. The live OpenAPI specification is the public, read-only API contract.
+   [OpenAPI](https://oj.tmathcoding.vn/api/v3/openapi.json)
+
+The maintainer's `todo.md` ledger, `states.md` and API mirrors
+(`../docs/api-docs.md` and `../tools/openapi-frontend.json`) are optional private
+handoff material. A fresh clone contains the public sources above. Record
+successor-critical decisions in public commits, PRs and docs after removing
+private workspace details.
 
 ## The trees (layouts)
 
@@ -65,18 +75,23 @@ it in spirit, whatever the repo says:
    changes closed (it stays non-commercial); the forced-open-fork property of
    the old CC SA is gone. If that property is ever needed again, the planned
    revisit is the Fair Core License family.
-6. **The ledger.** Every pass gets a `todo.md` entry: what, why, hashes, gates.
-   This is how a distributed, relay-driven workflow stayed coherent — keep it.
+6. **The change record.** Record what changed, why, the source commit and the
+   relevant checks in commits and PRs. The maintainer also keeps a private
+   `todo.md` ledger with build hashes and local context.
 
 ## Release ritual (as practiced)
 
-1. Pass entry in `todo.md` describing the change.
-2. Gates: `tsc --noEmit` clean, i18n lint clean, `vite build` clean,
-   `cargo build`/`cargo test` real-exit verified (see the pipe-eaten-exit warning).
-3. Version bumped per the two-spellings rule (human release name vs machine semver).
-4. Artifact into `../ship-staging/delcc-v<version>/` with a README (EN+VI), the
-   exe, and `hash.txt` (SHA256 of exe and zip). Zip it.
-5. `states.md` updated if feature state moved.
+1. Record the release scope and exact source commit in its PR or release notes.
+   The maintainer may also retain a private ledger entry.
+2. Run the current gates and preserve their real exit statuses.
+   [BUILDING.md](BUILDING.md)
+3. Bump all seven version carriers under the two-spellings rule.
+4. Stage the binary, bilingual README, zip and full SHA-256 hashes. Record tool
+   versions and the checks supporting any artifact claims.
+   [RELEASE-VERIFICATION.md](RELEASE-VERIFICATION.md)
+5. Publish the authorized release using the current contributor procedure and
+   update the public feature or limitation docs when their subjects change.
+   [CONTRIBUTING.md](../CONTRIBUTING.md#cutting-a-release)
 
 ## On the origin (for context, not for mileage)
 
@@ -90,14 +105,16 @@ thing worth inheriting.
 
 ## If the maintainer disappears tomorrow
 
-Fork it — that is what the license is for. delcc is **PolyForm Noncommercial
-1.0.0** ([LICENSE](../LICENSE)): any fork inherits the non-commercial
-constraint, so a commercial takeover is legally excluded from the start, not
-just frowned upon. A fork may keep its changes closed (PolyForm has no
-ShareAlike) — the inspectability of THIS repo is what the license protects. The repo
-stands on its own. The docs in this set plus the ledger contain the operating
-knowledge. Start a `todo.md` pass entry with your name on it — that is how
-every maintainer here signed their work, and how you sign yours.
+You can fork delcc under **PolyForm Noncommercial 1.0.0** for the permitted
+purposes defined in the license. It includes noncommercial-purpose restrictions
+and notice obligations. It permits the licensor to grant other licenses, and
+contains no requirement to publish a fork's source. Public inspectability comes
+from publishing this repository. The license text governs the permissions.
+[LICENSE](../LICENSE)
+
+Use the public read order above to establish the current source and open work.
+Record your changes and validation in commits and PRs so the next maintainer
+can continue from that published history.
 
 A note on the epigraph in the README — *"and in that light, I find
 deliverance"*: it was the founder's, borrowed from something they loved, kept

@@ -55,6 +55,12 @@ maintainer                worker operator (you)           GitHub
    `results: <job name> — <your handle>`. The results file records verdicts,
    timings, and your toolchain line — nothing else leaves your machine.
 
+Relative paths for the job file, its `source` value and `--out` resolve from
+the directory where you invoke the worker. A job stored in a subdirectory must
+name its source relative to that invocation directory, or use an absolute path.
+Compiler and executed solution processes use the worker's temporary directory
+as their working directory.
+
 ### What the worker enforces (on your behalf, not the requester's)
 
 - **Time limit**: each case has a wall-clock deadline capped at 60 s. On timeout

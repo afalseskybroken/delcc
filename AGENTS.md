@@ -12,7 +12,7 @@ agent work mergeable. Human contributors: [CONTRIBUTING.md](CONTRIBUTING.md).
 2. **Honest-client doctrine is the spine.** No fake features, no stubbed
    flows, no telemetry, no analytics, no forced updates, no undocumented
    endpoints. Violating it is the only mistake that gets a whole pass
-   reverted. Full digest: [CONTRIBUTING.md](CONTRIBUTING.md §Doctrine digest).
+   reverted. Full digest: [CONTRIBUTING.md](CONTRIBUTING.md#doctrine-digest-the-short-version--see-successionmd-for-the-full-text).
 3. **The API contract is read-only.** Never invent endpoints. The public canon
    is the live spec at `https://oj.tmathcoding.vn/api/v3/openapi.json`;
    `docs/api-docs.md` references in this repo point at the maintainer's
