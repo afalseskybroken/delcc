@@ -13,58 +13,27 @@ export function isInteger(s: string) {
   return parseInt(s).toString() === s;
 }
 
-export function padNode(
-  u: string,
-  testCaseNumber: number,
-  inputFormat: InputFormat,
-) {
-  for (let i = 0; i < testCaseNumber; i++) u = "⋅" + u;
-  if (inputFormat === "parentChild") u = "ρ" + u;
-  return u;
+// Internal ownership is delimited metadata; user rho/dot characters are data.
+const NODE_PREFIX = /^\u0001age:([pe]):(\d+):/;
+export function padNode(u: string, testCaseNumber: number, inputFormat: InputFormat) {
+  return `\u0001age:${inputFormat === "parentChild" ? "p" : "e"}:${testCaseNumber}:${JSON.stringify(u)}`;
 }
-
+export function getHiddenPrefix(u: string) { return NODE_PREFIX.exec(u)?.[0] ?? ""; }
 export function stripNode(u: string) {
-  while (u.length >= 1 && (u[0] === "ρ" || u[0] === "⋅")) {
-    u = u.substring(1);
-  }
-  return u;
+  const prefix = getHiddenPrefix(u);
+  if (!prefix) return u;
+  try { const value: unknown = JSON.parse(u.slice(prefix.length)); return typeof value === "string" ? value : u; }
+  catch { return u; }
 }
-
-export function getHiddenPrefix(u: string) {
-  let prefix = "";
-  for (let i = 0; i < u.length; i++) {
-    if (u[i] === "ρ" || u[i] === "⋅") {
-      prefix += u[i];
-    }
-  }
-  return prefix;
-}
-
-export function getTestCase(u: string) {
-  let toDeduct = 0;
-  if (u.length && u[0] == "ρ") toDeduct++;
-  return u.length - stripNode(u).length - toDeduct;
-}
-
+export function getTestCase(u: string) { return Number(NODE_PREFIX.exec(u)?.[2] ?? 0); }
 export function sortNodes(nodes: string[], toStrip: boolean = true) {
-  if (nodes.length === 0) return [];
-
-  const hiddenPrefix = getHiddenPrefix(nodes[0]);
-
-  nodes = nodes.map((u) => stripNode(u));
-
-  let ints = nodes.filter((s: string) => isInteger(s));
-  let notInts = nodes.filter((s: string) => !isInteger(s));
-
-  ints.sort((x: string, y: string) => parseInt(x) - parseInt(y));
-  notInts.sort();
-
-  if (!toStrip) {
-    ints = ints.map((u: string) => hiddenPrefix + u);
-    notInts = notInts.map((u: string) => hiddenPrefix + u);
-  }
-
-  return [...ints, ...notInts];
+  const sorted = [...nodes].sort((a, b) => {
+    const x = stripNode(a), y = stripNode(b), xi = isInteger(x), yi = isInteger(y);
+    if (xi && yi) return Number(x) - Number(y) || a.localeCompare(b);
+    if (xi !== yi) return xi ? -1 : 1;
+    return x < y ? -1 : x > y ? 1 : a.localeCompare(b);
+  });
+  return toStrip ? sorted.map(stripNode) : sorted;
 }
 
 export function getDefaultGraph() {

@@ -1,1 +1,1 @@
-export { mountAge, updateAge, unmountAge, resetGraphView, getGraphView, type AgeData } from "./age-embed";
+export { mountAge, updateAge, unmountAge, resetGraphView, getGraphView, type AgeData, type AgeStats } from "./age-embed";

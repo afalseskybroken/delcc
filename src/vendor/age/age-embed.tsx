@@ -61,14 +61,17 @@ function defaults(dark: boolean): Settings {
   };
 }
 
+export interface AgeStats { nodes: number; edges: number; }
+
 function buildTestCases(rootsText: string, edgesText: string): TestCases {
   // roots/isolated vertices come in as arg 1 (pass #114) — they land FIRST in the node
   // set, which is what the tree layering uses as its depth-start (Official's
   // "Đỉnh gốc / đỉnh rời" semantics)
   const parsed = parseGraphInputEdges(rootsText, edgesText, "", 1);
+  if (parsed.status !== "OK" || !parsed.graph) throw new Error(parsed.error ?? "Invalid graph input.");
   const m: TestCases = new Map();
   m.set(1, {
-    graphEdges: parsed.graph ?? getDefaultGraph(),
+    graphEdges: parsed.graph,
     graphParChild: getDefaultGraph(),
     inputFormat: "edges",
   });
@@ -104,9 +107,8 @@ function AgeCanvas(props: {
 let root: Root | null = null;
 let hostEl: HTMLElement | null = null;
 
-function render(data: AgeData): void {
-  if (!root || !hostEl) return;
-  const cases = buildTestCases(data.rootsText, data.edgesText);
+function render(data: AgeData, cases: TestCases): AgeStats {
+  if (!root || !hostEl) throw new Error("Graph is not mounted.");
   root.render(
     <div className={`tm-age-scope ${data.dark ? "dark" : "light"} bg-ovr text-text w-full h-full overflow-hidden no-scrollbar`}>
       <AgeCanvas
@@ -119,21 +121,28 @@ function render(data: AgeData): void {
       />
     </div>,
   );
+  const graph = cases.get(1)!.graphEdges;
+  return { nodes: graph.nodes.length, edges: graph.edges.length };
 }
 
-export function mountAge(host: HTMLElement, data: AgeData): void {
+export function mountAge(host: HTMLElement, data: AgeData): AgeStats {
+  const cases = buildTestCases(data.rootsText, data.edgesText);
+  if (root && hostEl !== host) unmountAge();
   hostEl = host;
   if (!root) root = createRoot(host);
-  render(data);
+  return render(data, cases);
 }
 
-export function updateAge(data: AgeData): void {
-  if (root) render(data);
+export function updateAge(data: AgeData, host?: HTMLElement): AgeStats | undefined {
+  if (!root || (host && host !== hostEl)) return;
+  const cases = buildTestCases(data.rootsText, data.edgesText);
+  return render(data, cases);
 }
 
 export { resetGraphView, getGraphView, zoomGraphView, panGraphView } from "./components/animateGraph";
 
-export function unmountAge(): void {
+export function unmountAge(host?: HTMLElement): void {
+  if (host && hostEl !== host) return;
   root?.unmount();
   root = null;
   hostEl = null;
