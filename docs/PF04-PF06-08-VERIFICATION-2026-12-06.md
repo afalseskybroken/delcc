@@ -72,6 +72,27 @@ Python producer and explicit Rust consumer smoke on Windows and Linux. Local
 tool versions were Rust/Cargo 1.100.0, Node 24.14.0, Python 3.14.3, GDB 14.2 and
 g++ 13.2.0. The native build used the existing `tmath` frontend distribution.
 
+## First hosted run and CI follow-up
+
+After publication, run `47604050982` on `1b0b248` completed all nine jobs.
+Browser and five independent Windows feature checks passed. The Windows and
+Linux Rust builds/unit suites passed before both jobs failed the new Python
+3.12 producer fixture. Its single `n` could stop inside the inlined setup
+comprehension rather than at the prepared frame. The fixture now runs to an
+owned line-2 temporary breakpoint and verifies the line-1/line-2 stop sequence;
+the full production-payload equality assertion is retained. It passes on local
+Python 3.12.6 and 3.14.3. This was a fixture scheduling defect, not evidence of
+incorrect production locals serialization.
+
+The frontend job passed its source tests, build and closure check, then failed
+the existing production advisory gate on DOMPurify 3.4.17
+(`GHSA-hrxw-jjj6-2g2j`, affected versions below 3.5.0). The dependency floor and
+lockfile are updated to 3.5.0. The unchanged audit policy then reported zero
+production advisories. This adds no dependency and does not waive the gate.
+The follow-up commit requires a complete new hosted run; consult its current
+PR checks for the final disposition. The earlier receipts above remain local,
+dated results and must not be mistaken for a claim that the first CI run passed.
+
 ## Remaining verification boundaries
 
 - [severity:verification] [state:open] [difficulty:moderate] [effort:1–3h]

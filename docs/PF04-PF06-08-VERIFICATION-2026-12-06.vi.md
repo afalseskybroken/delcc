@@ -51,6 +51,23 @@ Rust/Cargo 1.100.0, Node 24.14.0, Python 3.14.3, GDB 14.2, g++ 13.2.0; native
 build dùng dist tmath sẵn có. Lệnh opt-in ở [BUILDING.vi.md](BUILDING.vi.md).
 CI nay khai báo producer Python và consumer Rust trên Windows/Linux.
 
+## Lần hosted đầu và sửa CI
+
+Run `47604050982` tại `1b0b248` chạy đủ chín job. Browser và năm Windows feature
+check đạt. Build/unit Rust Windows/Linux đạt trước khi cả hai job lỗi fixture
+Python 3.12: một lệnh `n` có thể dừng giữa comprehension setup thay vì frame đã
+chuẩn bị. Fixture nay chạy đến temporary breakpoint ở dòng 2 và assert stop
+dòng 1 rồi dòng 2; giữ nguyên so sánh payload production đầy đủ. Đã đạt local
+trên Python 3.12.6 và 3.14.3. Đây là lỗi điều phối fixture, không chứng minh
+production serialize locals sai.
+
+Frontend đạt source test/build/closure rồi bị gate advisory hiện hữu chặn vì
+DOMPurify 3.4.17 (`GHSA-hrxw-jjj6-2g2j`, ảnh hưởng version dưới 3.5.0). Đã nâng
+floor dependency và lockfile lên 3.5.0; audit policy giữ nguyên trả zero advisory
+production. Không thêm dependency hay bỏ gate. Follow-up commit cần chạy lại
+toàn CI; xem check ở PR head để biết kết quả cuối. Receipt local phía trên không
+khẳng định run hosted đầu đạt.
+
 Nhánh chứng cứ còn mở:
 
 - [severity:verification] [state:open] [difficulty:moderate] [effort:1–3h]

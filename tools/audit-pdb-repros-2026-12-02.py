@@ -116,9 +116,13 @@ def run_fixture(label, setup, entries, *, stream_probe=False, target_wire=None):
         # Isolate PDB's optional rc lookup; only the child sees these paths.
         child_environment.update(HOME=temporary, USERPROFILE=temporary)
         child_environment["PYTHONIOENCODING"] = "utf-8"
+        # Python 3.12 inlines dict comprehensions and can emit another line-1
+        # trace event during setup. A single `n` can therefore inspect its
+        # unfinished frame (only `index = 0`) instead of the prepared locals.
+        # Run to the owned second line and verify that stop before querying.
         completed = subprocess.run(
             [sys.executable, "-I", "-u", "-c", wrapper],
-            input=("n\n" + PREPARE_FRAME + "\n" + COMMAND + "\nq\n").encode("utf-8"),
+            input=("tbreak 2\nc\n" + PREPARE_FRAME + "\n" + COMMAND + "\nq\n").encode("utf-8"),
             capture_output=True,
             timeout=15,
             cwd=directory,
@@ -131,7 +135,11 @@ def run_fixture(label, setup, entries, *, stream_probe=False, target_wire=None):
         control = completed.stdout.decode("utf-8")
         diagnostics = completed.stderr.decode("utf-8")
         assert ERROR not in control, (label, "producer evaluation failed")
-        assert sum(STOP in line for line in control.splitlines()) == 2, label
+        stops = [line[line.index(STOP):] for line in control.splitlines() if STOP in line]
+        assert stops == [
+            STOP + "> (1)<module>()",
+            STOP + "> (2)<module>()",
+        ], (label, "fixture must finish setup before the production locals query", stops)
         # read_line_capped consumes LF but retains a CR on Windows. Count the
         # captured bytes directly so boundary observations match its input.
         lines = [line for line in completed.stdout.split(b"\n") if REPLY.encode() in line]
