@@ -2730,8 +2730,10 @@ legitimate += 1
     fn production_pdb_closed_control_is_reaped_smoke() {
         let binary = std::env::var("DELCC_TEST_PYTHON").expect("set DELCC_TEST_PYTHON");
         // Both closes and the sentinel are on one physical line, so PDB cannot
-        // attempt its next stop-frame write between them.
-        let source = "import os, json\nprint(json.dumps([os.getpid(), os.getcwd()]), flush=True)\nos.close(1); os.close(2); open('both-fds-closed', 'w').write('closed')\nvalue = 7\n";
+        // attempt its next stop-frame write between them. The fixture-only delay
+        // deliberately exposes EOF before sentinel readiness on every platform;
+        // the condition-based waiter below, not a cleanup delay, handles that gap.
+        let source = "import os, json, time\nprint(json.dumps([os.getpid(), os.getcwd()]), flush=True)\nos.close(1); os.close(2); time.sleep(0.05); open('both-fds-closed', 'w').write('closed')\nvalue = 7\n";
         let id = "pdb-closed-control";
         let (cleanup, first) = smoke_start("python", binary, source, id);
         assert!(!first.exited);
@@ -2750,7 +2752,17 @@ legitimate += 1
         let snapshot = crate::debug::step("over", 1, Some(id)).expect("control EOF must return a terminal snapshot");
         assert!(snapshot.exited, "EOF ends the protocol session");
         assert!(started.elapsed() < Duration::from_secs(10), "EOF does not consume a step timeout");
-        assert_eq!(fs::read_to_string(dir.join("both-fds-closed")).unwrap(), "closed", "both closes executed before the next attempted stop");
+        // EOF becomes observable as soon as fd 1 closes, before the rest of
+        // that physical source line has necessarily written its sentinel.
+        let sentinel = dir.join("both-fds-closed");
+        let sentinel_deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let observed = fs::read_to_string(&sentinel);
+            if matches!(&observed, Ok(contents) if contents == "closed") { break; }
+            assert!(Instant::now() < sentinel_deadline,
+                "both closes must complete before the next attempted stop; last sentinel read: {observed:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         // A terminal protocol snapshot alone does not prove process death.
         // Successful Stop waits on the owned child, then removes its directory.
         stop_pdb_smoke(&cleanup, id);

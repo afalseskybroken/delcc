@@ -29,6 +29,11 @@ ghi tách dòng, đồng thời đưa frame qua reader/parser Rust thật mà kh
 sách từ chối toàn bộ reply. Cách này thu hẹp một race có thể tránh; không hứa
 pipe atomic với kích thước bất kỳ hoặc cô lập code thù địch.
 
+Lần hosted đầu `47720557812` phát hiện race trong fixture EOF Linux mới:
+EOF giao thức đến trước khi sentinel hoàn tất được ghi xong. Fixture nay chủ ý
+tách hai sự kiện và chờ đủ nội dung sentinel với deadline hữu hạn, giữ nguyên
+các assertion xác minh Stop và cleanup.
+
 Kiểm tra Windows local (Rust 1.100.0, Python 3.14.3, Node 24.14.0) đều đạt:
 83 test Rust mặc định; sáu smoke PDB thật chạy tuần tự, gồm deadline production
 30 giây khi lệnh bị đọc mất và khôi phục; 12 fixture producer; build có khóa và

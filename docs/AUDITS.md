@@ -32,6 +32,11 @@ the original split-write producer and passes emitted frames through the real Rus
 reader/parser without weakening whole-reply refusal. This narrows an avoidable
 race; it does not promise arbitrary-size pipe atomicity or hostile-code isolation.
 
+Initial hosted run `47720557812` exposed a race in the new Linux EOF fixture:
+protocol EOF arrived before its completion sentinel was fully written. The
+fixture now deliberately separates those events and waits on complete sentinel
+contents with a bounded deadline, retaining verified Stop and cleanup assertions.
+
 Windows local validation (Rust 1.100.0, Python 3.14.3, Node 24.14.0) passed:
 83 default Rust tests; six serial real-PDB smokes, including the actual 30-second
 command-theft deadline and recovery; 12 producer fixtures; locked build and
