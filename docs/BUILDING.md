@@ -166,6 +166,8 @@ available from the repo root with Python 3.12+:
 the Rust producer/consumer smoke on Windows and Linux; hosted success must be
 checked separately from local Windows results.
 
+`cargo test --locked production_pdb_ -- --ignored --test-threads=1` selects the Python-only wire and production-I/O smokes. Both Windows and Linux CI run this filter with an absolute Python path and a three-minute outer deadline. Assertions cover real progress under wrong-nonce noise, bounded flood output, control-EOF cleanup and stolen-command timeout/recovery. The command-theft fixture deliberately waits for the 30-second production deadline. Complete-line writes narrow an avoidable interleaving window; they do not isolate hostile code sharing the Python process.
+
 ## Release ritual
 
 1. Pass entry in `todo.md` (what / why / gates / hashes).

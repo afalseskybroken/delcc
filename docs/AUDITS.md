@@ -7,6 +7,41 @@ named revisions. A historical “clean” verdict is limited by its method, fixt
 and observation date; it does not establish that the current source or an older
 released binary is defect-free. Corrections and later findings remain visible.
 
+## PDB control-stream re-audit — 2026-12-07
+
+A maintainer-supplied follow-up targets merged source `d3e0af9`. Its retained
+pp1–pp6 receipts come from a newly compiled Linux test harness, not an identified
+Windows release executable. They document nonce-aware forgery, direct-descriptor
+interference, bounded floods, closed descriptors, command-stream theft and MI
+nesting observations. The pack's exit codes alone are not regression assertions;
+its broader build, browser, secret-scan and old-object-fetch claims have no raw
+receipts in that pack and retain their separate evidence status.
+
+[severity:P3] [state:disclosed] [difficulty:architecture]
+[vector:debuggee-trust-boundary] Per-session nonces distinguish stale/accidental
+frames; the same-process debuggee can read the wrapper nonce and forge or disrupt
+its own control stream. This limitation was already disclosed and is now stated
+explicitly in [SECURITY.md](SECURITY.md). Moving the wrapper cannot establish
+process isolation. The debuggee's existing full user rights remain the relevant
+execution boundary; the review does not establish host safety.
+
+[severity:P3] [state:fixed-and-verified-local] [difficulty:small]
+[vector:whole-frame-control-write] Success/error replies now include their newline
+in one write, followed by a flush. A deterministic interleaving regression rejects
+the original split-write producer and passes emitted frames through the real Rust
+reader/parser without weakening whole-reply refusal. This narrows an avoidable
+race; it does not promise arbitrary-size pipe atomicity or hostile-code isolation.
+
+Windows local validation (Rust 1.100.0, Python 3.14.3, Node 24.14.0) passed:
+83 default Rust tests; six serial real-PDB smokes, including the actual 30-second
+command-theft deadline and recovery; 12 producer fixtures; locked build and
+all-target Clippy; 17 frontend/browser/producer gates, fresh Vite build and the
+production advisory policy. CI explicitly runs all six PDB smokes on Windows and
+Linux; hosted minimum-version/platform results belong to the run at the PR head.
+The audit's Linux timings and probabilistic forged-frame counts remain observations,
+not thresholds. Prior PF04/PF06–08 receipts, GUI exit-event proof, macOS coverage
+and release provenance retain their separate recorded scopes.
+
 ## PF04 and PF06–08 local verification — 2026-12-06
 
 [Test-first verification and subsequent self-audit](PF04-PF06-08-VERIFICATION-2026-12-06.md)

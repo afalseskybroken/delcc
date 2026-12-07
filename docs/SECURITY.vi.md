@@ -164,7 +164,7 @@ vẫn có thể dùng mạng của host; restricted Run token không phải fire
   `%SystemRoot%\System32` (chỉ dùng tên trần khi không lấy được biến môi trường),
   nên một `taskkill.exe` đặt cạnh app không thể che khuất nó (#154)
 
-## Luồng điều khiển Python và giới hạn locals (cập nhật 2026-12-06)
+## Luồng điều khiển Python và giới hạn locals (cập nhật 2026-12-07)
 
 delcc tạo wrapper trong thư mục temp của phiên để chạy bản nháp dưới `pdb`.
 Stdin của chương trình là file test (`input()` không đọc pipe lệnh), còn stdout
@@ -172,7 +172,13 @@ ghi thẳng vào file output của phiên. Frame stop/locals của PDB dùng pip
 của tiến trình con (`sys.__stdout__`); stderr thông thường của chương trình được
 đọc riêng vào đuôi chẩn đoán có giới hạn. Nonce riêng mỗi phiên phân biệt frame
 cũ hoặc vô tình trùng. Code cùng process Python có thể đọc trạng thái wrapper
-và handle, nên marker này không tạo sandbox. Bộ lệnh cố định là n/s/r/c và một
+và handle, nên marker này không tạo sandbox. Nonce có trong wrapper được tạo và
+không phải bí mật đối với chương trình đang debug. Code cố ý có thể lấy nonce,
+ghi trực tiếp vào descriptor điều khiển, giả frame stop/locals hoặc làm gián đoạn
+truy vấn. Điều này có thể làm sai lệch hoặc gián đoạn chính phiên debug đó;
+chuyển file wrapper không cô lập được code chạy cùng process. Giả frame không
+cấp thêm quyền ngoài toàn quyền user mà chương trình đang debug đã có.
+Bộ lệnh cố định là n/s/r/c và một
 truy vấn locals mỗi lần dừng; không chuyển tiếp lệnh tùy ý. Binary được chạy là
 Python đã qua allowlist.
 

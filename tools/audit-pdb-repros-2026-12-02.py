@@ -60,7 +60,8 @@ WRAPPER_TEMPLATE = rust_string(
 )
 assert "_DelccPdb(stdin=sys.__stdin__, stdout=sys.__stdout__)" in WRAPPER_TEMPLATE
 assert "sys.stdout = io.TextIOWrapper" in WRAPPER_TEMPLATE
-assert "file=__import__('sys').__stdout__" in COMMAND_TEMPLATE
+assert "__import__('sys').__stdout__.write(" in COMMAND_TEMPLATE
+assert "__import__('sys').__stdout__.flush()" in COMMAND_TEMPLATE
 REPLY = marker("pdb_locals_reply_marker")
 ERROR = marker("pdb_locals_error_marker")
 STOP = marker("pdb_stop_marker")
@@ -190,6 +191,63 @@ def run_fixture(label, setup, entries, *, stream_probe=False, target_wire=None):
     return len(wire)
 
 
+class InterleavingCapture:
+    """Insert a diagnostic after each write to expose split-frame emission."""
+
+    def __init__(self):
+        self.writes = []
+        self.wire = []
+        self.flushes = 0
+
+    def write(self, value):
+        self.writes.append(value)
+        self.wire.extend((value, "ordinary-interleaved-noise\n"))
+        return len(value)
+
+    def flush(self):
+        self.flushes += 1
+
+
+class RefusesRepr:
+    def __repr__(self):
+        raise RuntimeError("owned evaluation failure")
+
+
+def complete_line_regressions():
+    for label, values, prefix in (
+        ("pdb-complete-success-line", {"complete_line": 7}, REPLY),
+        ("pdb-complete-error-line", {"broken": RefusesRepr()}, ERROR),
+    ):
+        capture = InterleavingCapture()
+        original = sys.__stdout__
+        sys.__stdout__ = capture
+        try:
+            exec(command_script, {"__builtins__": builtins, **values})
+        finally:
+            sys.__stdout__ = original
+        assert len(capture.writes) == 1, (label, "control frame split across writes")
+        assert capture.flushes == 1, (label, "control frame must be flushed once")
+        frame = capture.writes[0]
+        assert frame.startswith(prefix) and frame.endswith("\n"), label
+        assert frame.count("\n") == 1, label
+        lines = "".join(capture.wire).splitlines()
+        assert lines == [frame[:-1], "ordinary-interleaved-noise"], label
+        if prefix == REPLY:
+            rows = json.loads(lines[0][len(REPLY):])
+            assert ["complete_line", "int", "7"] in rows, label
+        else:
+            assert lines[0] == ERROR + "evaluation failed", label
+        report(
+            probe=label,
+            result="producer-regression-pass",
+            writes=len(capture.writes),
+            flushes=capture.flushes,
+            rustConsumerExecuted=False,
+            policyObservation="one complete-line write precedes interleaved diagnostics",
+        )
+
+
+complete_line_regressions()
 normal = {"quotes": "both ' and \" quotes", "unicode": "h\u00e9llo\U0001f600", "control": "\x00\n\t"}
 run_fixture("pdb-control-and-diagnostics-separated", repr(normal), normal, stream_probe=True)
 ascii_rows = {f"local_{index:03}": "x" * 1998 for index in range(140)}
@@ -226,7 +284,7 @@ for wire_bytes in fences:
 
 report(
     result="producer-regressions-pass",
-    fixtures=6 + len(fences),
+    fixtures=8 + len(fences),
     classification="bounded-whole-reply-refusal-policy",
     closureClaim=False,
     remainingEvidence="Rust reader/consumer tests and application integration are independent",

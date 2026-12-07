@@ -239,7 +239,7 @@ while Ctrl is held):
   blast radius as a normal run" wording predated the #159 Run sandbox and is no longer
   true); the whole gdb+inferior tree runs under a KILL_ON_JOB_CLOSE Job
   Object and `taskkill /T /F` on stop;
-- **Python (pass #124; control stream updated 2026-12-06)** runs on its own
+- **Python (pass #124; control stream updated 2026-12-07)** runs on its own
   lane: delcc generates a wrapper script in the session temp dir that runs
   the draft under `pdb`. The debuggee's stdin is the case file (`input()`
   reads the case, never the command pipe), and its stdout writes through to
@@ -247,7 +247,13 @@ while Ctrl is held):
   pipe (`sys.__stdout__`); ordinary debuggee stderr is drained separately into
   a bounded diagnostic tail. Per-session nonces distinguish stale/accidental
   frames; code in the same Python process can inspect wrapper state and handles,
-  so these markers do not establish a sandbox. The fixed command set is n/s/r/c
+  so these markers do not establish a sandbox. The nonce is present in the
+  generated wrapper and is not a secret from the debuggee. Deliberate code can
+  recover it, write directly to the control descriptor, forge stop/locals frames
+  or disrupt a query. This can falsify or interrupt its own debugging session;
+  moving the wrapper file does not isolate code running in the same process.
+  Frame forgery adds no privilege beyond the debuggee's existing full user rights.
+  The fixed command set is n/s/r/c
   plus one locals query per stop, with no raw passthrough. Only the allowlisted
   Python binary is executed;
 - **Python locals use bounded whole-reply refusal (PF07).** The producer selects

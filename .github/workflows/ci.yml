@@ -129,7 +129,7 @@ jobs:
       - name: PDB producer and stream regressions
         timeout-minutes: 3
         run: python tools/audit-pdb-repros-2026-12-02.py
-      - name: PDB producer through bounded Rust consumer
+      - name: PDB wire boundaries and hostile-I/O production smokes
         timeout-minutes: 3
         working-directory: src-tauri
         shell: pwsh
@@ -138,7 +138,7 @@ jobs:
         run: |
           $env:DELCC_TEST_PYTHON = (& python -c "import sys; print(sys.executable)")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked production_pdb_locals_wire_boundaries_smoke -- --ignored --test-threads=1
+          cargo test --locked production_pdb_ -- --ignored --test-threads=1
       - name: clippy (blocking — setup-rust-toolchain pins RUSTFLAGS=-D warnings)
         run: cargo clippy --locked -- -D warnings
         working-directory: src-tauri
@@ -217,14 +217,14 @@ jobs:
       - name: PDB producer and stream regressions
         timeout-minutes: 3
         run: python tools/audit-pdb-repros-2026-12-02.py
-      - name: PDB producer through bounded Rust consumer
+      - name: PDB wire boundaries and hostile-I/O production smokes
         timeout-minutes: 3
         working-directory: src-tauri
         env:
           DELCC_LAYOUT: tmath
         run: |
           export DELCC_TEST_PYTHON="$(python -c 'import sys; print(sys.executable)')"
-          cargo test --locked production_pdb_locals_wire_boundaries_smoke -- --ignored --test-threads=1
+          cargo test --locked production_pdb_ -- --ignored --test-threads=1
       - name: Clippy all targets on Linux
         run: cargo clippy --locked --all-targets -- -D warnings
         working-directory: src-tauri

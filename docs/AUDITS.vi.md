@@ -4,6 +4,41 @@ Bản EN và toàn bộ các wave lịch sử: [AUDITS.md](AUDITS.md). Một k�
 cũ chỉ có phạm vi phương pháp, fixture và ngày quan sát của nó; không chứng minh
 source hiện tại hay binary cũ không có lỗi. Các correction được giữ công khai.
 
+## Audit lại luồng điều khiển PDB — 2026-12-07
+
+Follow-up do maintainer cung cấp nhắm source đã merge `d3e0af9`. Receipt pp1–pp6
+được giữ lại đến từ test harness Linux biên dịch mới, không phải executable phát
+hành Windows đã xác định danh tính. Chúng ghi nhận giả frame khi biết nonce,
+can thiệp descriptor trực tiếp, flood có giới hạn, đóng descriptor, lấy lệnh từ
+command stream và độ lồng MI. Exit code của pack không thay thế assertion
+regression; các khẳng định rộng hơn về build, browser, quét secret và fetch object
+cũ không có raw receipt trong pack, nên giữ trạng thái chứng cứ riêng.
+
+[severity:P3] [state:disclosed] [difficulty:architecture]
+[vector:debuggee-trust-boundary] Nonce riêng mỗi phiên phân biệt frame cũ hoặc vô
+tình trùng; chương trình debug cùng process có thể đọc nonce trong wrapper và giả
+hoặc làm gián đoạn chính control stream của mình. Giới hạn này đã được công bố,
+nay nêu rõ hơn trong [SECURITY.vi.md](SECURITY.vi.md). Chuyển wrapper không tạo
+cô lập process. Toàn quyền user mà chương trình debug đã có vẫn là ranh giới thực
+thi cần xét; review này không xác nhận host an toàn.
+
+[severity:P3] [state:fixed-and-verified-local] [difficulty:small]
+[vector:whole-frame-control-write] Reply thành công/lỗi nay gồm ký tự xuống dòng
+trong một lần write rồi flush. Regression xen kẽ xác định từ chối producer cũ
+ghi tách dòng, đồng thời đưa frame qua reader/parser Rust thật mà không nới chính
+sách từ chối toàn bộ reply. Cách này thu hẹp một race có thể tránh; không hứa
+pipe atomic với kích thước bất kỳ hoặc cô lập code thù địch.
+
+Kiểm tra Windows local (Rust 1.100.0, Python 3.14.3, Node 24.14.0) đều đạt:
+83 test Rust mặc định; sáu smoke PDB thật chạy tuần tự, gồm deadline production
+30 giây khi lệnh bị đọc mất và khôi phục; 12 fixture producer; build có khóa và
+Clippy all-targets; 17 gate frontend/browser/producer, Vite build mới và chính
+sách advisory production. CI chọn rõ cả sáu smoke PDB trên Windows/Linux; kết quả
+hosted ở phiên bản tối thiểu và từng nền tảng thuộc lần chạy tại head PR.
+Timing Linux và số frame giả được chấp nhận theo xác suất trong audit vẫn là
+quan sát, không phải ngưỡng bảo đảm. Bằng chứng PF04/PF06–08 trước đó, GUI exit
+event, phạm vi macOS và nguồn gốc bản phát hành giữ phạm vi riêng đã ghi.
+
 ## Kiểm tra PF04 và PF06–08 local — 2026-12-06
 
 [Test trước, tự review sau](PF04-PF06-08-VERIFICATION-2026-12-06.vi.md)

@@ -158,6 +158,8 @@ Python 3.12+: `python tools/audit-pdb-repros-2026-12-02.py`. CI chạy suite
 producer và smoke Rust producer/consumer trên Windows/Linux; kết quả Windows
 local không thay thế lần chạy hosted.
 
+`cargo test --locked production_pdb_ -- --ignored --test-threads=1` chọn các smoke chỉ cần Python cho wire và I/O qua đường production. CI Windows và Linux đều chạy filter này với đường dẫn Python tuyệt đối và timeout ngoài ba phút. Các assertion kiểm tiến độ thật khi có nhiễu sai nonce, output flood có giới hạn, cleanup sau EOF điều khiển và timeout/khôi phục khi lệnh bị đọc mất. Fixture đánh cắp lệnh chủ ý chờ deadline production 30 giây. Ghi trọn dòng thu hẹp một cửa sổ xen kẽ có thể tránh; không cô lập code thù địch chạy chung process Python.
+
 ## Nghi thức phát hành
 
 1. Pass entry vào `todo.md` (what / why / gates / hashes).
