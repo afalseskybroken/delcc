@@ -12,7 +12,7 @@ xanh trước đó không xác minh source mới này. Chưa thay binary preview
 trong đợt điều tra này.
 
 **MP-01 — số đo editor cũ sau khi font tải xong.** [severity:P2]
-[state:scoped-fixed-local-verified] [difficulty:medium]
+[state:scoped-fixed-verified] [difficulty:medium]
 [vector:refresh-font-metrics] Editor đo bằng font dự phòng có thể giữ độ rộng ký
 tự cũ sau khi font đã chọn tải xong. Probe font local có kiểm soát tái lập caret
 chậm khoảng 12 pixel trên biểu thức Python ngắn; đo lại khôi phục căn chỉnh.
@@ -24,7 +24,7 @@ quyền sở hữu sau dispose. Negative control dùng wrapper cũ thất bại 
 hình học này; wrapper đã sửa đạt mà không thay model.
 
 **MP-02 — cảnh báo đường dẫn lúc Python khởi động.** [severity:P3]
-[state:scoped-fixed-local-verified] [difficulty:medium]
+[state:scoped-fixed-verified] [difficulty:medium]
 [vector:preserve-existing-traversal] Launcher cũ tắt
 `SeChangeNotifyPrivilege`, khiến CPython 3.14.3 phân giải đường dẫn executable
 lỗi 5 dù chương trình vẫn hoàn tất ở LOW integrity. Sửa đổi chỉ giữ đặc quyền
@@ -37,7 +37,7 @@ chủ đích của chương trình, với integrity RID đo được là 4096 v�
 báo đường dẫn lúc khởi động.
 
 **MP-03 — Windows từ chối tạo process con.** [severity:P2]
-[state:scoped-fixed-local-verified] [difficulty:medium]
+[state:scoped-fixed-verified] [difficulty:medium]
 [vector:preserve-existing-traversal] Source release `214e83c` và PR đã công bố
 `5febf51` giữ cùng hành vi launcher liên quan. Artifact PR cũ tái lập
 `CreateProcessW failed (5)`, exit 3 với cả Python và C++ sau thư mục cha từ chối
@@ -45,8 +45,7 @@ traverse, trong khi khởi chạy thường thành công. Sửa MP-02 khắc ph�
 tái lập này: artifact mới chạy được cả hai ngôn ngữ qua đường dẫn thường và bị
 chặn traverse, trong khi control từ chối thực thi ngay trên file đích vẫn bị
 từ chối. Bộ 12 so sánh giữ các control chạy thường và qua launcher hạn chế.
-Lỗi 5 còn có nguyên nhân chính sách
-truy cập hợp lệ khác; báo cáo không đủ xác định môi trường bên thứ ba, và thực
+Lỗi 5 còn có nguyên nhân chính sách truy cập hợp lệ khác; báo cáo không đủ xác định môi trường bên thứ ba, và thực
 thi đích bị cấm phải tiếp tục bị từ chối, không fallback ra ngoài sandbox.
 
 Kiểm Windows local đạt Vite build mới, 16 gate frontend/browser hiện có và
@@ -55,10 +54,18 @@ regression browser mới về tải font Monaco. Kiểm native đạt build có 
 chạy rõ và Clippy all-targets với `-D warnings`. Artifact debug do đợt sửa này
 build và lưu riêng đạt positive control Python thật cùng toàn bộ 12 so sánh
 khởi chạy Python/C++, gồm giữ từ chối thực thi đích. Chưa thay preview đang dùng.
-Check hosted cho source đã đổi còn chờ; kết quả PR trước không xác minh chúng.
-Không khẳng định đã đóng mọi trường hợp lỗi 5 hoặc đã chẩn đoán chính xác môi
-trường bên thứ ba. Xem [tư thế bảo mật](SECURITY.vi.md) về ngoại lệ traversal và
-giới hạn sandbox Windows còn lại.
+
+[Run hosted 48032773099](https://github.com/afalseskybroken/delcc/actions/runs/48032773099)
+đạt cả chín job tại commit sửa
+`459557d6027dd01db96bbc84745831d2f48e9ebc`. Log native xác nhận 84 test thường
+Windows (11 bỏ qua), 72 test thường Linux (tám bỏ qua), cùng bảy smoke PDB
+production chạy rõ đều đạt và không bỏ qua smoke nào trên từng nền tảng.
+Job browser hosted trên Linux cũng đạt gate tải font Monaco mới. Các kết quả
+này xác minh ma trận đã chạy tại revision sửa nêu trên; receipt này chỉ đổi tài
+liệu, và mỗi head về sau có check riêng. Không khẳng định đã đóng mọi trường hợp
+lỗi 5 hoặc đã chẩn đoán chính xác môi trường bên thứ ba. Xem
+[tư thế bảo mật](SECURITY.vi.md) về ngoại lệ traversal và giới hạn sandbox Windows
+còn lại.
 
 ## Follow-up PR #5: output điều khiển chưa xuống dòng — 2026-12-08
 

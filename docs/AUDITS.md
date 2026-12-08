@@ -15,7 +15,7 @@ CI results do not validate this new source. No existing preview binary has been
 replaced as part of this investigation.
 
 **MP-01 — stale editor metrics after font loading.** [severity:P2]
-[state:scoped-fixed-local-verified] [difficulty:medium]
+[state:scoped-fixed-verified] [difficulty:medium]
 [vector:refresh-font-metrics] An editor measured with a fallback font can retain
 its old character width after the selected font loads. A controlled local-font
 probe reproduced roughly 12 pixels of caret lag on a short Python expression;
@@ -28,7 +28,7 @@ disposal ownership. The old-wrapper negative control fails this geometry check;
 the repaired wrapper passes without replacing the model.
 
 **MP-02 — Python startup path warning.** [severity:P3]
-[state:scoped-fixed-local-verified] [difficulty:medium]
+[state:scoped-fixed-verified] [difficulty:medium]
 [vector:preserve-existing-traversal] The old launcher disabled
 `SeChangeNotifyPrivilege`, causing CPython 3.14.3 executable-path resolution to
 fail with error 5 even when the program completed successfully at LOW integrity.
@@ -41,7 +41,7 @@ imports, correct sample output and preservation of intentional program stderr,
 with measured integrity RID 4096 and no startup path warning.
 
 **MP-03 — Windows child creation denied.** [severity:P2]
-[state:scoped-fixed-local-verified] [difficulty:medium]
+[state:scoped-fixed-verified] [difficulty:medium]
 [vector:preserve-existing-traversal] Release source `214e83c` and published PR
 `5febf51` retain the same relevant launcher behavior. The old PR artifact
 reproduced `CreateProcessW failed (5)` and exit 3 for both Python and C++ behind
@@ -49,8 +49,7 @@ a parent directory denying traversal, while ordinary launches succeeded. The
 MP-02 repair fixes this reproduced mechanism: the new artifact passes both
 languages through ordinary and traversal-denied paths, while the target-file
 execution-denial control remains refused. The 12 comparisons retain plain and
-restricted launch controls. Error
-5 has other legitimate access-policy causes; the third party's unspecified
+restricted launch controls. Error 5 has other legitimate access-policy causes; the third party's unspecified
 environment cannot be identified from its report, and denied target execution
 must remain refused without an unrestricted fallback.
 
@@ -60,8 +59,16 @@ Native validation passed the locked build, 84 ordinary Rust tests (11 opt-in
 tests ignored), seven explicitly selected PDB production smokes and all-target
 Clippy with `-D warnings`. The staged owned debug artifact passed the real-Python
 positive control and all 12 Python/C++ launch comparisons, including preserved
-target execution denial. The running preview was not replaced. Hosted checks
-for this changed source remain pending; earlier PR results do not establish them.
+target execution denial. The running preview was not replaced.
+
+Hosted [run 48032773099](https://github.com/afalseskybroken/delcc/actions/runs/48032773099)
+passed all nine jobs at repair commit
+`459557d6027dd01db96bbc84745831d2f48e9ebc`. The native logs confirm 84 ordinary
+Windows tests (11 ignored), 72 ordinary Linux tests (eight ignored), and seven
+explicit PDB production smokes passing with none ignored on each platform.
+The Linux-hosted browser job also passed the new Monaco font-loading gate.
+These results establish the exercised matrix at that repair revision; this
+receipt changes documentation only, and any later head has its own checks.
 No universal error-5 closure or exact third-party environment diagnosis is
 asserted. See [security posture](SECURITY.md) for the traversal exception and
 remaining Windows sandbox limits.
