@@ -12,7 +12,7 @@ lặp lại. Source probe pp7/pp8 mở rộng và log từng lượt không đi 
 nên tỷ lệ tổng hợp vẫn là quan sát được quy cho reviewer, chưa phải số đo đã
 tái lập độc lập. Pack pp1–pp6 trước đó là bộ chứng cứ riêng.
 
-[severity:P3] [state:fixed-local-verified-hosted-pending] [difficulty:small]
+[severity:P3] [state:fixed-verified] [difficulty:small]
 [vector:leading-control-line-separator] Cơ chế pp8 được xác nhận trong source:
 ghi trực tiếp vào descriptor điều khiển mà không xuống dòng sẽ ghép prefix vào
 marker stop kế tiếp; parser chặt bỏ qua marker đó và bước debug có thể chạm
@@ -37,8 +37,14 @@ khóa, 83 test Rust mặc định (11 test opt-in bị bỏ qua), bảy smoke PD
 được chạy rõ và Clippy all-targets với `-D warnings`. Vite build mới, 16 gate
 frontend/browser, 16 case producer và chính sách advisory production đều đạt.
 Negative control từ chối producer locals cũ; probe wrapper trực tiếp cho thấy
-stop thứ ba bị ẩn với wrapper cũ và được nhận diện với wrapper đã sửa. Kiểm tra
-hosted cho follow-up này vẫn đang chờ.
+stop thứ ba bị ẩn với wrapper cũ và được nhận diện với wrapper đã sửa.
+
+[Run hosted 47962302627](https://github.com/afalseskybroken/delcc/actions/runs/47962302627)
+đạt cả chín job tại commit sửa `8c43c0f`. Log xác nhận bảy smoke PDB đạt và không
+bỏ qua test nào trên từng nền tảng Windows và Linux, gồm case prefix dở mới.
+Suite thường đạt 83 test Windows và 72 test Linux. Lần cập nhật receipt này chỉ
+đổi tài liệu; check của PR xác định kết quả tại head về sau. Cảnh báo runtime
+action bị deprecate hiện có vẫn là phần bảo trì CI riêng.
 
 [severity:info] [state:verified-prior-revision] [difficulty:small]
 [vector:platform-evidence] Phần Windows reviewer chưa chạy đã có chứng cứ cho

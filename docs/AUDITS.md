@@ -15,7 +15,7 @@ passes. The expanded pp7/pp8 probe source and per-run logs were not supplied wit
 this follow-up, so its aggregate rates remain attributed observations, not
 independently reproduced measurements. The earlier pp1–pp6 pack is separate.
 
-[severity:P3] [state:fixed-local-verified-hosted-pending] [difficulty:small]
+[severity:P3] [state:fixed-verified] [difficulty:small]
 [vector:leading-control-line-separator] The pp8 mechanism is confirmed in source:
 an unterminated raw control-descriptor write prefixes the next stop marker, so
 the strict parser misses it and the step can reach its 30-second deadline. Each
@@ -42,7 +42,15 @@ run PDB production smokes and all-target Clippy with `-D warnings`. A fresh Vite
 build, 16 frontend/browser gates, 16 producer cases and the production advisory
 policy passed. Negative controls rejected the old locals producer; a direct
 wrapper probe showed its third stop hidden with the old wrapper and recognized
-with the repaired wrapper. Hosted validation of this follow-up is still pending.
+with the repaired wrapper.
+
+Hosted [run 47962302627](https://github.com/afalseskybroken/delcc/actions/runs/47962302627)
+passed all nine jobs at repair commit `8c43c0f`. The logs confirm seven PDB
+smokes passed with none ignored on each of Windows and Linux, including the new
+partial-prefix case. Ordinary suites passed 83 Windows tests and 72 Linux tests.
+This receipt update changes documentation only; the PR checks identify the
+result at any later head. Existing action-runtime deprecation warnings remain
+separate CI maintenance work.
 
 [severity:info] [state:verified-prior-revision] [difficulty:small]
 [vector:platform-evidence] The reviewer's Windows gap is resolved for the prior
