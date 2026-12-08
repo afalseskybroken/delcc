@@ -118,6 +118,7 @@ as "TMATH Code Client", matching the official client's title for seamless use).
 | Security markup | `node --test scripts/security-markup.test.mjs` |
 | Statement renderer (browser) | `node scripts/test-tmath-statement.mjs` — offline Vite fixture, system Chrome |
 | CSP boot gate (browser) | `node scripts/test-tmath-boot.mjs` |
+| Monaco font loading and typing geometry (browser) | `node scripts/test-tmath-editor.mjs` |
 | Tools panel lifecycle (browser) | `node scripts/test-tmath-tools.mjs` |
 | Mermaid/KaTeX compatibility (offline browser) | `node scripts/test-audit-mermaid.mjs` |
 | Dependency advisories | `npm audit --omit=dev --audit-level=high` — block production high/critical; see policy below |

@@ -938,8 +938,8 @@ fn main() {
     // pass #159 (wave-c C1): the restricted-launch multi-call. The CPH capture wraps
     // every untrusted contest-code RUN in this same executable with the magic argv;
     // the launcher branch runs before any app setup, spawns the child under a restricted
-    // token (privileges dropped, Administrators deny-only, Network deny best-effort,
-    // LOW integrity) with the inherited stdio, and exits with the child's code. See
+    // token (only existing traversal privilege kept, Administrators deny-only,
+    // Network deny best-effort, LOW integrity) with the inherited stdio, and exits with the child's code. See
     // src-tauri/src/restrict.rs for the token plumbing and the disclosed residuals.
     //
     // pass #163 (wave-12 W12-10): the whole dispatch is windows-only — `restrict` is

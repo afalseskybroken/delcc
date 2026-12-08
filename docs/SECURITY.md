@@ -105,12 +105,21 @@ That is all. Concretely absent:
   the ones the page could have anyway
 - **Pass #159/#160 — the run-path sandbox (amended pass #163, wave-12 W12-01/02/08)**:
   the RUN of untrusted contest code executes under a RESTRICTED token via delcc's
-  own launcher — the intermediate lowers its OWN token (every privilege disabled,
+  own launcher — the intermediate lowers its OWN token (privileges disabled except
+  an already-enabled `SeChangeNotifyPrivilege` for path traversal,
   the Administrators group deny-only, the NETWORK group deny-only best-effort, the
   integrity level LOW) and the session temp directory is labeled LOW (the sandboxed
   child's only writable corner). It is FAIL-CLOSED: a self-restriction failure
   refuses the run (the launcher exits 3 with the reason on stderr) — there is NO
-  plain-spawn fallback. The COMPILE step (trusted, allowlisted toolchains) and the
+  plain-spawn fallback. The traversal exception preserves the caller's existing
+  capability only; it never enables a missing or disabled privilege. Like Windows'
+  `CreateRestrictedToken(DISABLE_MAX_PRIVILEGE)` policy, it permits reaching an
+  already-accessible file through its parent path, without granting file read/write
+  rights or bypassing LOW integrity. Disabling it broke Windows final-path queries
+  and caused CPython's startup warning "Failed to find real location". The native
+  regression checks the exact enabled privilege set, executable path resolution,
+  LOW integrity, permitted LOW writes, and rejected MEDIUM writes.
+  The COMPILE step (trusted, allowlisted toolchains) and the
   debug lane are NOT launcher-wrapped; they run at the caller's medium integrity,
   the historical posture. Pass #166 (wave-10 S1) states the consequence plainly: the
   debug lane (`debug_start`) is an **unsandboxed execution path reachable by the page
@@ -127,7 +136,7 @@ That is all. Concretely absent:
   carry S-1-5-2) and covers authenticated connections only — LOW integrity does NOT
   block outbound calls at the user's rights; the run response carries a `sandboxed`
   flag (true when every case ran wrapped with its temp corner labeled) for
-  diagnostics, but the current UI does not surface it as a visible badge.
+  diagnostics; the solve view displays its sandbox status as informational text.
   **THE LABELING CORRECTION (pass #186, the wave-16 adjudication):** Sonnet's
   wave-16 re-read found that `label_dir_low` had passed the security DESCRIPTOR
   pointer where a SACL pointer belongs — the label call very likely failed on

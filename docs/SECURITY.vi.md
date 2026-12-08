@@ -296,12 +296,21 @@ cộng với đọc `src/lib/transport.ts`.
 ## Pass #159/#160 — sandbox làm run-path (sửa đổi pass #163, wave-12 W12-01/02/08)
 
 Bước RUN của code contest không tin cậy thực thi dưới RESTRICTED token qua
-launcher của delcc: intermediate tự hạ token CỦA CHÍNH NÓ (mọi privilege bị
-disable, group Administrators bị deny-only, group NETWORK bị deny-only
+launcher của delcc: intermediate tự hạ token CỦA CHÍNH NÓ (các privilege bị
+disable, ngoại trừ `SeChangeNotifyPrivilege` đã được bật sẵn để duyệt đường dẫn;
+group Administrators bị deny-only, group NETWORK bị deny-only
 best-effort, integrity level là LOW), và thư mục temp của phiên chạy mang LOW
 mandatory label (góc ghi duy nhất của tiến trình sandbox). Nó là FAIL-CLOSED:
 self-restriction lỗi thì run bị từ chối (launcher exit 3 kèm lý do trên stderr)
-— KHÔNG có fallback về spawn thường. Bước COMPILE (toolchain tin cậy, đã
+— KHÔNG có fallback về spawn thường. Ngoại lệ duyệt đường dẫn chỉ giữ quyền
+đã được bật của người gọi; không bật privilege đang tắt hoặc chưa có. Tương tự
+chính sách `CreateRestrictedToken(DISABLE_MAX_PRIVILEGE)` của Windows, quyền này
+cho phép đi qua thư mục cha để đến file vốn đã được phép truy cập, không cấp
+quyền đọc/ghi file và không vượt qua LOW integrity. Tắt quyền này làm lỗi truy
+vấn đường dẫn cuối cùng trên Windows và gây cảnh báo khởi động của CPython
+"Failed to find real location". Regression native kiểm tra chính xác các privilege
+còn bật, phân giải đường dẫn executable, LOW integrity, quyền ghi vào LOW và việc
+từ chối ghi vào MEDIUM. Bước COMPILE (toolchain tin cậy, đã
 allowlist) và debug lane KHÔNG được bọc launcher; chúng chạy ở medium integrity
 của người gọi, đúng tư thế lịch sử. Pass #166 (wave-10 S1) nói rõ hệ quả: debug lane
 (`debug_start`) là **đường thực thi KHÔNG sandbox mà page chạm tới được với toàn quyền
@@ -318,8 +327,10 @@ của user (Windows MIC no-write-up). Công bố còn lại: deny group NETWORK 
 best-effort (token logon interactive thường không mang S-1-5-2) và chỉ chặn kết
 nối có xác thực — LOW integrity KHÔNG chặn lượt gọi ra ngoài với quyền của user;
 response của run mang cờ `sandboxed` (true khi mọi case chạy được bọc với góc
+temp đã gán nhãn) để chẩn đoán; solve view hiển thị trạng thái sandbox dưới dạng
+thông tin.
 
-  **SỬA CHÚA VỀ NHÃN (pass #186, điều tra wave-16):** `label_dir_low` từng truyền con trỏ security descriptor vào chỗ của con trỏ SACL — lệnh gán nhãn rất có thể đã thất bại trên mọi run từ #159, và tuyên bố “corner được gán nhãn” của #159–#181 là SAI trong thực tế (miss của chính auditor ở wave-10, tự công bố). #182 sửa lệnh gọi API; #186 phát hiện route đã sửa vẫn lỗi (ERROR_NO_TOKEN 1008 — ghi SACL sau khi tạo cần SeSecurityPrivilege mà tiển trình thường không có) và thay bằng đường không cần ưu quyền được tài liệu hóa: thư mục session được TẠO kèm nhãn LOW (`create_dir_low`, nhãn nằm trong security attributes của lệnh tạo), test presence (`icacls` read-back) ghim nó trong CI, và lỗi gán nhãn giờ nêu rõ lỗi OS trong spawn_err của run.temp đã label) để chẩn đoán, nhưng UI hiện tại không hiển thị nó như một badge.
+  **SỬA CHỮA VỀ NHÃN (pass #186, điều tra wave-16):** `label_dir_low` từng truyền con trỏ security descriptor vào chỗ của con trỏ SACL — lệnh gán nhãn rất có thể đã thất bại trên mọi run từ #159, và tuyên bố “corner được gán nhãn” của #159–#181 là SAI trong thực tế (miss của chính auditor ở wave-10, tự công bố). #182 sửa lệnh gọi API; #186 phát hiện route đã sửa vẫn lỗi (ERROR_NO_TOKEN 1008 — ghi SACL sau khi tạo cần SeSecurityPrivilege mà tiển trình thường không có) và thay bằng đường không cần ưu quyền được tài liệu hóa: thư mục session được TẠO kèm nhãn LOW (`create_dir_low`, nhãn nằm trong security attributes của lệnh tạo), test presence (`icacls` read-back) ghim nó trong CI, và lỗi gán nhãn giờ nêu rõ lỗi OS trong spawn_err của run.
 
 ## Consent toolchain & debugger — phần còn lại công khai (pass #163, wave-12)
 

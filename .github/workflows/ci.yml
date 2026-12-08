@@ -81,6 +81,8 @@ jobs:
       - run: npm ci
       - name: statement renderer (browser, offline fixture, system Chrome)
         run: node scripts/test-tmath-statement.mjs
+      - name: Monaco typing geometry and font lifecycle (offline, system Chrome)
+        run: node scripts/test-tmath-editor.mjs
       - name: CSP boot-gate (browser, real boot path, system Chrome)
         run: node scripts/test-tmath-boot.mjs
       # pass #145 (wave-9 W9-04): the W8-11 lifecycle lock joins CI — the audit flagged

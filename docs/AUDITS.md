@@ -7,6 +7,65 @@ named revisions. A historical “clean” verdict is limited by its method, fixt
 and observation date; it does not establish that the current source or an older
 released binary is defect-free. Corrections and later findings remain visible.
 
+## Editor font metrics and Windows runner compatibility — 2026-12-08
+
+These follow-ups concern editor caret alignment and Windows Run compatibility.
+They were discovered after the published PR #5 head `5febf51`; its earlier green
+CI results do not validate this new source. No existing preview binary has been
+replaced as part of this investigation.
+
+**MP-01 — stale editor metrics after font loading.** [severity:P2]
+[state:scoped-fixed-local-verified] [difficulty:medium]
+[vector:refresh-font-metrics] An editor measured with a fallback font can retain
+its old character width after the selected font loads. A controlled local-font
+probe reproduced roughly 12 pixels of caret lag on a short Python expression;
+remeasuring restored alignment. The repair refreshes Monaco metrics when initial
+fonts settle and subsequent font loads finish, guards callbacks after disposal,
+and removes owned listeners. The new browser gate holds a font load, releases it
+after editor creation, and verifies the actual changed glyph advance plus
+caret-to-text alignment. It also checks continued typing, middle edits, undo and
+disposal ownership. The old-wrapper negative control fails this geometry check;
+the repaired wrapper passes without replacing the model.
+
+**MP-02 — Python startup path warning.** [severity:P3]
+[state:scoped-fixed-local-verified] [difficulty:medium]
+[vector:preserve-existing-traversal] The old launcher disabled
+`SeChangeNotifyPrivilege`, causing CPython 3.14.3 executable-path resolution to
+fail with error 5 even when the program completed successfully at LOW integrity.
+The repair preserves only the caller's already-enabled traversal privilege while
+disabling other privileges; an absent or disabled privilege stays unavailable.
+Regression coverage checks normal, disabled and removed traversal on duplicated
+tokens, deliberate disabling of another held privilege, and LOW-write/MEDIUM-write
+denial. Real Python validation passed executable-path resolution, standard-library
+imports, correct sample output and preservation of intentional program stderr,
+with measured integrity RID 4096 and no startup path warning.
+
+**MP-03 — Windows child creation denied.** [severity:P2]
+[state:scoped-fixed-local-verified] [difficulty:medium]
+[vector:preserve-existing-traversal] Release source `214e83c` and published PR
+`5febf51` retain the same relevant launcher behavior. The old PR artifact
+reproduced `CreateProcessW failed (5)` and exit 3 for both Python and C++ behind
+a parent directory denying traversal, while ordinary launches succeeded. The
+MP-02 repair fixes this reproduced mechanism: the new artifact passes both
+languages through ordinary and traversal-denied paths, while the target-file
+execution-denial control remains refused. The 12 comparisons retain plain and
+restricted launch controls. Error
+5 has other legitimate access-policy causes; the third party's unspecified
+environment cannot be identified from its report, and denied target execution
+must remain refused without an unrestricted fallback.
+
+Local Windows validation passed a fresh Vite build, the 16 existing
+frontend/browser gates and the new Monaco font-loading browser regression.
+Native validation passed the locked build, 84 ordinary Rust tests (11 opt-in
+tests ignored), seven explicitly selected PDB production smokes and all-target
+Clippy with `-D warnings`. The staged owned debug artifact passed the real-Python
+positive control and all 12 Python/C++ launch comparisons, including preserved
+target execution denial. The running preview was not replaced. Hosted checks
+for this changed source remain pending; earlier PR results do not establish them.
+No universal error-5 closure or exact third-party environment diagnosis is
+asserted. See [security posture](SECURITY.md) for the traversal exception and
+remaining Windows sandbox limits.
+
 ## PR #5 follow-up: partial control output — 2026-12-08
 
 Claude Sonnet 5.5's December 7 review targets `9c5a3d4`. The supplied review and

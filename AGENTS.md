@@ -35,7 +35,7 @@ agent work mergeable. Human contributors: [CONTRIBUTING.md](CONTRIBUTING.md).
   [CI matrix](.github/workflows/ci.yml). Run the full affected battery on every
   pass that could touch it: runtime capability, TypeScript, i18n, seven-file
   versions, Markdown, session, semantic markup, infrastructure, shared,
-  frontend and graph regressions; then Vite, asset closure and all four offline
+  frontend and graph regressions; then Vite, asset closure and all five offline
   browser suites. Native changes also require locked build/test/clippy and
   the relevant independent feature/platform checks. A local pass does not
   establish an unexecuted hosted or minimum-version check. New regression locks
@@ -76,8 +76,10 @@ agent work mergeable. Human contributors: [CONTRIBUTING.md](CONTRIBUTING.md).
   for old relay chunks).
 - Playwright-dependent suites run against an offline Vite fixture with
   system Chrome (`channel: "chrome"` — no browser downloads). The canonical
-  four are CI gates: `test-tmath-statement.mjs`, `test-tmath-boot.mjs`,
-  `test-tmath-tools.mjs` and `test-audit-mermaid.mjs`. The old solve-view suite was
+  five are CI gates: `test-tmath-statement.mjs`, `test-tmath-boot.mjs`,
+  `test-tmath-editor.mjs`, `test-tmath-tools.mjs` and `test-audit-mermaid.mjs`.
+  The editor suite checks font loading, typing geometry and disposal ownership.
+  The old solve-view suite was
   dropped in #102 (frozen at a UI long gone) — do not resurrect it blindly.
   The tools suite pre-warms its lazy chunk trees with EXPLICIT entry-file
   URLs (a browser-native extensionless import re-resolves the whole tree

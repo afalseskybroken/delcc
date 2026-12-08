@@ -112,6 +112,7 @@ tiêu đề client chính thức để dùng liền mạch).
 | Toàn vẹn phiên đăng nhập | `node --experimental-vm-modules tools/verify-session-integrity.mjs` |
 | Bộ browser (statement) | `node scripts/test-tmath-statement.mjs` — fixture Vite offline, Chrome hệ thống |
 | Gate khởi động CSP (browser) | `node scripts/test-tmath-boot.mjs` |
+| Tải font Monaco và vị trí caret khi gõ (browser) | `node scripts/test-tmath-editor.mjs` |
 | Vòng đời panel Tools (browser) | `node scripts/test-tmath-tools.mjs` |
 | Tương thích Mermaid/KaTeX (browser ngoại tuyến) | `node scripts/test-audit-mermaid.mjs` |
 | Advisory phụ thuộc | `npm audit --omit=dev --audit-level=high` — chặn high/critical production |

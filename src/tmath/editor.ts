@@ -23,6 +23,14 @@ export function createEditor(host: HTMLElement, value: string, language: string,
   let listener: monaco.IDisposable | undefined;
   let observer: MutationObserver | undefined;
   let disposed = false;
+  // Monaco caches fallback widths even after a webfont replaces them. Refresh
+  // those widths when initial or later font loads finish, preserving the model,
+  // cursor and undo history. A disposed view must not refresh a later editor.
+  const refreshFontMetrics = () => {
+    if (disposed || !editor) return;
+    monaco.editor.remeasureFonts();
+    editor.render(true);
+  };
   let debugDecor: string[] = []; // pass #106: the debugger's current-line decoration ids
   try {
     editor = monaco.editor.create(host, {
@@ -32,9 +40,13 @@ export function createEditor(host: HTMLElement, value: string, language: string,
     tabSize: 4, scrollBeyondLastLine: false, ariaLabel: host.getAttribute("aria-label") ?? "",
     });
     listener = editor.onDidChangeModelContent(onChange);
+    document.fonts.addEventListener("loadingdone", refreshFontMetrics);
+    void document.fonts.ready.then(refreshFontMetrics, () => {});
     observer = new MutationObserver(() => { if (!disposed) monaco.editor.setTheme(document.documentElement.classList.contains("dark") ? "vs-dark" : "vs"); });
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
   } catch (error) {
+    disposed = true;
+    document.fonts.removeEventListener("loadingdone", refreshFontMetrics);
     observer?.disconnect(); listener?.dispose();
     try { editor?.dispose(); } finally { model.dispose(); }
     throw error;
@@ -55,7 +67,9 @@ export function createEditor(host: HTMLElement, value: string, language: string,
     },
     dispose: () => {
       if (disposed) return;
-      disposed = true; observer?.disconnect(); listener?.dispose();
+      disposed = true;
+      document.fonts.removeEventListener("loadingdone", refreshFontMetrics);
+      observer?.disconnect(); listener?.dispose();
       try { editor?.dispose(); } finally { if (!model.isDisposed()) model.dispose(); }
     },
     // pass #106: the debugger's current-line highlight. No-op without Monaco (the fallback

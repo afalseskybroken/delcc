@@ -1891,8 +1891,8 @@ fn capture(mut cmd: Command, input: Option<&str>, limit: Duration, _memory_limit
         if sandbox {
             // pass #159/#160 (wave-c C1): re-wrap the command in delcc's own launcher
             // (current_exe + the magic argv + the pre-quoted child line). The
-            // intermediate lowers ITS OWN token (privileges disabled, Administrators
-            // deny-only, LOW integrity) and CreateProcessW's the child with the
+            // intermediate lowers ITS OWN token (only existing traversal privilege kept,
+            // Administrators deny-only, LOW integrity) and CreateProcessW's the child with the
             // inherited stdio; the session tmp dir carries a LOW mandatory label — the
             // child's writable corner. FAIL-CLOSED (W11-02 doctrine): a self-restriction
             // failure refuses the run (the launcher exits 3, reason on stderr) — there

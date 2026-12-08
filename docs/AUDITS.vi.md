@@ -4,6 +4,62 @@ Bản EN và toàn bộ các wave lịch sử: [AUDITS.md](AUDITS.md). Một k�
 cũ chỉ có phạm vi phương pháp, fixture và ngày quan sát của nó; không chứng minh
 source hiện tại hay binary cũ không có lỗi. Các correction được giữ công khai.
 
+## Số đo font editor và tương thích runner Windows — 2026-12-08
+
+Các follow-up này liên quan đến vị trí caret của editor và tương thích Run trên
+Windows. Chúng được phát hiện sau head PR #5 đã công bố `5febf51`; kết quả CI
+xanh trước đó không xác minh source mới này. Chưa thay binary preview đang có
+trong đợt điều tra này.
+
+**MP-01 — số đo editor cũ sau khi font tải xong.** [severity:P2]
+[state:scoped-fixed-local-verified] [difficulty:medium]
+[vector:refresh-font-metrics] Editor đo bằng font dự phòng có thể giữ độ rộng ký
+tự cũ sau khi font đã chọn tải xong. Probe font local có kiểm soát tái lập caret
+chậm khoảng 12 pixel trên biểu thức Python ngắn; đo lại khôi phục căn chỉnh.
+Sửa đổi làm mới số đo Monaco khi font ban đầu ổn định và các lượt tải font sau
+hoàn tất, chặn callback sau dispose và gỡ listener thuộc editor. Gate browser mới
+giữ lượt tải font, thả sau khi tạo editor, rồi xác minh độ tiến glyph thực sự đổi
+cùng vị trí caret so với chữ. Gate còn kiểm tiếp tục gõ, sửa giữa dòng, undo và
+quyền sở hữu sau dispose. Negative control dùng wrapper cũ thất bại ở kiểm tra
+hình học này; wrapper đã sửa đạt mà không thay model.
+
+**MP-02 — cảnh báo đường dẫn lúc Python khởi động.** [severity:P3]
+[state:scoped-fixed-local-verified] [difficulty:medium]
+[vector:preserve-existing-traversal] Launcher cũ tắt
+`SeChangeNotifyPrivilege`, khiến CPython 3.14.3 phân giải đường dẫn executable
+lỗi 5 dù chương trình vẫn hoàn tất ở LOW integrity. Sửa đổi chỉ giữ đặc quyền
+traverse đã được bật sẵn của caller, đồng thời tắt đặc quyền khác; đặc quyền
+vắng mặt hoặc bị tắt vẫn không khả dụng. Regression kiểm traversal bình thường,
+bị tắt và bị xóa trên token bản sao, chủ động tắt một đặc quyền khác đang giữ,
+cùng ghi LOW được phép/ghi MEDIUM bị từ chối. Kiểm Python thật đạt phân giải
+đường dẫn executable, import thư viện chuẩn, output mẫu đúng và giữ stderr có
+chủ đích của chương trình, với integrity RID đo được là 4096 và không còn cảnh
+báo đường dẫn lúc khởi động.
+
+**MP-03 — Windows từ chối tạo process con.** [severity:P2]
+[state:scoped-fixed-local-verified] [difficulty:medium]
+[vector:preserve-existing-traversal] Source release `214e83c` và PR đã công bố
+`5febf51` giữ cùng hành vi launcher liên quan. Artifact PR cũ tái lập
+`CreateProcessW failed (5)`, exit 3 với cả Python và C++ sau thư mục cha từ chối
+traverse, trong khi khởi chạy thường thành công. Sửa MP-02 khắc phục cơ chế đã
+tái lập này: artifact mới chạy được cả hai ngôn ngữ qua đường dẫn thường và bị
+chặn traverse, trong khi control từ chối thực thi ngay trên file đích vẫn bị
+từ chối. Bộ 12 so sánh giữ các control chạy thường và qua launcher hạn chế.
+Lỗi 5 còn có nguyên nhân chính sách
+truy cập hợp lệ khác; báo cáo không đủ xác định môi trường bên thứ ba, và thực
+thi đích bị cấm phải tiếp tục bị từ chối, không fallback ra ngoài sandbox.
+
+Kiểm Windows local đạt Vite build mới, 16 gate frontend/browser hiện có và
+regression browser mới về tải font Monaco. Kiểm native đạt build có khóa,
+84 test Rust thường (11 test opt-in bỏ qua), bảy smoke PDB production được chọn
+chạy rõ và Clippy all-targets với `-D warnings`. Artifact debug do đợt sửa này
+build và lưu riêng đạt positive control Python thật cùng toàn bộ 12 so sánh
+khởi chạy Python/C++, gồm giữ từ chối thực thi đích. Chưa thay preview đang dùng.
+Check hosted cho source đã đổi còn chờ; kết quả PR trước không xác minh chúng.
+Không khẳng định đã đóng mọi trường hợp lỗi 5 hoặc đã chẩn đoán chính xác môi
+trường bên thứ ba. Xem [tư thế bảo mật](SECURITY.vi.md) về ngoại lệ traversal và
+giới hạn sandbox Windows còn lại.
+
 ## Follow-up PR #5: output điều khiển chưa xuống dòng — 2026-12-08
 
 Review ngày 7 tháng 12 của Claude Sonnet 5.5 nhắm `9c5a3d4`. Bản review và
