@@ -164,7 +164,7 @@ vẫn có thể dùng mạng của host; restricted Run token không phải fire
   `%SystemRoot%\System32` (chỉ dùng tên trần khi không lấy được biến môi trường),
   nên một `taskkill.exe` đặt cạnh app không thể che khuất nó (#154)
 
-## Luồng điều khiển Python và giới hạn locals (cập nhật 2026-12-07)
+## Luồng điều khiển Python và giới hạn locals (cập nhật 2026-12-08)
 
 delcc tạo wrapper trong thư mục temp của phiên để chạy bản nháp dưới `pdb`.
 Stdin của chương trình là file test (`input()` không đọc pipe lệnh), còn stdout
@@ -178,6 +178,12 @@ ghi trực tiếp vào descriptor điều khiển, giả frame stop/locals hoặ
 truy vấn. Điều này có thể làm sai lệch hoặc gián đoạn chính phiên debug đó;
 chuyển file wrapper không cô lập được code chạy cùng process. Giả frame không
 cấp thêm quyền ngoài toàn quyền user mà chương trình đang debug đã có.
+Mỗi frame stop, locals thành công hoặc locals lỗi bắt đầu bằng ký tự xuống dòng
+để kết thúc phần output điều khiển đã ghi nhưng chưa xuống dòng, kể cả output
+từ việc tính `repr`. Ký tự phân cách, frame và ký tự xuống dòng cuối dùng chung
+một lần write Python rồi flush. Cách này tránh để rác có sẵn nuốt marker kế
+tiếp; writer thù địch đồng thời vẫn có thể can thiệp. Một lần ghi text không
+bảo đảm tính nguyên tử ở mức hệ điều hành cho reply có kích thước bất kỳ.
 Bộ lệnh cố định là n/s/r/c và một
 truy vấn locals mỗi lần dừng; không chuyển tiếp lệnh tùy ý. Binary được chạy là
 Python đã qua allowlist.
@@ -185,8 +191,9 @@ Python đã qua allowlist.
 **Policy PF07 là từ chối toàn bộ reply có giới hạn.** Producer chọn tối đa 200
 locals và cắt `repr` của mỗi giá trị ở 2.000 ký tự trước khi mã hóa JSON. Đây là
 giới hạn hàng/ký tự: escape JSON và tên biến/kiểu chưa bị chặn có thể vượt wire
-budget. Reader giữ tối đa 256 KiB của mỗi dòng protocol vật lý, kể cả prompt
-PDB, rồi đọc bỏ phần dư. Frame locals thiếu, sai JSON hoặc quá lớn làm cả truy
+budget. Reader giữ tối đa 256 KiB của mỗi dòng protocol vật lý rồi đọc bỏ phần
+dư. Frame được tạo bắt đầu trên dòng riêng, tách khỏi prompt hoặc rác chưa
+xuống dòng trước đó. Frame locals thiếu, sai JSON hoặc quá lớn làm cả truy
 vấn trả lỗi; không công bố snapshot một phần như thành công. Reply hợp lệ,
 đầy đủ còn chịu giới hạn riêng 200 hàng và 64 KiB để hiển thị; bỏ hàng sẽ đặt
 `locals_truncated`. Regression producer

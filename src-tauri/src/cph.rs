@@ -2643,6 +2643,7 @@ mod tests {
             saw_x |= stepped.locals.iter().any(|v|v.name=="x" && v.value=="7");
             saw_quoted |= stepped.locals.iter().any(|v|v.name=="quoted" && v.value.contains("both") && v.value.contains('\'') && v.value.contains('"'));
             saw_unicode |= stepped.locals.iter().any(|v|v.name=="text" && v.value.contains("héllo😀"));
+            assert!(!stepped.output.contains("(Pdb)"), "PDB prompts must not leak into program output");
             saw_live_stdout |= stepped.output.contains("owned-pdb-smoke 7");
             if saw_live_stdout { break; }
         }
@@ -2701,6 +2702,54 @@ legitimate += 1
         assert!(saw_output, "the raw-fd fixture really executed");
         assert!(exited, "the real program finishes");
         assert!(started.elapsed() < Duration::from_secs(10), "noise must not consume a step timeout");
+        stop_pdb_smoke(&cleanup, id);
+    }
+
+    #[test]
+    #[ignore = "opt-in asserted PDB partial-control-prefix smoke: set DELCC_TEST_PYTHON; run serially with an outer timeout"]
+    fn production_pdb_partial_control_prefix_smoke() {
+        let binary = std::env::var("DELCC_TEST_PYTHON").expect("set DELCC_TEST_PYTHON");
+        // Each prefix is already on fd 1 when the next production frame is
+        // emitted. The long prefix exceeds the 256 KiB reader cap; its entire
+        // physical line must drain without consuming the following real stop.
+        // Noisy.__repr__ exercises a partial prefix during the locals query.
+        let source = r#"import os
+os.write(1, b'partial-no-newline')
+legitimate = 7
+assert os.write(1, b'N' * (256 * 1024 + 17)) == 256 * 1024 + 17
+legitimate += 1
+class Noisy:
+ def __repr__(self): os.write(1, b'partial-from-repr'); return 'owned-repr'
+noisy = Noisy()
+os.write(1, b'another-partial')
+print('owned-partial-prefix', legitimate, flush=True)
+legitimate += 1
+"#;
+        let id = "pdb-partial-prefix";
+        let (cleanup, first) = smoke_start("python", binary, source, id);
+        assert!(!first.exited);
+        let started = Instant::now();
+        let mut saw_stops = [false; 3];
+        let mut saw_legitimate = false;
+        let mut saw_noisy_repr = false;
+        let mut saw_output = false;
+        let mut exited = false;
+        for _ in 0..30 {
+            let snapshot = crate::debug::step("over", 1, Some(id)).expect("partial control output must not hide a real stop or locals reply");
+            for (observed, expected) in saw_stops.iter_mut().zip([3, 5, 10]) {
+                *observed |= snapshot.line == Some(expected);
+            }
+            saw_legitimate |= snapshot.locals.iter().any(|local| local.name == "legitimate" && local.value == "8");
+            saw_noisy_repr |= snapshot.locals.iter().any(|local| local.name == "noisy" && local.value == "owned-repr");
+            saw_output |= snapshot.output.contains("owned-partial-prefix 8");
+            if snapshot.exited { exited = true; break; }
+        }
+        assert!(saw_stops.iter().all(|seen| *seen), "short, oversized and repeated prefixes must preserve their following source locations");
+        assert!(saw_legitimate, "actual locals progress must survive the partial prefix");
+        assert!(saw_noisy_repr, "partial output during repr must preserve the locals reply");
+        assert!(saw_output, "the real fixture reaches its output statement");
+        assert!(exited, "the partial-prefix fixture finishes");
+        assert!(started.elapsed() < Duration::from_secs(15), "partial prefixes must not consume a 30-second step timeout");
         stop_pdb_smoke(&cleanup, id);
     }
 

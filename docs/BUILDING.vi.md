@@ -158,7 +158,17 @@ Python 3.12+: `python tools/audit-pdb-repros-2026-12-02.py`. CI chạy suite
 producer và smoke Rust producer/consumer trên Windows/Linux; kết quả Windows
 local không thay thế lần chạy hosted.
 
-`cargo test --locked production_pdb_ -- --ignored --test-threads=1` chọn các smoke chỉ cần Python cho wire và I/O qua đường production. CI Windows và Linux đều chạy filter này với đường dẫn Python tuyệt đối và timeout ngoài ba phút. Các assertion kiểm tiến độ thật khi có nhiễu sai nonce, output flood có giới hạn, cleanup sau EOF điều khiển và timeout/khôi phục khi lệnh bị đọc mất. Fixture đánh cắp lệnh chủ ý chờ deadline production 30 giây. Ghi trọn dòng thu hẹp một cửa sổ xen kẽ có thể tránh; không cô lập code thù địch chạy chung process Python.
+`cargo test --locked production_pdb_ -- --ignored --test-threads=1` chọn bảy smoke
+chỉ cần Python cho wire và I/O qua đường production. CI Windows và Linux đều
+chạy filter này với đường dẫn Python tuyệt đối và timeout ngoài ba phút. Các
+assertion kiểm tiến độ thật khi có nhiễu sai nonce, output flood có giới hạn,
+cleanup sau EOF điều khiển, timeout/khôi phục khi lệnh bị đọc mất và khôi phục
+sau output điều khiển chưa xuống dòng. Fixture output dở kiểm prefix ngắn,
+lặp lại và dài hơn 256 KiB, cùng `repr` ghi nhiễu trước reply locals, rồi xác minh
+Stop và cleanup. Regression producer/consumer giữ nguyên biên từ chối toàn bộ
+reply trên wire. Fixture đánh cắp lệnh chủ ý chờ deadline production 30 giây.
+Ký tự phân cách đầu và ghi trọn dòng xử lý lỗi framing có thể tránh; không bảo
+đảm ghi nguyên tử hoặc cô lập code thù địch chạy chung process Python.
 
 ## Nghi thức phát hành
 

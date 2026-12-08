@@ -4,6 +4,51 @@ Bản EN và toàn bộ các wave lịch sử: [AUDITS.md](AUDITS.md). Một k�
 cũ chỉ có phạm vi phương pháp, fixture và ngày quan sát của nó; không chứng minh
 source hiện tại hay binary cũ không có lỗi. Các correction được giữ công khai.
 
+## Follow-up PR #5: output điều khiển chưa xuống dòng — 2026-12-08
+
+Review ngày 7 tháng 12 của Claude Sonnet 5.5 nhắm `9c5a3d4`. Bản review và
+`AB-RESULTS-main-vs-PR5.txt` được cung cấp tóm tắt so sánh Linux và ba lượt smoke
+lặp lại. Source probe pp7/pp8 mở rộng và log từng lượt không đi kèm follow-up này,
+nên tỷ lệ tổng hợp vẫn là quan sát được quy cho reviewer, chưa phải số đo đã
+tái lập độc lập. Pack pp1–pp6 trước đó là bộ chứng cứ riêng.
+
+[severity:P3] [state:fixed-local-verified-hosted-pending] [difficulty:small]
+[vector:leading-control-line-separator] Cơ chế pp8 được xác nhận trong source:
+ghi trực tiếp vào descriptor điều khiển mà không xuống dòng sẽ ghép prefix vào
+marker stop kế tiếp; parser chặt bỏ qua marker đó và bước debug có thể chạm
+deadline 30 giây. Mỗi frame stop, locals thành công và locals lỗi nay có ký tự
+phân cách đầu trong cùng lần write với payload và ký tự xuống dòng cuối, rồi
+flush. Cách này cũng kết thúc output dở phát ra trong lúc tính `repr`. Việc khớp
+parser, cap dòng và từ chối toàn bộ reply vẫn giữ chặt; ghi đồng thời tùy ý và
+giả nonce trong cùng process vẫn nằm ngoài bảo đảm của sửa đổi này.
+
+Smoke mới `production_pdb_partial_control_prefix_smoke` assert tiến độ thật sau
+prefix dở ngắn, lặp lại, dài hơn 256 KiB và `repr` ghi nhiễu, rồi xác minh Stop
+và cleanup. Filter `production_pdb_` Windows/Linux hiện có tự chọn smoke thứ bảy
+này. Fixture producer và Rust wire kiểm ký tự phân cách mới cùng biên dòng vật
+lý chính xác. Lần tích hợp local đầu đạt sáu trên bảy smoke và phát hiện prompt
+lọt vào output: bỏ khoảng trắng cuối trước khi gỡ đúng prefix `(Pdb) ` khiến
+việc khớp prefix thất bại. `wait_location` nay gỡ prompt trước. Regression assert
+prompt không lọt vào output; fixture EOF vẫn parse toàn bộ output định danh
+thành JSON. Lần lỗi đầu được giữ lại; lần cuối đạt cả bảy smoke.
+
+Kiểm tra Windows local cuối (Rust 1.100.0, Python 3.14.3) đạt build native có
+khóa, 83 test Rust mặc định (11 test opt-in bị bỏ qua), bảy smoke PDB production
+được chạy rõ và Clippy all-targets với `-D warnings`. Vite build mới, 16 gate
+frontend/browser, 16 case producer và chính sách advisory production đều đạt.
+Negative control từ chối producer locals cũ; probe wrapper trực tiếp cho thấy
+stop thứ ba bị ẩn với wrapper cũ và được nhận diện với wrapper đã sửa. Kiểm tra
+hosted cho follow-up này vẫn đang chờ.
+
+[severity:info] [state:verified-prior-revision] [difficulty:small]
+[vector:platform-evidence] Phần Windows reviewer chưa chạy đã có chứng cứ cho
+head PR trước đó: [hosted run 47721763805](https://github.com/afalseskybroken/delcc/actions/runs/47721763805)
+đạt cả chín job tại `9c5a3d4`, với sáu smoke PDB thực thi thành công trên cả
+Windows và Linux. Chứng cứ này có phạm vi fixture đã chọn, không bảo đảm pipe
+nguyên tử nói chung. Bản review và tóm tắt A/B được giữ riêng; chữ ký/nguồn gốc
+release, phạm vi runtime rộng hơn và ranh giới tin cậy debuggee đã công bố vẫn
+giữ phạm vi riêng.
+
 ## Audit lại luồng điều khiển PDB — 2026-12-07
 
 Follow-up do maintainer cung cấp nhắm source đã merge `d3e0af9`. Receipt pp1–pp6

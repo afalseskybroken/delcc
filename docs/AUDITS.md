@@ -7,6 +7,52 @@ named revisions. A historical “clean” verdict is limited by its method, fixt
 and observation date; it does not establish that the current source or an older
 released binary is defect-free. Corrections and later findings remain visible.
 
+## PR #5 follow-up: partial control output — 2026-12-08
+
+Claude Sonnet 5.5's December 7 review targets `9c5a3d4`. The supplied review and
+`AB-RESULTS-main-vs-PR5.txt` summarize Linux comparisons and three repeated smoke
+passes. The expanded pp7/pp8 probe source and per-run logs were not supplied with
+this follow-up, so its aggregate rates remain attributed observations, not
+independently reproduced measurements. The earlier pp1–pp6 pack is separate.
+
+[severity:P3] [state:fixed-local-verified-hosted-pending] [difficulty:small]
+[vector:leading-control-line-separator] The pp8 mechanism is confirmed in source:
+an unterminated raw control-descriptor write prefixes the next stop marker, so
+the strict parser misses it and the step can reach its 30-second deadline. Each
+stop, locals-success and locals-error frame now includes a leading separator in
+the same write as its payload and trailing newline, followed by a flush. This
+also terminates partial output emitted during `repr` evaluation. Parser matching,
+line caps and whole-reply refusal remain strict; arbitrary concurrent writes and
+same-process nonce forgery remain outside this repair's guarantee.
+
+The new `production_pdb_partial_control_prefix_smoke` asserts real progress after
+short, repeated and over-256-KiB partial prefixes and a noisy `repr`, then verifies
+Stop cleanup. The existing Windows/Linux `production_pdb_` filter selects this
+seventh smoke automatically. Producer and Rust wire fixtures cover the changed
+separator and exact physical-line boundaries. Local integration first passed
+six of seven smokes and exposed a prompt-only output leak: trimming line endings
+before removing the exact `(Pdb) ` prefix prevented that match. `wait_location`
+now strips the prompt first. The regression asserts no prompt leaks into output,
+and the EOF fixture still parses its entire identity output as JSON. The
+initial failure is retained; the final run passed all seven smokes.
+
+Final local Windows validation (Rust 1.100.0, Python 3.14.3) passed the locked
+native build, 83 default Rust tests (11 opt-in tests ignored), seven explicitly
+run PDB production smokes and all-target Clippy with `-D warnings`. A fresh Vite
+build, 16 frontend/browser gates, 16 producer cases and the production advisory
+policy passed. Negative controls rejected the old locals producer; a direct
+wrapper probe showed its third stop hidden with the old wrapper and recognized
+with the repaired wrapper. Hosted validation of this follow-up is still pending.
+
+[severity:info] [state:verified-prior-revision] [difficulty:small]
+[vector:platform-evidence] The reviewer's Windows gap is resolved for the prior
+PR head: [hosted run 47721763805](https://github.com/afalseskybroken/delcc/actions/runs/47721763805)
+passed all nine jobs at `9c5a3d4`, with six PDB smokes executed successfully on
+both Windows and Linux. This evidence covers the selected fixtures, not a general
+pipe-atomicity guarantee. The review and A/B summary are retained privately;
+release signing/provenance, broader runtime coverage and the disclosed debuggee
+trust boundary retain their separate scopes.
+
 ## PDB control-stream re-audit — 2026-12-07
 
 A maintainer-supplied follow-up targets merged source `d3e0af9`. Its retained
