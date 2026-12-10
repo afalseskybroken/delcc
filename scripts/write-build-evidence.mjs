@@ -5,12 +5,18 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 export function hashFile(file) {
-  const info = fs.lstatSync(file);
-  if (!info.isFile() || info.isSymbolicLink()) throw new Error(`not a regular file: ${file}`);
+  const entry = fs.lstatSync(file);
+  if (!entry.isFile() || entry.isSymbolicLink()) throw new Error(`not a regular file: ${file}`);
   const hash = createHash("sha256"), buffer = Buffer.alloc(1024 * 1024);
   const fd = fs.openSync(file, "r");
   let bytes = 0;
   try {
+    // Compare timestamps on the same open handle: Windows pathname metadata can
+    // lag behind handle metadata immediately after a file has been written.
+    const info = fs.fstatSync(fd);
+    if (!info.isFile() || info.size !== entry.size || info.ino !== entry.ino || info.dev !== entry.dev) {
+      throw new Error(`file changed while hashing: ${file}`);
+    }
     for (;;) {
       const n = fs.readSync(fd, buffer, 0, buffer.length, null);
       if (!n) break;

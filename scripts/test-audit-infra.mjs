@@ -184,6 +184,47 @@ test("RH: build evidence hashes exact bytes and refuses unsupported clean/source
   assert.equal(fs.existsSync(output), false);
 }));
 
+test("RH: hashing uses handle timestamps when pathname metadata lags", t => temporary(dir => {
+  const artifact = path.join(dir, "synthetic.bin");
+  fs.writeFileSync(artifact, Buffer.from([0, 1, 2, 255]));
+  const expected = hashFile(artifact), lstat = fs.lstatSync;
+  t.mock.method(fs, "lstatSync", (file, ...args) => {
+    const info = lstat(file, ...args);
+    if (file === artifact) info.mtimeMs -= 1000;
+    return info;
+  });
+  assert.deepEqual(hashFile(artifact), expected, "a stale pathname timestamp is not a content mutation");
+}));
+
+test("RH: hashing still refuses growth, truncation and same-size writes during reads", t => temporary(dir => {
+  const artifact = path.join(dir, "synthetic.bin"), read = fs.readSync;
+  for (const change of ["grow", "truncate", "rewrite"]) {
+    fs.writeFileSync(artifact, Buffer.from([0, 1, 2, 255]));
+    const before = fs.statSync(artifact);
+    let changed = false, hashedFd;
+    const mockedRead = t.mock.method(fs, "readSync", (fd, ...args) => {
+      hashedFd = fd;
+      const n = read(fd, ...args);
+      if (!changed && n > 0) {
+        changed = true;
+        if (change === "grow") fs.appendFileSync(artifact, Buffer.from([3]));
+        else if (change === "truncate") fs.truncateSync(artifact, 1);
+        else {
+          fs.writeFileSync(artifact, Buffer.from([4, 5, 6, 7]));
+          // Make this control independent of filesystem clock granularity.
+          fs.utimesSync(artifact, before.atime, new Date(before.mtimeMs + 2000));
+        }
+      }
+      return n;
+    });
+    try {
+      assert.throws(() => hashFile(artifact), /file changed while hashing/, change);
+      assert.equal(changed, true, change);
+      assert.throws(() => fs.fstatSync(hashedFd), { code: "EBADF" }, "failed hashes close the handle");
+    } finally { mockedRead.mock.restore(); }
+  }
+}));
+
 test("RH: runner-dependent build environment is initialized inside a workflow step", () => {
   const workflow = fs.readFileSync(path.join(root, ".github/workflows/build-evidence.yml"), "utf8");
   const job = workflow.slice(workflow.indexOf("  windows-evidence:"));
