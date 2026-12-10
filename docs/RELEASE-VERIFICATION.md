@@ -4,19 +4,25 @@
 
 ## Before execution
 
-Use the binary, archive and hash.txt from the exact same release. In PowerShell:
+Use `delcc.exe`, the versioned ZIP asset and `hash.txt` from the exact same
+release. Use the exact asset name shown on the release page; for
+`v0.3.61a-alpha`, the ZIP asset is
+`delcc-v0.3.61a-alpha.zip`. `hash.txt` contains only the executable SHA-256; it
+does not contain the ZIP digest. In PowerShell:
 
 ~~~powershell
 Get-FileHash -LiteralPath .\delcc.exe -Algorithm SHA256
-Get-FileHash -LiteralPath .\delcc.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\delcc-v0.3.61a-alpha.zip -Algorithm SHA256
 Get-Content -LiteralPath .\hash.txt
 Get-AuthenticodeSignature -LiteralPath .\delcc.exe | Select-Object Status, StatusMessage, SignerCertificate
 ~~~
 
-Compare every one of the 64 hexadecimal digits for each file, not a shortened
-prefix. Stop if the expected digest is absent or differs. A digest match proves
-agreement with that hash record; obtaining both through the same compromised
-channel would not authenticate the publisher. Publisher signing is not configured.
+Compare all 64 hexadecimal digits: check `delcc.exe` against `hash.txt`, and
+check the ZIP against the digest shown for that exact release asset or in its
+release notes. Stop if an expected digest is absent or differs. Matching bytes
+confirm agreement with the published digest; obtaining both through the same
+compromised channel would not authenticate the publisher. Publisher signing is
+not configured.
 Inspecting Authenticode reports the file's actual status; no SmartScreen reputation,
 trusted publisher signature or Windows catalog membership is promised here.
 Do not infer an executable's source commit from its version string alone.
@@ -42,7 +48,11 @@ id-token:write and attestations:write. It uses the immutable actions/attest
 revision pinned in the workflow and create-storage-record:false. That optional
 job publishes GitHub attestation metadata, uses no code-signing secret and still
 does not publish a release. A release never automatically dispatches this flow.
-The first real run is still required to validate that workflow on the hosted runner.
+The default unsigned Windows workflow completed successfully on the hosted runner
+for source commit 30f660838380e0dcaefa331d589cca032359bdb6 in run 48478288502.
+That run validated the default artifact path only. The optional provenance path
+was not enabled; its first real enabled run and attestation verification remain
+unverified.
 
 scripts/write-build-evidence.mjs refuses a dirty tracked checkout or index and
 mismatched GITHUB_SHA, records the full commit/tree, exact tracked-file byte hashes,
@@ -55,7 +65,10 @@ crates remain tied to their lockfiles, not proved benign by this manifest.
 ## Optional GitHub provenance verification
 
 After a future successful dispatch with attest_provenance enabled, verify the
-exact downloaded files using GitHub CLI (repeat for each artifact):
+exact files downloaded from that workflow artifact using GitHub CLI (repeat for
+each artifact). The workflow artifact names its archive `delcc.zip`; this differs
+from the versioned ZIP asset published on a Release. The current release has no
+optional provenance attestation.
 
 ~~~sh
 gh attestation verify ./delcc.exe --repo afalseskybroken/delcc

@@ -4,18 +4,23 @@ Bản EN: [RELEASE-VERIFICATION.md](RELEASE-VERIFICATION.md).
 
 ## Trước khi chạy
 
-Dùng binary, archive và hash.txt của đúng cùng một release. Trong PowerShell:
+Dùng `delcc.exe`, ZIP asset có tên theo version và `hash.txt` của cùng một
+release. Dùng đúng tên asset trên trang release; với `v0.3.61a-alpha`, ZIP asset là
+`delcc-v0.3.61a-alpha.zip`. `hash.txt` chỉ chứa SHA-256 của executable, không
+có digest của ZIP. Trong PowerShell:
 
 ~~~powershell
 Get-FileHash -LiteralPath .\delcc.exe -Algorithm SHA256
-Get-FileHash -LiteralPath .\delcc.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\delcc-v0.3.61a-alpha.zip -Algorithm SHA256
 Get-Content -LiteralPath .\hash.txt
 Get-AuthenticodeSignature -LiteralPath .\delcc.exe | Select-Object Status, StatusMessage, SignerCertificate
 ~~~
 
-So đủ 64 chữ số hex của từng file, không chỉ prefix rút gọn. Dừng nếu thiếu hash
-kỳ vọng hoặc hash khác. Hash khớp chỉ chứng minh file trùng bản ghi hash; nếu cả
-hai đến từ cùng kênh bị xâm nhập thì không xác thực được publisher. Chưa cấu hình
+So đủ 64 chữ số hex: đối chiếu `delcc.exe` với `hash.txt`, và đối chiếu ZIP với
+digest hiển thị cho đúng release asset đó hoặc trong release notes. Dừng nếu thiếu
+digest kỳ vọng hoặc digest khác. Byte khớp chỉ xác nhận file trùng digest đã công
+bố; nếu cùng lấy từ một kênh bị xâm nhập thì không xác thực được publisher. Chưa
+cấu hình
 publisher signing. Authenticode trả trạng thái thật của file; không hứa reputation
 SmartScreen, chữ ký publisher tin cậy hay tư cách thành viên catalog Windows.
 Không suy ra source commit của exe chỉ từ chuỗi version.
@@ -38,8 +43,11 @@ mới bật job GitHub provenance phụ thuộc riêng; chỉ job đó có conte
 id-token:write, attestations:write. Job dùng immutable revision actions/attest
 đã pin trong workflow và create-storage-record:false. Nó publish metadata
 attestation GitHub, không dùng secret code-signing và không publish release.
-Release không tự dispatch luồng này. Cần lần chạy thật đầu tiên mới xác minh
-workflow trên hosted runner.
+Release không tự dispatch luồng này. Workflow Windows unsigned mặc định đã chạy
+thành công trên hosted runner cho source commit
+30f660838380e0dcaefa331d589cca032359bdb6 trong run 48478288502. Run đó chỉ xác
+minh đường artifact mặc định. Nhánh provenance tuỳ chọn không được bật; lần chạy
+thật đầu tiên có bật nó và việc verify attestation vẫn chưa được xác minh.
 
 scripts/write-build-evidence.mjs từ chối source tracked/index bẩn hoặc GITHUB_SHA
 không khớp. Nó ghi full commit/tree, hash byte từng file tracked/artifact, các lệnh
@@ -51,7 +59,10 @@ file tracked, không phủ file untracked. Dependency npm/Rust gắn với lockf
 ## Xác minh GitHub provenance tuỳ chọn
 
 Sau lần dispatch thành công trong tương lai có bật attest_provenance, dùng
-GitHub CLI kiểm tra đúng file tải về (lặp lại cho từng artifact):
+GitHub CLI kiểm tra đúng file tải từ workflow artifact (lặp lại cho từng
+artifact). Archive trong artifact của workflow có tên `delcc.zip`; tên này khác
+ZIP asset có version trên trang Release. Release hiện tại không có attestation
+provenance tùy chọn.
 
 ~~~sh
 gh attestation verify ./delcc.exe --repo afalseskybroken/delcc
