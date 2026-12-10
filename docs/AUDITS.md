@@ -7,6 +7,29 @@ named revisions. A historical “clean” verdict is limited by its method, fixt
 and observation date; it does not establish that the current source or an older
 released binary is defect-free. Corrections and later findings remain visible.
 
+## Scoped Windows runner repair — 2026-12-10
+
+The interim 0.3.61-alpha release preparation isolates the restricted-launcher
+repair from PR #5 onto main at `d3e0af9`. The runtime change is confined to
+`src-tauri/src/restrict.rs`: it retains only the caller's already-enabled
+`SeChangeNotifyPrivilege`, without adding or enabling a missing/disabled
+privilege. Other privileges are disabled; LOW integrity, fail-closed launch
+and target-file ACL checks remain. Prior Python/C++ old/new controls reproduced
+and repaired a traversal-related `CreateProcessW failed (5)` cause while an
+explicit target-file execution denial remained refused. Those fixtures do not
+identify every possible ACL/policy cause of error 5 or the unspecified third
+party's environment.
+
+The Monaco font-metric and PDB framing repairs remain on the open
+[PR #5](https://github.com/afalseskybroken/delcc/pull/5) for the broader audit and
+an internal test build; this scoped source does not include them. Security
+disclosures here describe this tree's existing PDB behavior, not the PR's
+unmerged framing behavior. Prior successful PR checks apply to their recorded
+revisions. Release-mode binary controls, exact-source hosted checks, asset
+hashes and publication must receive their own receipts; this entry does not
+claim that pending or unexecuted checks passed. The active maintainer preview
+is not replaced by this preparation.
+
 ## PF04 and PF06–08 local verification — 2026-12-06
 
 [Test-first verification and subsequent self-audit](PF04-PF06-08-VERIFICATION-2026-12-06.md)

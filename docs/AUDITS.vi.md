@@ -4,6 +4,28 @@ Bản EN và toàn bộ các wave lịch sử: [AUDITS.md](AUDITS.md). Một k�
 cũ chỉ có phạm vi phương pháp, fixture và ngày quan sát của nó; không chứng minh
 source hiện tại hay binary cũ không có lỗi. Các correction được giữ công khai.
 
+## Sửa runner Windows trong phạm vi hẹp — 2026-12-10
+
+Chuẩn bị phát hành tạm 0.3.61-alpha tách sửa launcher hạn chế từ PR #5 lên
+main tại `d3e0af9`. Thay đổi runtime chỉ nằm trong `src-tauri/src/restrict.rs`:
+giữ duy nhất `SeChangeNotifyPrivilege` vốn đã bật của người gọi, không thêm
+privilege chưa có hoặc bật privilege đang tắt. Các privilege khác bị tắt;
+LOW integrity, launch fail-closed và kiểm tra ACL file đích vẫn giữ nguyên.
+Các control Python/C++ cũ/mới trước đó tái hiện và sửa một nguyên nhân liên
+quan đến duyệt đường dẫn của lỗi `CreateProcessW failed (5)`, trong khi file
+đích bị từ chối quyền thực thi rõ ràng vẫn không chạy được. Fixture này không
+xác định mọi nguyên nhân error 5 từ ACL/policy hay môi trường chưa rõ của người
+báo lỗi thứ ba.
+
+Sửa font metric Monaco và framing PDB vẫn ở
+[PR #5](https://github.com/afalseskybroken/delcc/pull/5) đang mở để audit rộng hơn
+và build thử nội bộ; source phạm vi hẹp này không chứa chúng. Công bố security
+ở đây mô tả hành vi PDB hiện có của cây này, không mô tả framing chưa merge
+của PR. Check PR đã đạt chỉ áp dụng cho revision được ghi nhận. Control trên
+binary release, check hosted đúng source, hash asset và publication cần receipt
+riêng; mục này không khẳng định check đang chờ hoặc chưa chạy đã pass. Việc
+chuẩn bị này không thay preview maintainer đang sử dụng.
+
 ## Kiểm tra PF04 và PF06–08 local — 2026-12-06
 
 [Test trước, tự review sau](PF04-PF06-08-VERIFICATION-2026-12-06.vi.md)
