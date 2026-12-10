@@ -105,12 +105,21 @@ That is all. Concretely absent:
   the ones the page could have anyway
 - **Pass #159/#160 — the run-path sandbox (amended pass #163, wave-12 W12-01/02/08)**:
   the RUN of untrusted contest code executes under a RESTRICTED token via delcc's
-  own launcher — the intermediate lowers its OWN token (every privilege disabled,
+  own launcher — the intermediate lowers its OWN token (privileges disabled except
+  an already-enabled `SeChangeNotifyPrivilege` for path traversal,
   the Administrators group deny-only, the NETWORK group deny-only best-effort, the
   integrity level LOW) and the session temp directory is labeled LOW (the sandboxed
   child's only writable corner). It is FAIL-CLOSED: a self-restriction failure
   refuses the run (the launcher exits 3 with the reason on stderr) — there is NO
-  plain-spawn fallback. The COMPILE step (trusted, allowlisted toolchains) and the
+  plain-spawn fallback. The traversal exception preserves the caller's existing
+  capability only; it never enables a missing or disabled privilege. Like Windows'
+  `CreateRestrictedToken(DISABLE_MAX_PRIVILEGE)` policy, it permits reaching an
+  already-accessible file through its parent path, without granting file read/write
+  rights or bypassing LOW integrity. Disabling it broke Windows final-path queries
+  and caused CPython's startup warning "Failed to find real location". The native
+  regression checks the exact enabled privilege set, executable path resolution,
+  LOW integrity, permitted LOW writes, and rejected MEDIUM writes.
+  The COMPILE step (trusted, allowlisted toolchains) and the
   debug lane are NOT launcher-wrapped; they run at the caller's medium integrity,
   the historical posture. Pass #166 (wave-10 S1) states the consequence plainly: the
   debug lane (`debug_start`) is an **unsandboxed execution path reachable by the page
@@ -127,7 +136,7 @@ That is all. Concretely absent:
   carry S-1-5-2) and covers authenticated connections only — LOW integrity does NOT
   block outbound calls at the user's rights; the run response carries a `sandboxed`
   flag (true when every case ran wrapped with its temp corner labeled) for
-  diagnostics, but the current UI does not surface it as a visible badge.
+  diagnostics; the solve view displays its sandbox status as informational text.
   **THE LABELING CORRECTION (pass #186, the wave-16 adjudication):** Sonnet's
   wave-16 re-read found that `label_dir_low` had passed the security DESCRIPTOR
   pointer where a SACL pointer belongs — the label call very likely failed on
@@ -239,7 +248,7 @@ while Ctrl is held):
   blast radius as a normal run" wording predated the #159 Run sandbox and is no longer
   true); the whole gdb+inferior tree runs under a KILL_ON_JOB_CLOSE Job
   Object and `taskkill /T /F` on stop;
-- **Python (pass #124; control stream updated 2026-12-06)** runs on its own
+- **Python (pass #124; control stream updated 2026-12-08)** runs on its own
   lane: delcc generates a wrapper script in the session temp dir that runs
   the draft under `pdb`. The debuggee's stdin is the case file (`input()`
   reads the case, never the command pipe), and its stdout writes through to
@@ -247,15 +256,28 @@ while Ctrl is held):
   pipe (`sys.__stdout__`); ordinary debuggee stderr is drained separately into
   a bounded diagnostic tail. Per-session nonces distinguish stale/accidental
   frames; code in the same Python process can inspect wrapper state and handles,
-  so these markers do not establish a sandbox. The fixed command set is n/s/r/c
+  so these markers do not establish a sandbox. The nonce is present in the
+  generated wrapper and is not a secret from the debuggee. Deliberate code can
+  recover it, write directly to the control descriptor, forge stop/locals frames
+  or disrupt a query. This can falsify or interrupt its own debugging session;
+  moving the wrapper file does not isolate code running in the same process.
+  Frame forgery adds no privilege beyond the debuggee's existing full user rights.
+  Each stop, locals-success or locals-error frame starts with a newline that
+  terminates already-written partial control output, including output from
+  `repr` evaluation. The separator, frame and trailing newline use one Python
+  write followed by a flush. This keeps preexisting junk from swallowing the
+  next marker; concurrent hostile writers can still interfere. A single text
+  write does not guarantee OS-level atomicity for an arbitrary-size reply.
+  The fixed command set is n/s/r/c
   plus one locals query per stop, with no raw passthrough. Only the allowlisted
   Python binary is executed;
 - **Python locals use bounded whole-reply refusal (PF07).** The producer selects
   at most 200 locals and slices each value's `repr` to 2,000 characters before
   JSON encoding. These are character/row bounds: JSON escaping and unbounded
   variable/type names can exceed the wire budget. The reader retains at most
-  256 KiB per physical protocol line, including any PDB prompt, and drains the
-  rest. An incomplete, malformed or oversized locals frame fails the entire
+  256 KiB per physical protocol line and drains the rest. Generated frames start
+  on their own line, separated from a preceding prompt or partial junk. An
+  incomplete, malformed or oversized locals frame fails the entire
   query with an error; it never becomes a successful partial snapshot. A valid
   complete reply is separately limited to 200 rows and a 64 KiB display budget,
   with `locals_truncated` set when rows are omitted. The producer regression

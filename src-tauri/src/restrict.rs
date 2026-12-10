@@ -9,7 +9,7 @@
 // executable with the magic argv; the intermediate branch runs before any app
 // setup and RESTRICTS ITS OWN PROCESS TOKEN — the MSDN DropMyPermissions pattern:
 //
-//   - every privilege disabled (AdjustTokenPrivileges, DisableAllPrivileges),
+//   - privileges disabled except already-enabled SeChangeNotifyPrivilege (traversal),
 //   - the Administrators group marked deny-only (AdjustTokenGroups),
 //   - the NETWORK group marked deny-only, best-effort (AdjustTokenGroups; pass #163/W12-08),
 //   - the integrity level set to LOW (SetTokenInformation),
@@ -27,12 +27,14 @@
 // pipe (delcc is a windows-subsystem binary — a NULL std handle with
 // STARTF_USESTDHANDLES failed CreateProcess with ERROR_FILE_NOT_FOUND, caught by
 // the launcher's own live fire).
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, LocalFree, GENERIC_READ, GENERIC_WRITE, HANDLE};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, LocalFree, GENERIC_READ, GENERIC_WRITE, HANDLE, LUID,
+    ERROR_INSUFFICIENT_BUFFER, ERROR_NOT_ALL_ASSIGNED};
 use windows_sys::Win32::Security::{
-    AdjustTokenGroups, AdjustTokenPrivileges, GetLengthSid, SetTokenInformation,
+    AdjustTokenGroups, AdjustTokenPrivileges, GetLengthSid, GetTokenInformation,
+    LookupPrivilegeValueW, SetTokenInformation, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED,
     SID_AND_ATTRIBUTES, TokenIntegrityLevel, TOKEN_ADJUST_GROUPS, TOKEN_ADJUST_PRIVILEGES,
     TOKEN_ADJUST_SESSIONID, TOKEN_ADJUST_DEFAULT, TOKEN_GROUPS, TOKEN_MANDATORY_LABEL,
-    TOKEN_QUERY, TOKEN_WRITE,
+    TOKEN_QUERY, TOKEN_WRITE, TOKEN_PRIVILEGES, TokenPrivileges,
 };
 use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
 use windows_sys::Win32::System::SystemServices::SE_GROUP_USE_FOR_DENY_ONLY;
@@ -82,6 +84,55 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+// Keep only the caller's existing traversal privilege. Windows' own restricted-
+// token DISABLE_MAX_PRIVILEGE policy exempts SeChangeNotifyPrivilege too: removing
+// it breaks GetFinalPathNameByHandleW (including CPython startup) and named pipes.
+// It grants no file read/write access; LOW integrity and the target ACL still
+// decide those. A privilege that the caller lacks or has disabled stays disabled.
+fn disable_non_traversal_privileges(token: HANDLE) -> Result<(), String> {
+    unsafe {
+        let mut traversal: LUID = std::mem::zeroed();
+        let name = wide("SeChangeNotifyPrivilege");
+        if LookupPrivilegeValueW(std::ptr::null(), name.as_ptr(), &mut traversal) == 0 {
+            return Err(format!("LookupPrivilegeValueW(traversal) failed ({})", GetLastError()));
+        }
+        let mut bytes = 0;
+        let first = GetTokenInformation(token, TokenPrivileges, std::ptr::null_mut(), 0, &mut bytes);
+        if first != 0 || GetLastError() != ERROR_INSUFFICIENT_BUFFER {
+            return Err(format!("GetTokenInformation(privileges size) failed ({})", GetLastError()));
+        }
+        let mut buffer = vec![0usize; (bytes as usize).div_ceil(std::mem::size_of::<usize>())];
+        if GetTokenInformation(token, TokenPrivileges, buffer.as_mut_ptr().cast(), bytes, &mut bytes) == 0 {
+            return Err(format!("GetTokenInformation(privileges) failed ({})", GetLastError()));
+        }
+        let privileges = buffer.as_mut_ptr().cast::<TOKEN_PRIVILEGES>();
+        let offset = std::mem::offset_of!(TOKEN_PRIVILEGES, Privileges);
+        if offset > bytes as usize {
+            return Err("GetTokenInformation returned a truncated privilege list".into());
+        }
+        let count = (*privileges).PrivilegeCount as usize;
+        if count > (bytes as usize - offset) / std::mem::size_of::<LUID_AND_ATTRIBUTES>() {
+            return Err("GetTokenInformation returned an invalid privilege list".into());
+        }
+        let entries = std::slice::from_raw_parts_mut(
+            std::ptr::addr_of_mut!((*privileges).Privileges).cast::<LUID_AND_ATTRIBUTES>(), count,
+        );
+        for entry in entries {
+            entry.Attributes = if entry.Luid.LowPart == traversal.LowPart && entry.Luid.HighPart == traversal.HighPart {
+                entry.Attributes & SE_PRIVILEGE_ENABLED
+            } else {
+                0
+            };
+        }
+        let adjusted = AdjustTokenPrivileges(token, 0, privileges, 0, std::ptr::null_mut(), std::ptr::null_mut());
+        let error = GetLastError();
+        if adjusted == 0 || error == ERROR_NOT_ALL_ASSIGNED {
+            return Err(format!("AdjustTokenPrivileges(disable non-traversal) failed ({error})"));
+        }
+        Ok(())
+    }
+}
+
 // The self-restriction, on the intermediate's OWN process token. Every step is
 // unprivileged when applied to your own token (lowering is always allowed).
 // Returns Err with the failing step — the caller refuses the run (fail-closed,
@@ -99,10 +150,10 @@ pub fn self_restrict() -> Result<(), String> {
             return Err(format!("OpenProcessToken failed ({})", GetLastError()));
         }
 
-        // 1) every privilege disabled (DisableAllPrivileges = TRUE)
-        if AdjustTokenPrivileges(token, 1, std::ptr::null_mut(), 0, std::ptr::null_mut(), std::ptr::null_mut()) == 0 {
+        // 1) disable privileges while preserving existing traversal capability.
+        if let Err(error) = disable_non_traversal_privileges(token) {
             CloseHandle(token);
-            return Err(format!("AdjustTokenPrivileges(disable-all) failed ({})", GetLastError()));
+            return Err(error);
         }
 
         // 2) the Administrators group deny-only. BEST-EFFORT: on a non-elevated
@@ -301,13 +352,128 @@ mod sandbox_label_tests {
             CloseHandle(token);rid
         }
     }
+    fn token_privileges(token: HANDLE) -> Vec<(u32, i32, u32)> {
+        unsafe {
+            let mut bytes = 0;
+            let _ = GetTokenInformation(token, TokenPrivileges, std::ptr::null_mut(), 0, &mut bytes);
+            let offset = std::mem::offset_of!(TOKEN_PRIVILEGES, Privileges);
+            assert!(bytes as usize >= offset);
+            let mut buffer = vec![0usize; (bytes as usize).div_ceil(std::mem::size_of::<usize>())];
+            assert_ne!(GetTokenInformation(token, TokenPrivileges, buffer.as_mut_ptr().cast(), bytes, &mut bytes), 0);
+            let list = buffer.as_ptr().cast::<TOKEN_PRIVILEGES>();
+            assert!(bytes as usize >= offset);
+            let count = (*list).PrivilegeCount as usize;
+            assert!(count <= (bytes as usize - offset) / std::mem::size_of::<LUID_AND_ATTRIBUTES>());
+            let entries = std::slice::from_raw_parts(
+                std::ptr::addr_of!((*list).Privileges).cast::<LUID_AND_ATTRIBUTES>(), count,
+            );
+            entries.iter().map(|p| (p.Luid.LowPart, p.Luid.HighPart, p.Attributes)).collect()
+        }
+    }
+    fn enabled_privileges(token: HANDLE) -> Vec<(u32, i32)> {
+        token_privileges(token).into_iter().filter(|p| p.2 & SE_PRIVILEGE_ENABLED != 0)
+            .map(|p| (p.0, p.1)).collect()
+    }
+    fn traversal_id() -> (u32, i32) {
+        unsafe {
+            let mut id: LUID = std::mem::zeroed();
+            assert_ne!(LookupPrivilegeValueW(std::ptr::null(), wide("SeChangeNotifyPrivilege").as_ptr(), &mut id), 0);
+            (id.LowPart, id.HighPart)
+        }
+    }
+    fn adjust_fixture_privilege(token: HANDLE, id: (u32, i32), attributes: u32) {
+        let update = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            Privileges: [LUID_AND_ATTRIBUTES { Luid: LUID { LowPart: id.0, HighPart: id.1 }, Attributes: attributes }],
+        };
+        unsafe {
+            assert_ne!(AdjustTokenPrivileges(token, 0, &update, 0, std::ptr::null_mut(), std::ptr::null_mut()), 0);
+            assert_ne!(GetLastError(), ERROR_NOT_ALL_ASSIGNED, "fixture only adjusts an already-held privilege");
+        }
+    }
+    #[test]
+    fn privilege_filter_preserves_only_existing_enabled_traversal() {
+        use windows_sys::Win32::Security::{DuplicateTokenEx, SecurityImpersonation, TokenPrimary, TOKEN_DUPLICATE, SE_PRIVILEGE_REMOVED};
+        unsafe {
+            let mut source: HANDLE = std::ptr::null_mut();
+            assert_ne!(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &mut source), 0);
+            let traversal = traversal_id();
+            let held = token_privileges(source);
+            let has_traversal = held.iter().any(|p| (p.0, p.1) == traversal);
+            let expected: Vec<_> = enabled_privileges(source).into_iter().filter(|id| *id == traversal).collect();
+            for traversal_state in ["unchanged", "disabled", "removed"] {
+                let mut duplicate: HANDLE = std::ptr::null_mut();
+                assert_ne!(DuplicateTokenEx(source, TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES,
+                    std::ptr::null(), SecurityImpersonation, TokenPrimary, &mut duplicate), 0);
+                if has_traversal && traversal_state != "unchanged" {
+                    adjust_fixture_privilege(duplicate, traversal,
+                        if traversal_state == "removed" { SE_PRIVILEGE_REMOVED } else { 0 });
+                }
+                if traversal_state == "removed" {
+                    assert!(!token_privileges(duplicate).iter().any(|p| (p.0, p.1) == traversal),
+                        "the absence fixture must remove traversal, not merely disable it");
+                }
+                let filtered = disable_non_traversal_privileges(duplicate);
+                let actual = enabled_privileges(duplicate);
+                let still_absent = traversal_state != "removed"
+                    || !token_privileges(duplicate).iter().any(|p| (p.0, p.1) == traversal);
+                CloseHandle(duplicate);
+                filtered.expect("filter duplicated token without changing the test runner");
+                assert_eq!(actual, if traversal_state == "unchanged" { expected.clone() } else { vec![] });
+                assert!(still_absent, "filter must not restore an absent traversal privilege");
+            }
+            // A normal desktop/CI token holds non-traversal privileges that are
+            // initially disabled. Explicitly enable one on a duplicate so this
+            // check cannot pass solely because traversal was the only enabled one.
+            let other = held.iter().find(|p| (p.0, p.1) != traversal)
+                .map(|p| (p.0, p.1)).expect("desktop test token must hold another privilege for the disabling control");
+            let mut duplicate: HANDLE = std::ptr::null_mut();
+            assert_ne!(DuplicateTokenEx(source, TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES,
+                std::ptr::null(), SecurityImpersonation, TokenPrimary, &mut duplicate), 0);
+            adjust_fixture_privilege(duplicate, other, SE_PRIVILEGE_ENABLED);
+            assert!(enabled_privileges(duplicate).contains(&other), "non-traversal negative control is enabled first");
+            let filtered = disable_non_traversal_privileges(duplicate);
+            let actual = enabled_privileges(duplicate);
+            CloseHandle(duplicate);
+            CloseHandle(source);
+            filtered.expect("filter explicitly enabled non-traversal privilege");
+            assert_eq!(actual, expected);
+            assert!(!actual.contains(&other), "filter must disable the deliberately enabled other privilege");
+        }
+    }
+
     #[test]
     #[ignore = "isolated LOW-token fixture; invoked only by low_child_cannot_write_medium_target"]
     fn low_token_write_fixture() {
         let low=std::path::PathBuf::from(std::env::var_os("DELCC_MIC_LOW").expect("fixture-only environment"));
         let medium=std::path::PathBuf::from(std::env::var_os("DELCC_MIC_MEDIUM").unwrap());
         std::fs::write(low.join("started.txt"),b"helper entered before restriction").unwrap();
+        let executable = std::env::current_exe().unwrap();
+        let expected_privileges = unsafe {
+            let mut token: HANDLE = std::ptr::null_mut();
+            assert_ne!(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token), 0);
+            let traversal = traversal_id();
+            let enabled: Vec<_> = enabled_privileges(token).into_iter().filter(|id| *id == traversal).collect();
+            CloseHandle(token);
+            enabled
+        };
+        let expected_path = (!expected_privileges.is_empty())
+            .then(|| std::fs::canonicalize(&executable).expect("enabled-traversal baseline resolves"));
         self_restrict().expect("production self-restriction");
+        unsafe {
+            let mut token: HANDLE = std::ptr::null_mut();
+            assert_ne!(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token), 0);
+            let actual = enabled_privileges(token);
+            CloseHandle(token);
+            assert_eq!(actual, expected_privileges, "only the caller's enabled traversal privilege remains");
+        }
+        let path_check = if let Some(expected_path) = expected_path {
+            assert_eq!(std::fs::canonicalize(&executable).expect("LOW child with preserved traversal resolves executable paths"), expected_path);
+            "passed"
+        } else {
+            "skipped_no_enabled_traversal"
+        };
+        eprintln!("MIC executable path check: {path_check}");
         let rid=current_integrity_rid();
         eprintln!("MIC helper after restriction: integrity_rid={rid}; LOW target={}; Medium target={}",low.display(),medium.display());
         assert_eq!(rid,4096,"helper must actually have LOW integrity");
@@ -315,7 +481,7 @@ mod sandbox_label_tests {
         std::fs::write(low.join("allowed.txt"),b"LOW write succeeds").unwrap();
         let error=std::fs::write(medium.join("denied.txt"),b"must not publish").unwrap_err();
         assert_eq!(error.kind(),std::io::ErrorKind::PermissionDenied);
-        std::fs::write(low.join("result.txt"),b"low=4096 low_write=true medium_write_denied=true").unwrap();
+        std::fs::write(low.join("result.txt"),format!("low=4096 low_write=true medium_write_denied=true path_check={path_check} privileges_verified=true")).unwrap();
     }
     #[test]
     fn low_child_cannot_write_medium_target() {
@@ -352,7 +518,14 @@ mod sandbox_label_tests {
         let _=std::fs::remove_dir_all(&base);
         let status=status.expect("bounded MIC helper exit");
         assert!(status.success(),"MIC helper failed: {status}; entered={entered}, observed integrity={rid}, result={observed}; diagnostic={diagnostic}");
-        assert_eq!(observed,"low=4096 low_write=true medium_write_denied=true");
+        let path_check = unsafe {
+            let mut token: HANDLE = std::ptr::null_mut();
+            assert_ne!(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token), 0);
+            let enabled = enabled_privileges(token).contains(&traversal_id());
+            CloseHandle(token);
+            if enabled { "passed" } else { "skipped_no_enabled_traversal" }
+        };
+        assert_eq!(observed,format!("low=4096 low_write=true medium_write_denied=true path_check={path_check} privileges_verified=true"));
     }
 
     /// pass #186 (the wave-16 P1): the LABEL-EXISTENCE test — create_dir_low must
