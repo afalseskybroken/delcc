@@ -11,10 +11,12 @@ export function hashFile(file) {
   const fd = fs.openSync(file, "r");
   let bytes = 0;
   try {
-    // Compare timestamps on the same open handle: Windows pathname metadata can
-    // lag behind handle metadata immediately after a file has been written.
+    // Windows filesystems can report different path and handle identity fields.
+    // The opened handle is authoritative for hashing on that platform.
     const info = fs.fstatSync(fd);
-    if (!info.isFile() || info.size !== entry.size || info.ino !== entry.ino || info.dev !== entry.dev) {
+    const pathIdentityChanged = process.platform !== "win32" &&
+      (info.ino !== entry.ino || info.dev !== entry.dev);
+    if (!info.isFile() || info.size !== entry.size || pathIdentityChanged) {
       throw new Error(`file changed while hashing: ${file}`);
     }
     for (;;) {
