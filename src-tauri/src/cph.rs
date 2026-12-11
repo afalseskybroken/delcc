@@ -1891,8 +1891,8 @@ fn capture(mut cmd: Command, input: Option<&str>, limit: Duration, _memory_limit
         if sandbox {
             // pass #159/#160 (wave-c C1): re-wrap the command in delcc's own launcher
             // (current_exe + the magic argv + the pre-quoted child line). The
-            // intermediate lowers ITS OWN token (privileges disabled, Administrators
-            // deny-only, LOW integrity) and CreateProcessW's the child with the
+            // intermediate lowers ITS OWN token (only existing traversal privilege kept,
+            // Administrators deny-only, LOW integrity) and CreateProcessW's the child with the
             // inherited stdio; the session tmp dir carries a LOW mandatory label — the
             // child's writable corner. FAIL-CLOSED (W11-02 doctrine): a self-restriction
             // failure refuses the run (the launcher exits 3, reason on stderr) — there
@@ -2643,6 +2643,7 @@ mod tests {
             saw_x |= stepped.locals.iter().any(|v|v.name=="x" && v.value=="7");
             saw_quoted |= stepped.locals.iter().any(|v|v.name=="quoted" && v.value.contains("both") && v.value.contains('\'') && v.value.contains('"'));
             saw_unicode |= stepped.locals.iter().any(|v|v.name=="text" && v.value.contains("héllo😀"));
+            assert!(!stepped.output.contains("(Pdb)"), "PDB prompts must not leak into program output");
             saw_live_stdout |= stepped.output.contains("owned-pdb-smoke 7");
             if saw_live_stdout { break; }
         }
@@ -2656,6 +2657,191 @@ mod tests {
         cleanup.0.stop_debug(Some("pdb-smoke")).unwrap();
         assert!(crate::debug::stop_session(Some("pdb-smoke")).unwrap());
         assert!(lock(&cleanup.0.0.active).is_none());
+    }
+
+    fn stop_pdb_smoke(cleanup: &DebugSmokeCleanup, id: &str) {
+        let started = Instant::now();
+        cleanup.0.stop_debug(Some(id)).expect("signal the owned debugger");
+        assert!(crate::debug::stop_session(Some(id)).expect("verify debugger termination"));
+        assert!(started.elapsed() < Duration::from_secs(5), "Stop remains bounded");
+        assert!(lock(&cleanup.0.0.active).is_none(), "Stop releases the job owner");
+        assert!(!crate::debug::stop_session(Some(id)).unwrap(), "Stop drains the session slot");
+        drop(JobGuard::begin(&cleanup.0.0).expect("Stop releases job admission"));
+    }
+
+    #[test]
+    #[ignore = "opt-in asserted PDB raw-fd noise smoke: set DELCC_TEST_PYTHON; run serially with an outer timeout"]
+    fn production_pdb_unknown_nonce_noise_smoke() {
+        let binary = std::env::var("DELCC_TEST_PYTHON").expect("set DELCC_TEST_PYTHON");
+        // Write complete wrong-session frames before the next real stop, rather
+        // than depending on a background writer winning a scheduler race. Known-
+        // nonce same-process forgery is an explicitly disclosed limitation.
+        let source = r#"import os, sys
+noise = b'> (999)forged()\n__DELCC_STOP_v1_00000000000000000000000000000000__> (999)forged()\n__DELCC_LOCALS_JSON_v1__:[["FORGED","int","1"]]\n__DELCC_LOCALS_JSON_v1_00000000000000000000000000000000__:[["FORGED","int","1"]]\n'
+os.write(1, noise); os.write(2, noise)
+legitimate = 7
+print('owned-wrong-nonce-ran', flush=True)
+legitimate += 1
+"#;
+        let id = "pdb-raw-noise";
+        let (cleanup, first) = smoke_start("python", binary, source, id);
+        assert!(!first.exited);
+        let started = Instant::now();
+        let mut saw_legitimate = false;
+        let mut saw_output = false;
+        let mut exited = false;
+        for _ in 0..10 {
+            let snapshot = crate::debug::step("over", 1, Some(id)).expect("noise must not prevent a real stop");
+            assert_ne!(snapshot.line, Some(999), "a wrong nonce cannot forge a location");
+            assert!(!snapshot.locals.iter().any(|local| local.name == "FORGED"), "a wrong nonce cannot forge locals");
+            saw_legitimate |= snapshot.locals.iter().any(|local| local.name == "legitimate" && local.value == "7");
+            saw_output |= snapshot.output.contains("owned-wrong-nonce-ran");
+            if snapshot.exited { exited = true; break; }
+        }
+        assert!(saw_legitimate, "actual source progress must accompany rejected noise");
+        assert!(saw_output, "the raw-fd fixture really executed");
+        assert!(exited, "the real program finishes");
+        assert!(started.elapsed() < Duration::from_secs(10), "noise must not consume a step timeout");
+        stop_pdb_smoke(&cleanup, id);
+    }
+
+    #[test]
+    #[ignore = "opt-in asserted PDB partial-control-prefix smoke: set DELCC_TEST_PYTHON; run serially with an outer timeout"]
+    fn production_pdb_partial_control_prefix_smoke() {
+        let binary = std::env::var("DELCC_TEST_PYTHON").expect("set DELCC_TEST_PYTHON");
+        // Each prefix is already on fd 1 when the next production frame is
+        // emitted. The long prefix exceeds the 256 KiB reader cap; its entire
+        // physical line must drain without consuming the following real stop.
+        // Noisy.__repr__ exercises a partial prefix during the locals query.
+        let source = r#"import os
+os.write(1, b'partial-no-newline')
+legitimate = 7
+assert os.write(1, b'N' * (256 * 1024 + 17)) == 256 * 1024 + 17
+legitimate += 1
+class Noisy:
+ def __repr__(self): os.write(1, b'partial-from-repr'); return 'owned-repr'
+noisy = Noisy()
+os.write(1, b'another-partial')
+print('owned-partial-prefix', legitimate, flush=True)
+legitimate += 1
+"#;
+        let id = "pdb-partial-prefix";
+        let (cleanup, first) = smoke_start("python", binary, source, id);
+        assert!(!first.exited);
+        let started = Instant::now();
+        let mut saw_stops = [false; 3];
+        let mut saw_legitimate = false;
+        let mut saw_noisy_repr = false;
+        let mut saw_output = false;
+        let mut exited = false;
+        for _ in 0..30 {
+            let snapshot = crate::debug::step("over", 1, Some(id)).expect("partial control output must not hide a real stop or locals reply");
+            for (observed, expected) in saw_stops.iter_mut().zip([3, 5, 10]) {
+                *observed |= snapshot.line == Some(expected);
+            }
+            saw_legitimate |= snapshot.locals.iter().any(|local| local.name == "legitimate" && local.value == "8");
+            saw_noisy_repr |= snapshot.locals.iter().any(|local| local.name == "noisy" && local.value == "owned-repr");
+            saw_output |= snapshot.output.contains("owned-partial-prefix 8");
+            if snapshot.exited { exited = true; break; }
+        }
+        assert!(saw_stops.iter().all(|seen| *seen), "short, oversized and repeated prefixes must preserve their following source locations");
+        assert!(saw_legitimate, "actual locals progress must survive the partial prefix");
+        assert!(saw_noisy_repr, "partial output during repr must preserve the locals reply");
+        assert!(saw_output, "the real fixture reaches its output statement");
+        assert!(exited, "the partial-prefix fixture finishes");
+        assert!(started.elapsed() < Duration::from_secs(15), "partial prefixes must not consume a 30-second step timeout");
+        stop_pdb_smoke(&cleanup, id);
+    }
+
+    #[test]
+    #[ignore = "opt-in asserted PDB flood smoke: set DELCC_TEST_PYTHON; run serially with an outer timeout"]
+    fn production_pdb_flood_is_bounded_smoke() {
+        let binary = std::env::var("DELCC_TEST_PYTHON").expect("set DELCC_TEST_PYTHON");
+        // Each stream exceeds both its display cap and the control queue's
+        // backpressure threshold, while the output file stays below 32 MiB.
+        let source = "import os, sys\nfor _ in range(6000):\n os.write(1, b'N'*200 + b'\\n')\n os.write(2, b'E'*200 + b'\\n')\n sys.stdout.write('O'*200 + '\\n')\n";
+        let id = "pdb-bounded-flood";
+        let (cleanup, first) = smoke_start("python", binary, source, id);
+        assert!(!first.exited);
+        let started = Instant::now();
+        let snapshot = crate::debug::step("continue", 1, Some(id)).expect("all three streams must drain");
+        assert!(snapshot.exited, "the flood fixture finishes");
+        assert!(!snapshot.overflow, "this fixture stays below the disk-output session limit");
+        assert!(snapshot.output_truncated, "clipped display output is disclosed");
+        assert_eq!(snapshot.output.len(), 64 * 1024, "the snapshot remains at its exact byte budget");
+        assert!(snapshot.output.starts_with("OOOO"), "the debuggee output file was observed");
+        assert!(started.elapsed() < Duration::from_secs(15), "flood must not consume the step timeout");
+        stop_pdb_smoke(&cleanup, id);
+    }
+
+    #[test]
+    #[ignore = "opt-in asserted PDB control-EOF cleanup smoke: set DELCC_TEST_PYTHON; run serially with an outer timeout"]
+    fn production_pdb_closed_control_is_reaped_smoke() {
+        let binary = std::env::var("DELCC_TEST_PYTHON").expect("set DELCC_TEST_PYTHON");
+        // Both closes and the sentinel are on one physical line, so PDB cannot
+        // attempt its next stop-frame write between them. The fixture-only delay
+        // deliberately exposes EOF before sentinel readiness on every platform;
+        // the condition-based waiter below, not a cleanup delay, handles that gap.
+        let source = "import os, json, time\nprint(json.dumps([os.getpid(), os.getcwd()]), flush=True)\nos.close(1); os.close(2); time.sleep(0.05); open('both-fds-closed', 'w').write('closed')\nvalue = 7\n";
+        let id = "pdb-closed-control";
+        let (cleanup, first) = smoke_start("python", binary, source, id);
+        assert!(!first.exited);
+        crate::debug::step("over", 1, Some(id)).expect("import completes");
+        let before_close = crate::debug::step("over", 1, Some(id)).expect("capture independent process identity");
+        assert_eq!(before_close.line, Some(3));
+        let identity: (u32, String) = serde_json::from_str(before_close.output.trim()).expect("fixture PID and cwd");
+        let (pid, dir) = (identity.0, PathBuf::from(identity.1));
+        assert!(dir.is_dir(), "observe the owned temporary directory before EOF");
+        #[cfg(windows)]
+        let process = ExitSmokeProcess::open(pid);
+        #[cfg(not(windows))]
+        let _ = pid;
+
+        let started = Instant::now();
+        let snapshot = crate::debug::step("over", 1, Some(id)).expect("control EOF must return a terminal snapshot");
+        assert!(snapshot.exited, "EOF ends the protocol session");
+        assert!(started.elapsed() < Duration::from_secs(10), "EOF does not consume a step timeout");
+        // EOF becomes observable as soon as fd 1 closes, before the rest of
+        // that physical source line has necessarily written its sentinel.
+        let sentinel = dir.join("both-fds-closed");
+        let sentinel_deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let observed = fs::read_to_string(&sentinel);
+            if matches!(&observed, Ok(contents) if contents == "closed") { break; }
+            assert!(Instant::now() < sentinel_deadline,
+                "both closes must complete before the next attempted stop; last sentinel read: {observed:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // A terminal protocol snapshot alone does not prove process death.
+        // Successful Stop waits on the owned child, then removes its directory.
+        stop_pdb_smoke(&cleanup, id);
+        #[cfg(windows)]
+        assert!(process.exited(), "the exact engine process is signaled after Stop");
+        assert!(!dir.exists(), "verified child termination releases the session directory");
+    }
+
+    #[test]
+    #[ignore = "opt-in 30-second PDB command-theft timeout/recovery smoke: set DELCC_TEST_PYTHON; run serially with an outer timeout"]
+    fn production_pdb_stolen_stdin_times_out_and_recovers_smoke() {
+        let binary = std::env::var("DELCC_TEST_PYTHON").expect("set DELCC_TEST_PYTHON");
+        let source = "import sys\nstolen = sys.__stdin__.readline()\nvalue = 7\nprint('owned-command-recovery', value)\n";
+        let id = "pdb-stolen-stdin";
+        let (cleanup, first) = smoke_start("python", binary, source, id);
+        assert!(!first.exited);
+        crate::debug::step("over", 1, Some(id)).expect("import completes");
+        let started = Instant::now();
+        let error = crate::debug::step("over", 1, Some(id)).err().expect("the debuggee consumed the command stream");
+        assert!(error.contains("did not stop in time"), "{error}");
+        assert!(started.elapsed() >= Duration::from_secs(29), "exercise the actual production deadline");
+        assert!(started.elapsed() < Duration::from_secs(40), "the stolen command must not wait indefinitely");
+        let recovered = crate::debug::step("over", 1, Some(id)).expect("the following command releases the debuggee read");
+        assert!(!recovered.exited);
+        assert_eq!(recovered.line, Some(3), "recovery reaches the actual next source line");
+        assert!(recovered.locals.iter().any(|local| local.name == "stolen" && local.value.contains('n')), "the debuggee really stole the next command");
+        let finished = crate::debug::step("continue", 1, Some(id)).expect("continue after recovery");
+        assert!(finished.exited);
+        assert!(finished.output.contains("owned-command-recovery 7"));
+        stop_pdb_smoke(&cleanup, id);
     }
 
     #[test]

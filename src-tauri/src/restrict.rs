@@ -9,8 +9,8 @@
 // executable with the magic argv; the intermediate branch runs before any app
 // setup and RESTRICTS ITS OWN PROCESS TOKEN — the MSDN DropMyPermissions pattern:
 //
-//   - privileges disabled except already-enabled SeChangeNotifyPrivilege (traversal),
-//   - the Administrators group marked deny-only (AdjustTokenGroups),
+//   - privileges removed except already-enabled SeChangeNotifyPrivilege (traversal),
+//   - the Administrators group marked deny-only, best-effort (AdjustTokenGroups),
 //   - the NETWORK group marked deny-only, best-effort (AdjustTokenGroups; pass #163/W12-08),
 //   - the integrity level set to LOW (SetTokenInformation),
 //
@@ -27,11 +27,12 @@
 // pipe (delcc is a windows-subsystem binary — a NULL std handle with
 // STARTF_USESTDHANDLES failed CreateProcess with ERROR_FILE_NOT_FOUND, caught by
 // the launcher's own live fire).
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, LocalFree, GENERIC_READ, GENERIC_WRITE, HANDLE, LUID,
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, SetLastError, LocalFree, GENERIC_READ, GENERIC_WRITE, HANDLE, LUID,
     ERROR_INSUFFICIENT_BUFFER, ERROR_NOT_ALL_ASSIGNED};
 use windows_sys::Win32::Security::{
     AdjustTokenGroups, AdjustTokenPrivileges, GetLengthSid, GetTokenInformation,
     LookupPrivilegeValueW, SetTokenInformation, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED,
+    SE_PRIVILEGE_REMOVED,
     SID_AND_ATTRIBUTES, TokenIntegrityLevel, TOKEN_ADJUST_GROUPS, TOKEN_ADJUST_PRIVILEGES,
     TOKEN_ADJUST_SESSIONID, TOKEN_ADJUST_DEFAULT, TOKEN_GROUPS, TOKEN_MANDATORY_LABEL,
     TOKEN_QUERY, TOKEN_WRITE, TOKEN_PRIVILEGES, TokenPrivileges,
@@ -84,12 +85,13 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-// Keep only the caller's existing traversal privilege. Windows' own restricted-
-// token DISABLE_MAX_PRIVILEGE policy exempts SeChangeNotifyPrivilege too: removing
-// it breaks GetFinalPathNameByHandleW (including CPython startup) and named pipes.
-// It grants no file read/write access; LOW integrity and the target ACL still
-// decide those. A privilege that the caller lacks or has disabled stays disabled.
-fn disable_non_traversal_privileges(token: HANDLE) -> Result<(), String> {
+// Keep only the caller's already-enabled traversal privilege. Every other held
+// privilege is removed from this short-lived intermediate token, not merely
+// disabled: code in the child can reopen its own process token, so disabled
+// privileges would otherwise remain available to re-enable. A disabled or absent
+// traversal privilege is removed too. Preserving enabled traversal grants no file
+// read/write access; LOW integrity and target ACLs still decide those.
+fn remove_untrusted_privileges(token: HANDLE) -> Result<(), String> {
     unsafe {
         let mut traversal: LUID = std::mem::zeroed();
         let name = wide("SeChangeNotifyPrivilege");
@@ -118,16 +120,18 @@ fn disable_non_traversal_privileges(token: HANDLE) -> Result<(), String> {
             std::ptr::addr_of_mut!((*privileges).Privileges).cast::<LUID_AND_ATTRIBUTES>(), count,
         );
         for entry in entries {
-            entry.Attributes = if entry.Luid.LowPart == traversal.LowPart && entry.Luid.HighPart == traversal.HighPart {
-                entry.Attributes & SE_PRIVILEGE_ENABLED
+            let is_traversal = entry.Luid.LowPart == traversal.LowPart && entry.Luid.HighPart == traversal.HighPart;
+            entry.Attributes = if is_traversal && entry.Attributes & SE_PRIVILEGE_ENABLED != 0 {
+                SE_PRIVILEGE_ENABLED
             } else {
-                0
+                SE_PRIVILEGE_REMOVED
             };
         }
+        SetLastError(0);
         let adjusted = AdjustTokenPrivileges(token, 0, privileges, 0, std::ptr::null_mut(), std::ptr::null_mut());
         let error = GetLastError();
         if adjusted == 0 || error == ERROR_NOT_ALL_ASSIGNED {
-            return Err(format!("AdjustTokenPrivileges(disable non-traversal) failed ({error})"));
+            return Err(format!("AdjustTokenPrivileges(remove untrusted privileges) failed ({error})"));
         }
         Ok(())
     }
@@ -150,8 +154,8 @@ pub fn self_restrict() -> Result<(), String> {
             return Err(format!("OpenProcessToken failed ({})", GetLastError()));
         }
 
-        // 1) disable privileges while preserving existing traversal capability.
-        if let Err(error) = disable_non_traversal_privileges(token) {
+        // 1) irreversibly remove privileges except already-enabled traversal.
+        if let Err(error) = remove_untrusted_privileges(token) {
             CloseHandle(token);
             return Err(error);
         }
@@ -392,7 +396,7 @@ mod sandbox_label_tests {
         }
     }
     #[test]
-    fn privilege_filter_preserves_only_existing_enabled_traversal() {
+    fn privilege_filter_removes_everything_except_existing_enabled_traversal() {
         use windows_sys::Win32::Security::{DuplicateTokenEx, SecurityImpersonation, TokenPrimary, TOKEN_DUPLICATE, SE_PRIVILEGE_REMOVED};
         unsafe {
             let mut source: HANDLE = std::ptr::null_mut();
@@ -413,14 +417,19 @@ mod sandbox_label_tests {
                     assert!(!token_privileges(duplicate).iter().any(|p| (p.0, p.1) == traversal),
                         "the absence fixture must remove traversal, not merely disable it");
                 }
-                let filtered = disable_non_traversal_privileges(duplicate);
+                let filtered = remove_untrusted_privileges(duplicate);
                 let actual = enabled_privileges(duplicate);
-                let still_absent = traversal_state != "removed"
-                    || !token_privileges(duplicate).iter().any(|p| (p.0, p.1) == traversal);
+                let actual_token = token_privileges(duplicate);
+                let traversal_retained = actual_token.iter().any(|p| (p.0, p.1) == traversal);
                 CloseHandle(duplicate);
                 filtered.expect("filter duplicated token without changing the test runner");
-                assert_eq!(actual, if traversal_state == "unchanged" { expected.clone() } else { vec![] });
-                assert!(still_absent, "filter must not restore an absent traversal privilege");
+                let expected_traversal = traversal_state == "unchanged" && expected.contains(&traversal);
+                let expected_token = if expected_traversal { vec![traversal] } else { vec![] };
+                assert_eq!(actual, if expected_traversal { vec![traversal] } else { vec![] });
+                assert_eq!(traversal_retained, expected_traversal,
+                    "only already-enabled traversal may remain in the token");
+                assert_eq!(actual_token.iter().map(|p| (p.0, p.1)).collect::<Vec<_>>(), expected_token,
+                    "the complete privilege list must contain only enabled traversal, or be empty");
             }
             // A normal desktop/CI token holds non-traversal privileges that are
             // initially disabled. Explicitly enable one on a duplicate so this
@@ -432,13 +441,29 @@ mod sandbox_label_tests {
                 std::ptr::null(), SecurityImpersonation, TokenPrimary, &mut duplicate), 0);
             adjust_fixture_privilege(duplicate, other, SE_PRIVILEGE_ENABLED);
             assert!(enabled_privileges(duplicate).contains(&other), "non-traversal negative control is enabled first");
-            let filtered = disable_non_traversal_privileges(duplicate);
+            let filtered = remove_untrusted_privileges(duplicate);
             let actual = enabled_privileges(duplicate);
-            CloseHandle(duplicate);
             CloseHandle(source);
             filtered.expect("filter explicitly enabled non-traversal privilege");
             assert_eq!(actual, expected);
-            assert!(!actual.contains(&other), "filter must disable the deliberately enabled other privilege");
+            assert_eq!(token_privileges(duplicate).iter().map(|p| (p.0, p.1)).collect::<Vec<_>>(), expected,
+                "the complete list excludes the deliberately enabled privilege and every other privilege");
+            let restore = TOKEN_PRIVILEGES {
+                PrivilegeCount: 1,
+                Privileges: [LUID_AND_ATTRIBUTES {
+                    Luid: LUID { LowPart: other.0, HighPart: other.1 },
+                    Attributes: SE_PRIVILEGE_ENABLED,
+                }],
+            };
+            SetLastError(0);
+            let adjusted = AdjustTokenPrivileges(duplicate, 0, &restore, 0, std::ptr::null_mut(), std::ptr::null_mut());
+            let restore_error = GetLastError();
+            assert_ne!(adjusted, 0, "AdjustTokenPrivileges reports missing entries through GetLastError");
+            assert_eq!(restore_error, ERROR_NOT_ALL_ASSIGNED,
+                "a removed privilege cannot be re-enabled in the child token");
+            assert!(!token_privileges(duplicate).iter().any(|p| (p.0, p.1) == other),
+                "a failed restore must leave the privilege absent");
+            CloseHandle(duplicate);
         }
     }
 

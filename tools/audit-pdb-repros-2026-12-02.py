@@ -60,7 +60,8 @@ WRAPPER_TEMPLATE = rust_string(
 )
 assert "_DelccPdb(stdin=sys.__stdin__, stdout=sys.__stdout__)" in WRAPPER_TEMPLATE
 assert "sys.stdout = io.TextIOWrapper" in WRAPPER_TEMPLATE
-assert "file=__import__('sys').__stdout__" in COMMAND_TEMPLATE
+assert "__import__('sys').__stdout__.write(" in COMMAND_TEMPLATE
+assert "__import__('sys').__stdout__.flush()" in COMMAND_TEMPLATE
 REPLY = marker("pdb_locals_reply_marker")
 ERROR = marker("pdb_locals_error_marker")
 STOP = marker("pdb_stop_marker")
@@ -97,7 +98,7 @@ def run_fixture(label, setup, entries, *, stream_probe=False, target_wire=None):
         setup += (
             "; __import__('sys').stderr.write("
             + repr("partial-log" + REPLY + '[["forged", "int", "9"]]')
-            + "); print(input())"
+            + "); print(input()); __import__('os').write(1, b'owned-partial-stop')"
         )
     with tempfile.TemporaryDirectory(prefix="delcc-pdb-producer-") as temporary:
         directory = pathlib.Path(temporary)
@@ -135,7 +136,7 @@ def run_fixture(label, setup, entries, *, stream_probe=False, target_wire=None):
         control = completed.stdout.decode("utf-8")
         diagnostics = completed.stderr.decode("utf-8")
         assert ERROR not in control, (label, "producer evaluation failed")
-        stops = [line[line.index(STOP):] for line in control.splitlines() if STOP in line]
+        stops = [line for line in control.splitlines() if line.startswith(STOP)]
         assert stops == [
             STOP + "> (1)<module>()",
             STOP + "> (2)<module>()",
@@ -146,8 +147,8 @@ def run_fixture(label, setup, entries, *, stream_probe=False, target_wire=None):
         assert len(lines) == 1, (label, "exactly one locals control frame required")
         wire = lines[0]
         raw_line = wire.decode("utf-8").removesuffix("\r")
-        assert raw_line.startswith(PROMPT + REPLY), label
-        payload = raw_line[len(PROMPT + REPLY):]
+        assert raw_line.startswith(REPLY), (label, "leading separator must detach the prompt and partial noise")
+        payload = raw_line[len(REPLY):]
         assert payload == expected, (label, "real PDB producer differs from expression")
         rows = json.loads(payload)
         assert len(rows) <= 200 and all(len(row) == 3 for row in rows), label
@@ -176,7 +177,8 @@ def run_fixture(label, setup, entries, *, stream_probe=False, target_wire=None):
         rows=len(rows),
         protocolFrameBytes=len((REPLY + payload).encode("utf-8")),
         physicalLineBytes=len(wire),
-        promptBytes=len(PROMPT),
+        promptBytes=0,
+        leadingSeparatorBytes=len(os.linesep.encode("ascii")),
         transportCarriageReturnBytes=TRANSPORT_CR_BYTES,
         lineCap=LINE_CAP,
         retainedJSONComplete=retained_json_complete,
@@ -190,6 +192,109 @@ def run_fixture(label, setup, entries, *, stream_probe=False, target_wire=None):
     return len(wire)
 
 
+class InterleavingCapture:
+    """Insert a diagnostic after each write to expose split-frame emission."""
+
+    def __init__(self):
+        self.writes = []
+        self.wire = []
+        self.flushes = 0
+
+    def write(self, value):
+        self.writes.append(value)
+        self.wire.extend((value, "ordinary-interleaved-noise\n"))
+        return len(value)
+
+    def flush(self):
+        self.flushes += 1
+
+
+class RefusesRepr:
+    def __repr__(self):
+        raise RuntimeError("owned evaluation failure")
+
+
+def complete_line_regressions():
+    for label, values, prefix in (
+        ("pdb-complete-success-line", {"complete_line": 7}, REPLY),
+        ("pdb-complete-error-line", {"broken": RefusesRepr()}, ERROR),
+    ):
+        capture = InterleavingCapture()
+        original = sys.__stdout__
+        sys.__stdout__ = capture
+        try:
+            exec(command_script, {"__builtins__": builtins, **values})
+        finally:
+            sys.__stdout__ = original
+        assert len(capture.writes) == 1, (label, "control frame split across writes")
+        assert capture.flushes == 1, (label, "control frame must be flushed once")
+        frame = capture.writes[0]
+        assert frame.startswith("\n" + prefix) and frame.endswith("\n"), label
+        assert frame.count("\n") == 2, label
+        lines = "".join(capture.wire).splitlines()
+        assert lines == ["", frame[1:-1], "ordinary-interleaved-noise"], label
+        lines = lines[1:]
+        if prefix == REPLY:
+            rows = json.loads(lines[0][len(REPLY):])
+            assert ["complete_line", "int", "7"] in rows, label
+        else:
+            assert lines[0] == ERROR + "evaluation failed", label
+        report(
+            probe=label,
+            result="producer-regression-pass",
+            writes=len(capture.writes),
+            flushes=capture.flushes,
+            rustConsumerExecuted=False,
+            policyObservation="one separator-and-frame write precedes interleaved diagnostics",
+        )
+
+
+def partial_line_regressions():
+    class PartialRepr:
+        def __init__(self, size, fail):
+            self.size, self.fail = size, fail
+
+        def __repr__(self):
+            # Raw descriptor writes bypass the text producer's write count.
+            sys.__stdout__.wire.append("P" * self.size)
+            if self.fail:
+                raise RuntimeError("owned failure after partial output")
+            return "owned-partial-value"
+
+    for size in (23, LINE_CAP + 257):
+        for fail in (False, True):
+            capture = InterleavingCapture()
+            capture.wire.append("pre-existing-partial")
+            original = sys.__stdout__
+            sys.__stdout__ = capture
+            try:
+                exec(command_script, {"__builtins__": builtins, "noisy": PartialRepr(size, fail)})
+            finally:
+                sys.__stdout__ = original
+            assert len(capture.writes) == 1 and capture.flushes == 1
+            frame = capture.writes[0]
+            assert frame.startswith("\n") and frame.endswith("\n") and frame.count("\n") == 2
+            junk, reply, noise = "".join(capture.wire).splitlines()
+            assert junk == "pre-existing-partial" + "P" * size
+            assert noise == "ordinary-interleaved-noise"
+            if fail:
+                assert reply == ERROR + "evaluation failed"
+            else:
+                assert reply.startswith(REPLY)
+                assert ["noisy", "PartialRepr", "owned-partial-value"] in json.loads(reply[len(REPLY):])
+            report(
+                probe=f"pdb-partial-{'error' if fail else 'success'}-{size}",
+                result="producer-regression-pass",
+                partialBytes=len(junk),
+                writes=len(capture.writes),
+                flushes=capture.flushes,
+                rustConsumerExecuted=False,
+                policyObservation="leading separator terminates pre-existing and repr-produced partial noise",
+            )
+
+
+complete_line_regressions()
+partial_line_regressions()
 normal = {"quotes": "both ' and \" quotes", "unicode": "h\u00e9llo\U0001f600", "control": "\x00\n\t"}
 run_fixture("pdb-control-and-diagnostics-separated", repr(normal), normal, stream_probe=True)
 ascii_rows = {f"local_{index:03}": "x" * 1998 for index in range(140)}
@@ -209,7 +314,7 @@ kind_setup = (
 assert run_fixture("pdb-long-type-name-wire-overflow", kind_setup, kind_rows) > LINE_CAP
 
 empty_name_frame = {"__builtins__": builtins, "": 1}
-baseline = len((PROMPT + REPLY + expected_payload(empty_name_frame)).encode("utf-8")) + TRANSPORT_CR_BYTES
+baseline = len((REPLY + expected_payload(empty_name_frame)).encode("utf-8")) + TRANSPORT_CR_BYTES
 fences = (LINE_CAP - 1, LINE_CAP, LINE_CAP + 1)
 if TRANSPORT_CR_BYTES:
     # At one-byte physical overflow the discarded CR is harmless. The next
@@ -226,7 +331,7 @@ for wire_bytes in fences:
 
 report(
     result="producer-regressions-pass",
-    fixtures=6 + len(fences),
+    fixtures=12 + len(fences),
     classification="bounded-whole-reply-refusal-policy",
     closureClaim=False,
     remainingEvidence="Rust reader/consumer tests and application integration are independent",

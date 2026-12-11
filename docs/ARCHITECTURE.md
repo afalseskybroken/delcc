@@ -2,7 +2,7 @@
 
 *Tiếng Việt: [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).*
 Read [README.md](../README.md), then [SECURITY.md](SECURITY.md). Source paths
-below are relative to the repository root. This describes 0.3.61-alpha source;
+below are relative to the repository root. This describes 0.3.62-alpha source;
 dated pass notes do not establish current live end-to-end verification.
 
 ## Big picture

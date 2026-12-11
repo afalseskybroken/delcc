@@ -112,6 +112,7 @@ tiêu đề client chính thức để dùng liền mạch).
 | Toàn vẹn phiên đăng nhập | `node --experimental-vm-modules tools/verify-session-integrity.mjs` |
 | Bộ browser (statement) | `node scripts/test-tmath-statement.mjs` — fixture Vite offline, Chrome hệ thống |
 | Gate khởi động CSP (browser) | `node scripts/test-tmath-boot.mjs` |
+| Tải font Monaco và vị trí caret khi gõ (browser) | `node scripts/test-tmath-editor.mjs` |
 | Vòng đời panel Tools (browser) | `node scripts/test-tmath-tools.mjs` |
 | Tương thích Mermaid/KaTeX (browser ngoại tuyến) | `node scripts/test-audit-mermaid.mjs` |
 | Advisory phụ thuộc | `npm audit --omit=dev --audit-level=high` — chặn high/critical production |
@@ -158,16 +159,29 @@ Python 3.12+: `python tools/audit-pdb-repros-2026-12-02.py`. CI chạy suite
 producer và smoke Rust producer/consumer trên Windows/Linux; kết quả Windows
 local không thay thế lần chạy hosted.
 
+`cargo test --locked production_pdb_ -- --ignored --test-threads=1` chọn bảy smoke
+chỉ cần Python cho wire và I/O qua đường production. CI Windows và Linux đều
+chạy filter này với đường dẫn Python tuyệt đối và timeout ngoài ba phút. Các
+assertion kiểm tiến độ thật khi có nhiễu sai nonce, output flood có giới hạn,
+cleanup sau EOF điều khiển, timeout/khôi phục khi lệnh bị đọc mất và khôi phục
+sau output điều khiển chưa xuống dòng. Fixture output dở kiểm prefix ngắn,
+lặp lại và dài hơn 256 KiB, cùng `repr` ghi nhiễu trước reply locals, rồi xác minh
+Stop và cleanup. Regression producer/consumer giữ nguyên biên từ chối toàn bộ
+reply trên wire. Fixture đánh cắp lệnh chủ ý chờ deadline production 30 giây.
+Ký tự phân cách đầu và ghi trọn dòng xử lý lỗi framing có thể tránh; không bảo
+đảm ghi nguyên tử hoặc cô lập code thù địch chạy chung process Python.
+
 ## Nghi thức phát hành
 
 1. Pass entry vào `todo.md` (what / why / gates / hashes).
 2. Toàn bộ gate trên xanh; output `vite build` mới (co chừng stale-dist).
-3. Bump version theo luật hai cách viết: tên release `delcc-v0.3.49a-alpha`,
-   trường máy `0.3.49-alpha`, trong **bảy** file mang phiên bản — để
+3. Bump version theo luật hai cách viết: ví dụ tên release
+   `delcc-v0.3.62a-alpha`, trường máy `0.3.62-alpha`, trong **bảy** file mang phiên bản — để
    `node scripts/lint-versions.mjs` phân xử (nó đọc cả bảy; trí nhớ bạn thì không).
 4. Stage `../ship-staging/delcc-v<name>/`: binary, README.txt (EN+VI, what's-new,
-   network use trung thực, limitations), `hash.txt` (SHA256 của exe + zip).
-5. Zip, ghi cả hai hash vào pass entry. Kèm commit nguồn đầy đủ, phiên bản
+   network use trung thực, limitations), và `hash.txt` (SHA-256 chỉ của executable).
+   Đăng checksum ZIP riêng trong release notes hoặc metadata asset.
+5. Zip, ghi hash executable và ZIP vào pass entry. Kèm commit nguồn đầy đủ, phiên bản
    toolchain và bằng chứng build. Xem [kiểm tra phát hành](RELEASE-VERIFICATION.vi.md);
    bằng chứng unsigned không xác thực publisher hay tính tái lập byte.
 

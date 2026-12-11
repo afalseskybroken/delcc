@@ -1127,11 +1127,11 @@ fn pdb_wrapper_script(source: &Path, stdin_file: &Path, stdout_file: &Path, nonc
     let out = serde_json::to_string(&stdout_file.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| "\"\"".into());
     let stop = serde_json::to_string(&pdb_stop_marker(nonce)).unwrap_or_else(|_| "\"\"".into());
     format!(
-        "import sys, pdb, io\n_t = {src}\nsys.argv = [_t]\nsys.stdin = open({inp}, \"r\", encoding=\"utf-8\", errors=\"replace\")\n_out_raw = open({out}, \"wb\", buffering=0)\nsys.stdout = io.TextIOWrapper(_out_raw, encoding=\"utf-8\", errors=\"replace\", write_through=True)\nclass _DelccPdb(pdb.Pdb):\n def print_stack_entry(self, frame_lineno, prompt_prefix='\\n-> '):\n  frame, lineno = frame_lineno\n  if frame is not self.curframe: return\n  function = frame.f_code.co_name or '<lambda>'\n  record = {stop} + '> (' + str(lineno) + ')' + function + '()\\n'\n  sys.__stdout__.write(record)\n  sys.__stdout__.flush()\n_d = _DelccPdb(stdin=sys.__stdin__, stdout=sys.__stdout__)\n_d.reset()\n_d.set_step()\n_g = {{\"__name__\": \"__main__\", \"__file__\": _t, \"__builtins__\": __builtins__}}\n_d.run(compile(open(_t, \"rb\").read(), _t, \"exec\"), _g)\n"
+        "import sys, pdb, io\n_t = {src}\nsys.argv = [_t]\nsys.stdin = open({inp}, \"r\", encoding=\"utf-8\", errors=\"replace\")\n_out_raw = open({out}, \"wb\", buffering=0)\nsys.stdout = io.TextIOWrapper(_out_raw, encoding=\"utf-8\", errors=\"replace\", write_through=True)\nclass _DelccPdb(pdb.Pdb):\n def print_stack_entry(self, frame_lineno, prompt_prefix='\\n-> '):\n  frame, lineno = frame_lineno\n  if frame is not self.curframe: return\n  function = frame.f_code.co_name or '<lambda>'\n  record = '\\n' + {stop} + '> (' + str(lineno) + ')' + function + '()\\n'\n  sys.__stdout__.write(record)\n  sys.__stdout__.flush()\n_d = _DelccPdb(stdin=sys.__stdin__, stdout=sys.__stdout__)\n_d.reset()\n_d.set_step()\n_g = {{\"__name__\": \"__main__\", \"__file__\": _t, \"__builtins__\": __builtins__}}\n_d.run(compile(open(_t, \"rb\").read(), _t, \"exec\"), _g)\n"
     )
 }
 
-/// Parses pdb's ordinary location text. The authenticated control frame uses a
+/// Parses pdb's ordinary location text. The session-marked control frame uses a
 /// pathless `> (<line>)<func>()` body; frame boundaries and nonce are checked by
 /// `parse_pdb_stop_frame` before this parser sees it.
 pub fn parse_pdb_location(line: &str) -> Option<(u32, Option<String>)> {
@@ -1232,11 +1232,15 @@ fn pdb_locals_command(nonce: &str) -> String {
     // PDB's p command quotes JSON using Python repr. A fixed exec command emits
     // a session-marked reply on PDB's control stdout; ordinary debuggee stderr is
     // drained separately. The marker reduces collisions, not same-process forgery.
+    // Lead with a newline to terminate pre-existing partial control noise, then
+    // write the marker, payload and final newline together. Separate writes let
+    // raw fd-1 output split a frame. One write narrows that race; it does not make
+    // large frames atomic or isolate hostile code in the same Python process.
     const EXPR: &str = "__import__('json').dumps([[str(k), type(v).__name__, repr(v)[:2000]] for k, v in sorted(locals().items(), key=lambda i: str(i[0]))[:200]])";
     let reply = pdb_locals_reply_marker(nonce);
     let error = pdb_locals_error_marker(nonce);
     let script = format!(
-        "try:\n print({reply:?} + {EXPR}, file=__import__('sys').__stdout__)\nexcept __import__('builtins').BaseException:\n print({error:?} + 'evaluation failed', file=__import__('sys').__stdout__)"
+        "try:\n __import__('sys').__stdout__.write('\\n' + {reply:?} + {EXPR} + '\\n')\n __import__('sys').__stdout__.flush()\nexcept __import__('builtins').BaseException:\n __import__('sys').__stdout__.write('\\n' + {error:?} + 'evaluation failed\\n')\n __import__('sys').__stdout__.flush()"
     );
     format!("!exec({})", serde_json::to_string(&script).expect("fixed PDB command string"))
 }
@@ -1377,18 +1381,21 @@ impl PdbSession {
         push_pdb_tail(&mut self.protocol_tail, line);
     }
 
-    /// Reads stderr lines until the next location line — a stop. Ok(None) = the stream
-    /// ended (the wrapper exited: the program finished, crashed past pdb, or quit).
+    /// Reads control stdout until the next session-marked location. Ok(None) means
+    /// protocol EOF; explicit Stop still verifies child termination and cleanup.
     fn wait_location(&mut self, timeout: Duration) -> Result<Option<(u32, Option<String>)>, String> {
         let deadline = Instant::now() + timeout;
         loop {
             match self.rx.recv_sliced(deadline, &self.cancel) {
                 RecvOutcome::Got(raw) => {
-                    let line = raw.trim_end().to_string();
+                    // Strip the prompt before trailing whitespace: a separator
+                    // leaves prompt-only lines, and trimming first turns "(Pdb) "
+                    // into "(Pdb)", leaking it into the program output tail.
+                    let line = raw.trim_start_matches("(Pdb) ").trim_end().to_string();
                     if let Some(location) = parse_pdb_stop_frame(&line, &self.locals_nonce) {
                         return Ok(Some(location));
                     }
-                    if !line.trim_start_matches("(Pdb) ").trim().is_empty() {
+                    if !line.is_empty() {
                         self.push_protocol_tail(line);
                     }
                 }
@@ -1401,12 +1408,11 @@ impl PdbSession {
         }
     }
 
-    /// One line in, one line out: json.dumps keeps the answer single-line and repr()
-    /// pre-stringifies every value, so nothing but text crosses the protocol.
-    /// pass #142 (W8-09): the answer is PRE-BOUNDED at the source — at most 200 locals
-    /// and repr strings cut at 2000 chars each — so a frame with pathological values
-    /// cannot serialize an unbounded line; the reader's line cap and the JSON cap here
-    /// are the second and third fences.
+    /// json.dumps keeps the marked answer single-line and repr() pre-stringifies
+    /// every value. A leading separator terminates partial control-pipe noise.
+    /// Source row and repr-value limits do not bound encoded wire width: names and
+    /// JSON escaping can still exceed it. The capped reader drains the whole line,
+    /// and the parser refuses a malformed or oversized reply in its entirety.
     fn query_locals(&mut self) -> Result<(Vec<DebugLocal>, bool), String> {
         if self.cancel.load(std::sync::atomic::Ordering::SeqCst) {
             return Err("pdb locals query cancelled by Stop".into());
@@ -1472,7 +1478,7 @@ impl PdbSession {
         self.send(cmd)?;
         match self.wait_location(STEP_TIMEOUT)? {
             Some((line, function)) => self.snapshot(Some(line), function),
-            None => Ok(self.exited_snapshot()), // the wrapper is gone — the program finished or quit
+            None => Ok(self.exited_snapshot()), // protocol EOF; Stop owns verified child retirement
         }
     }
 }
@@ -1712,25 +1718,38 @@ mod tests {
         // same bounded reader and parser as a live PDB session. The following
         // sentinel verifies that an oversized physical line is fully drained.
         let driver = r#"
-import builtins, io, sys
+import builtins, sys
 script, cap = sys.argv[1], int(sys.argv[2])
-def frame(values):
+class InterleavingCapture:
+    def __init__(self):
+        self.writes, self.wire, self.flushes = [], [], 0
+    def write(self, value):
+        self.writes.append(value)
+        self.wire.extend((value, 'ordinary-interleaved-noise\n'))
+        return len(value)
+    def flush(self):
+        self.flushes += 1
+def frame(values, interleaved=False):
     scope = {'__builtins__': builtins, **values}
     original = sys.__stdout__
-    capture = io.StringIO()
+    capture = InterleavingCapture()
     sys.__stdout__ = capture
     try:
         exec(script, scope)
-        return capture.getvalue()
+        assert len(capture.writes) == 1, 'a control frame must use one complete-line write'
+        assert capture.writes[0].startswith('\n') and capture.writes[0].endswith('\n')
+        assert capture.writes[0].count('\n') == 2
+        assert capture.flushes == 1, 'both success and error frames must flush'
+        return ''.join(capture.wire) if interleaved else capture.writes[0]
     finally:
         sys.__stdout__ = original
-def emit(values):
-    sys.stdout.write(frame(values))
+def emit(values, interleaved=False):
+    sys.stdout.write(frame(values, interleaved))
     sys.stdout.write('ordinary-next-case\n')
-base = len(frame({'': 1}).encode('utf-8')) - 1
+base = len(frame({'': 1}).encode('utf-8')) - 2
 for target in [cap - 1, cap, cap + 1]:
     values = {'k' * (target - base): 1}
-    assert len(frame(values).encode('utf-8')) - 1 == target
+    assert len(frame(values).encode('utf-8')) - 2 == target
     emit(values)
 emit({f'v{i:03}': 'x' * 2000 for i in range(140)})
 emit({f'v{i:03}': '😀' * 2000 for i in range(23)})
@@ -1741,6 +1760,20 @@ emit({('n' * 9000) + str(i): 1 for i in range(30)})
 LongType = type('T' * 9000, (), {'__repr__': lambda self: 'v'})
 emit({f'v{i:03}': LongType() for i in range(30)})
 emit({'quoted': 'both \' and " quotes', 'text': 'héllo😀'})
+emit({'complete_line': 7}, interleaved=True)
+class RefusesRepr:
+    def __repr__(self): raise RuntimeError('owned evaluation failure')
+emit({'broken': RefusesRepr()}, interleaved=True)
+class PartialRepr:
+    def __init__(self, size, fail): self.size, self.fail = size, fail
+    def __repr__(self):
+        # Model raw fd output that bypasses the text producer's write count.
+        sys.__stdout__.wire.append('P' * self.size)
+        if self.fail: raise RuntimeError('owned failure after partial output')
+        return 'owned-partial-value'
+for size in [23, cap + 257]:
+    for fail in [False, True]:
+        emit({'noisy': PartialRepr(size, fail)}, interleaved=True)
 "#;
         let mut process = std::process::Command::new(binary);
         process.args(["-c", driver, &script, &LINE_CAP.to_string()])
@@ -1748,6 +1781,7 @@ emit({'quoted': 'both \' and " quotes', 'text': 'héllo😀'})
         let mut child = crate::process::spawn(&mut process).unwrap();
         let mut reader = BufReader::new(child.stdout.take().unwrap());
         for (index, accepted) in [true, false, false, false, false, false, false, false, true].into_iter().enumerate() {
+            assert!(read_line_capped(&mut reader, LINE_CAP).unwrap().unwrap().trim_end().is_empty(), "leading separator precedes case {index}");
             let line = read_line_capped(&mut reader, LINE_CAP).unwrap().expect("producer frame");
             let parsed = parse_pdb_locals_reply(line.trim_end(), nonce);
             if accepted {
@@ -1757,6 +1791,37 @@ emit({'quoted': 'both \' and " quotes', 'text': 'héllo😀'})
             }
             let next = read_line_capped(&mut reader, LINE_CAP).unwrap().unwrap();
             assert_eq!(next.trim_end(), "ordinary-next-case");
+        }
+        // The capture injects a diagnostic after EVERY producer write. With
+        // print(payload), that diagnostic lands before the separately written
+        // newline and corrupts JSON; a complete-line write keeps it separate.
+        assert!(read_line_capped(&mut reader, LINE_CAP).unwrap().unwrap().trim_end().is_empty());
+        let complete = read_line_capped(&mut reader, LINE_CAP).unwrap().unwrap();
+        let (locals, _) = parse_pdb_locals_reply(complete.trim_end(), nonce).unwrap().unwrap();
+        assert!(locals.iter().any(|value| value.name == "complete_line" && value.value == "7"));
+        assert_eq!(read_line_capped(&mut reader, LINE_CAP).unwrap().unwrap().trim_end(), "ordinary-interleaved-noise");
+        assert_eq!(read_line_capped(&mut reader, LINE_CAP).unwrap().unwrap().trim_end(), "ordinary-next-case");
+        assert!(read_line_capped(&mut reader, LINE_CAP).unwrap().unwrap().trim_end().is_empty());
+        let error = read_line_capped(&mut reader, LINE_CAP).unwrap().unwrap();
+        assert_eq!(parse_pdb_locals_reply(error.trim_end(), nonce).err().as_deref(), Some("pdb locals evaluation failed"));
+        assert_eq!(read_line_capped(&mut reader, LINE_CAP).unwrap().unwrap().trim_end(), "ordinary-interleaved-noise");
+        assert_eq!(read_line_capped(&mut reader, LINE_CAP).unwrap().unwrap().trim_end(), "ordinary-next-case");
+        for size in [23, LINE_CAP + 257] {
+            for fail in [false, true] {
+                let junk = read_line_capped(&mut reader, LINE_CAP).unwrap().unwrap();
+                assert_eq!(junk.trim_end(), "P".repeat(size.min(LINE_CAP)), "partial noise is drained at its own line fence");
+                assert!(parse_pdb_locals_reply(junk.trim_end(), nonce).unwrap().is_none());
+                let line = read_line_capped(&mut reader, LINE_CAP).unwrap().unwrap();
+                let parsed = parse_pdb_locals_reply(line.trim_end(), nonce);
+                if fail {
+                    assert_eq!(parsed.err().as_deref(), Some("pdb locals evaluation failed"));
+                } else {
+                    let (locals, _) = parsed.unwrap().unwrap();
+                    assert!(locals.iter().any(|value| value.name == "noisy" && value.value == "owned-partial-value"));
+                }
+                assert_eq!(read_line_capped(&mut reader, LINE_CAP).unwrap().unwrap().trim_end(), "ordinary-interleaved-noise");
+                assert_eq!(read_line_capped(&mut reader, LINE_CAP).unwrap().unwrap().trim_end(), "ordinary-next-case");
+            }
         }
         assert!(read_line_capped(&mut reader, LINE_CAP).unwrap().is_none());
         assert!(child.wait_for(Duration::from_secs(5)).unwrap().success());

@@ -1,0 +1,36 @@
+delcc probe pack, A/B: main d3e0af9 vs PR #5 head 9c5a3d4 (fast-forward of main)
+date: 2026-12-07 | Linux x86_64 | rustc 1.97.1 | Python 3.12.3 | debug test binaries built from each tree + cph_probe_pack.rs
+binaries: main+pack sha256 dd27a428e526..., PR5+pack sha256 1fb823edda33... (pp1/pp2), PR5+pp7 and main+pp7 built separately
+
+pp1 (no nonce known, 10 runs each)
+  main : runs with a "malformed JSON reply" step error = 1/10 | forged locations accepted = 0 | forged locals accepted = 0
+  PR #5: runs with a "malformed JSON reply" step error = 0/10 | forged locations accepted = 0 | forged locals accepted = 0
+
+pp2 (nonce discovered inside the debuggee, 10 runs x 11 steps each)
+  main : runs with a "malformed JSON reply" step error = 7/10 | forged locations accepted = 14/110 | forged locals accepted = 35/110
+  PR #5: runs with a "malformed JSON reply" step error = 0/10 | forged locations accepted = 17/110 | forged locals accepted = 43/110
+
+pp7 (large locals reply ~14 KB, 76 rows, hostile thread writing raw noise lines to fd 1, 12 runs each)
+  main : runs with >=1 step error = 9/12 (20 step errors in total)
+  PR #5: runs with >=1 step error = 0/12
+
+PR #5 repo tests: cargo test --locked -> 72 passed, 0 failed, 7 ignored (opt-in).
+PR #5 opt-in production smokes x3 passes (real Python 3.12.3): production_pdb_{closed_control_is_reaped, flood_is_bounded, start_locals_step_stop, stolen_stdin_times_out_and_recovers, unknown_nonce_noise}_smoke + debug::production_pdb_locals_wire_boundaries_smoke: all ok each pass.
+GDB smoke (g++ 13.3 + gdb 15.1): ok.
+Caveat: one complete-line write is atomic only up to PIPE_BUF (4096 B on Linux); the 14 KB case passing 12/12 shows the window is small, not that it is closed. Windows pipe behaviour was not tested.
+
+pp8 (debuggee leaves PARTIAL lines with no newline on the control fd; 2 runs on PR #5 9c5a3d4)
+  Each step that follows a junk write returns the error "the program did not stop in time" after 30,000 ms (3 of 6 steps in both runs);
+  the step after that works, so the session recovers. A frame glued onto a junk prefix is not recognised, so the step waits for its timeout.
+  Not run on main (same parser). Suggested fix, untested: emit a leading newline before every control frame so junk is always terminated first.
+
+=== Re-run on PR #5 head b142282 (after 8c43c0f partial-frame recovery, 459557d traversal privilege/editor, CI receipt) ===
+date: 2026-12-09 | Linux x86_64 | rustc 1.97.1 | Python 3.12.3 | test binary sha256 ad1f889a99be (b142282 + cph_probe_pack.rs); debug.rs/cph.rs Rust code identical on Linux to 5febf51
+pp8 partial lines on the control fd: 4 runs, 0 step errors; every step returns in 0 ms with the correct line (2,3,4,5,6,7). Before the fix (9c5a3d4): 3 of 6 steps stalled 30,000 ms.
+pp1 (no nonce): 0/10 runs with a step error, 0 forged locations, 0 forged locals.
+pp2 (nonce discovered by the debuggee): 0/10 runs with a step error; forged locations accepted 15/110, forged locals 37/110 (deliberate forging still works, as documented).
+pp7 (~14 KB reply + fd 1 noise): 0/12 runs with step errors.
+Repo tests (default): 72 passed, 0 failed, 8 ignored (opt-in). Opt-in: 7 PDB smokes pass x2 (30.4 s each pass, dominated by the 30 s stolen-stdin timeout test) incl. the new production_pdb_partial_control_prefix_smoke; GDB smoke passes.
+clippy --locked --all-targets with RUSTFLAGS=-D warnings: exit 0.
+Frontend gate at b142282: tsc, vite build, advisory policy (0 vulnerabilities), dist-closure, lints, markdown 28/28, session 29/29, security-markup, statement+CSP, boot, tools, NEW editor test, all audit suites: pass.
+Not run: Windows (the restrict.rs traversal-privilege test and the whole sandbox are Windows-only).

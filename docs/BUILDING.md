@@ -118,6 +118,7 @@ as "TMATH Code Client", matching the official client's title for seamless use).
 | Security markup | `node --test scripts/security-markup.test.mjs` |
 | Statement renderer (browser) | `node scripts/test-tmath-statement.mjs` — offline Vite fixture, system Chrome |
 | CSP boot gate (browser) | `node scripts/test-tmath-boot.mjs` |
+| Monaco font loading and typing geometry (browser) | `node scripts/test-tmath-editor.mjs` |
 | Tools panel lifecycle (browser) | `node scripts/test-tmath-tools.mjs` |
 | Mermaid/KaTeX compatibility (offline browser) | `node scripts/test-audit-mermaid.mjs` |
 | Dependency advisories | `npm audit --omit=dev --audit-level=high` — block production high/critical; see policy below |
@@ -166,18 +167,32 @@ available from the repo root with Python 3.12+:
 the Rust producer/consumer smoke on Windows and Linux; hosted success must be
 checked separately from local Windows results.
 
+`cargo test --locked production_pdb_ -- --ignored --test-threads=1` selects seven
+Python-only wire and production-I/O smokes. Both Windows and Linux CI run this
+filter with an absolute Python path and a three-minute outer deadline. Assertions
+cover real progress under wrong-nonce noise, bounded flood output, control-EOF
+cleanup, stolen-command timeout/recovery and partial control-output recovery.
+The partial-output fixture exercises short, repeated and over-256-KiB prefixes,
+plus a noisy `repr` before a locals reply, followed by verified Stop cleanup.
+Producer/consumer regressions retain the whole-reply wire refusal boundaries.
+The command-theft fixture deliberately waits for the 30-second production
+deadline. Leading separators and complete-line writes address avoidable framing
+failures; they do not guarantee atomic writes or isolate hostile code sharing
+the Python process.
+
 ## Release ritual
 
 1. Pass entry in `todo.md` (what / why / gates / hashes).
 2. All gates above green; `vite build` output fresh (watch stale-dist).
-3. Version bump per the two-spellings rule: release name `delcc-v0.2.1a-alpha`,
-   machine fields `0.2.1-alpha`: `package.json`, `package-lock.json` (both root
+3. Version bump per the two-spellings rule: for example, release name
+   `delcc-v0.3.62a-alpha` and machine fields `0.3.62-alpha`: `package.json`, `package-lock.json` (both root
    version positions), `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` (the app
    package), `src-tauri/tauri.conf.json`, and both README headings — all seven
    files must agree.
 4. Stage `../ship-staging/delcc-v<name>/`: binary, README.txt (EN+VI, what's-new,
-   honest network use, limitations), `hash.txt` (SHA256 of exe + zip).
-5. Zip, record both hashes in the pass entry. Attach the full source commit,
+   honest network use, limitations), and `hash.txt` (SHA-256 of the executable
+   only). Publish the ZIP checksum separately in release notes or asset metadata.
+5. Zip, record both executable and ZIP hashes in the pass entry. Attach the full source commit,
    tool versions and build evidence. Follow [release verification](RELEASE-VERIFICATION.md);
    unsigned evidence does not establish publisher identity or reproducibility.
 

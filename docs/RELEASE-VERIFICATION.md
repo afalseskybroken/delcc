@@ -6,13 +6,13 @@
 
 Use `delcc.exe`, the versioned ZIP asset and `hash.txt` from the exact same
 release. Use the exact asset name shown on the release page; for
-`v0.3.61a-alpha`, the ZIP asset is
-`delcc-v0.3.61a-alpha.zip`. `hash.txt` contains only the executable SHA-256; it
+`v0.3.62a-alpha`, the ZIP asset is
+`delcc-v0.3.62a-alpha.zip`. `hash.txt` contains only the executable SHA-256; it
 does not contain the ZIP digest. In PowerShell:
 
 ~~~powershell
 Get-FileHash -LiteralPath .\delcc.exe -Algorithm SHA256
-Get-FileHash -LiteralPath .\delcc-v0.3.61a-alpha.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\delcc-v0.3.62a-alpha.zip -Algorithm SHA256
 Get-Content -LiteralPath .\hash.txt
 Get-AuthenticodeSignature -LiteralPath .\delcc.exe | Select-Object Status, StatusMessage, SignerCertificate
 ~~~

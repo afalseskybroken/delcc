@@ -2,7 +2,7 @@
 
 Bản EN: [ARCHITECTURE.md](ARCHITECTURE.md). Đọc [README.vi.md](../README.vi.md)
 và [SECURITY.vi.md](SECURITY.vi.md). Đường dẫn source tính từ gốc repo. Tài liệu
-mô tả source 0.3.61-alpha; ghi chú pass có ngày không chứng minh mọi đường chạy
+mô tả source 0.3.62-alpha; ghi chú pass có ngày không chứng minh mọi đường chạy
 hiện tại đã được kiểm tra live đầu-cuối.
 
 ## Bức tranh lớn

@@ -41,6 +41,7 @@ npx vite build
 node scripts/test-dist-closure.mjs
 node scripts/test-tmath-statement.mjs   # browser, offline fixture, system Chrome
 node scripts/test-tmath-boot.mjs        # browser, real boot path
+node scripts/test-tmath-editor.mjs      # browser, font loading and typing geometry
 node scripts/test-audit-mermaid.mjs    # Mermaid math + Excalidraw conversion, offline
 node scripts/test-tmath-tools.mjs       # browser, the tools panel (5 blocks)
 npm audit --omit=dev --audit-level=high  # block production high/critical; service failure is failure

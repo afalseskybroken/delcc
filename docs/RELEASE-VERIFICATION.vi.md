@@ -5,13 +5,13 @@ Bản EN: [RELEASE-VERIFICATION.md](RELEASE-VERIFICATION.md).
 ## Trước khi chạy
 
 Dùng `delcc.exe`, ZIP asset có tên theo version và `hash.txt` của cùng một
-release. Dùng đúng tên asset trên trang release; với `v0.3.61a-alpha`, ZIP asset là
-`delcc-v0.3.61a-alpha.zip`. `hash.txt` chỉ chứa SHA-256 của executable, không
+release. Dùng đúng tên asset trên trang release; với `v0.3.62a-alpha`, ZIP asset là
+`delcc-v0.3.62a-alpha.zip`. `hash.txt` chỉ chứa SHA-256 của executable, không
 có digest của ZIP. Trong PowerShell:
 
 ~~~powershell
 Get-FileHash -LiteralPath .\delcc.exe -Algorithm SHA256
-Get-FileHash -LiteralPath .\delcc-v0.3.61a-alpha.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\delcc-v0.3.62a-alpha.zip -Algorithm SHA256
 Get-Content -LiteralPath .\hash.txt
 Get-AuthenticodeSignature -LiteralPath .\delcc.exe | Select-Object Status, StatusMessage, SignerCertificate
 ~~~

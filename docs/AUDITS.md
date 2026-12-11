@@ -7,7 +7,17 @@ named revisions. A historical “clean” verdict is limited by its method, fixt
 and observation date; it does not establish that the current source or an older
 released binary is defect-free. Corrections and later findings remain visible.
 
+## Claude Sonnet PR #5 review adjudication — 2026-12-10
+
+[Claim-by-claim adjudication and fresh source sweep](PR5-SONNET-ADJUDICATION-2026-12-10.md)
+records the supplied local review, retained pp1–pp8 probe pack, confirmed
+privilege-removal hardening and remaining unverified items. The release candidate
+integrates PR #5's Monaco/PDB changes with that hardening. Local checks were
+repeated on December 11; fresh exact-commit hosted CI remains a publication gate.
+
 ## Scoped Windows runner repair — 2026-12-10
+
+Historical snapshot retained from main at `0d1c273`: this entry describes the earlier runner-only release preparation. The current integrated candidate is described in the December 10 adjudication above.
 
 The interim 0.3.61-alpha release preparation isolates the restricted-launcher
 repair from PR #5 onto main at `d3e0af9`. The runtime change is confined to
@@ -29,6 +39,173 @@ revisions. Release-mode binary controls, exact-source hosted checks, asset
 hashes and publication must receive their own receipts; this entry does not
 claim that pending or unexecuted checks passed. The active maintainer preview
 is not replaced by this preparation.
+
+## Editor font metrics and Windows runner compatibility — 2026-12-08
+
+These follow-ups concern editor caret alignment and Windows Run compatibility.
+They were discovered after the published PR #5 head `5febf51`; its earlier green
+CI results do not validate this new source. No existing preview binary has been
+replaced as part of this investigation.
+
+**MP-01 — stale editor metrics after font loading.** [severity:P2]
+[state:scoped-fixed-verified] [difficulty:medium]
+[vector:refresh-font-metrics] An editor measured with a fallback font can retain
+its old character width after the selected font loads. A controlled local-font
+probe reproduced roughly 12 pixels of caret lag on a short Python expression;
+remeasuring restored alignment. The repair refreshes Monaco metrics when initial
+fonts settle and subsequent font loads finish, guards callbacks after disposal,
+and removes owned listeners. The new browser gate holds a font load, releases it
+after editor creation, and verifies the actual changed glyph advance plus
+caret-to-text alignment. It also checks continued typing, middle edits, undo and
+disposal ownership. The old-wrapper negative control fails this geometry check;
+the repaired wrapper passes without replacing the model.
+
+**MP-02 — Python startup path warning.** [severity:P3]
+[state:scoped-fixed-verified] [difficulty:medium]
+[vector:preserve-existing-traversal] The old launcher disabled
+`SeChangeNotifyPrivilege`, causing CPython 3.14.3 executable-path resolution to
+fail with error 5 even when the program completed successfully at LOW integrity.
+The repair preserves only the caller's already-enabled traversal privilege while
+disabling other privileges; an absent or disabled privilege stays unavailable.
+Regression coverage checks normal, disabled and removed traversal on duplicated
+tokens, deliberate disabling of another held privilege, and LOW-write/MEDIUM-write
+denial. Real Python validation passed executable-path resolution, standard-library
+imports, correct sample output and preservation of intentional program stderr,
+with measured integrity RID 4096 and no startup path warning.
+This December 8 entry describes the preserved-traversal repair and its recorded
+checks. It does not claim those checks exercised the later
+`SE_PRIVILEGE_REMOVED` hardening.
+
+**MP-03 — Windows child creation denied.** [severity:P2]
+[state:scoped-fixed-verified] [difficulty:medium]
+[vector:preserve-existing-traversal] Release source `214e83c` and published PR
+`5febf51` retain the same relevant launcher behavior. The old PR artifact
+reproduced `CreateProcessW failed (5)` and exit 3 for both Python and C++ behind
+a parent directory denying traversal, while ordinary launches succeeded. The
+MP-02 repair fixes this reproduced mechanism: the new artifact passes both
+languages through ordinary and traversal-denied paths, while the target-file
+execution-denial control remains refused. The 12 comparisons retain plain and
+restricted launch controls. Error 5 has other legitimate access-policy causes; the third party's unspecified
+environment cannot be identified from its report, and denied target execution
+must remain refused without an unrestricted fallback.
+The December 8 Python and C++ controls verify the recorded preserved-traversal
+PR implementation. The new privilege-removal hardening is a separate source
+revision; its fresh December 11 local controls are recorded in the adjudication
+linked above.
+
+Local Windows validation passed a fresh Vite build, the 16 existing
+frontend/browser gates and the new Monaco font-loading browser regression.
+Native validation passed the locked build, 84 ordinary Rust tests (11 opt-in
+tests ignored), seven explicitly selected PDB production smokes and all-target
+Clippy with `-D warnings`. The staged owned debug artifact passed the real-Python
+positive control and all 12 Python/C++ launch comparisons, including preserved
+target execution denial. The running preview was not replaced.
+
+Hosted [run 48032773099](https://github.com/afalseskybroken/delcc/actions/runs/48032773099)
+passed all nine jobs at repair commit
+`459557d6027dd01db96bbc84745831d2f48e9ebc`. The native logs confirm 84 ordinary
+Windows tests (11 ignored), 72 ordinary Linux tests (eight ignored), and seven
+explicit PDB production smokes passing with none ignored on each platform.
+The Linux-hosted browser job also passed the new Monaco font-loading gate.
+These results establish the exercised matrix at that repair revision; this
+receipt changes documentation only, and any later head has its own checks.
+No universal error-5 closure or exact third-party environment diagnosis is
+asserted. See [security posture](SECURITY.md) for the traversal exception and
+remaining Windows sandbox limits.
+
+## PR #5 follow-up: partial control output — 2026-12-08
+
+Claude Sonnet 5.5's December 7 review targets `9c5a3d4`. The supplied review and
+`AB-RESULTS-main-vs-PR5.txt` summarize Linux comparisons and three repeated smoke
+passes. The expanded pp7/pp8 probe source and per-run logs were not supplied with
+this follow-up, so its aggregate rates remain attributed observations, not
+independently reproduced measurements. The earlier pp1–pp6 pack is separate.
+
+[severity:P3] [state:fixed-verified] [difficulty:small]
+[vector:leading-control-line-separator] The pp8 mechanism is confirmed in source:
+an unterminated raw control-descriptor write prefixes the next stop marker, so
+the strict parser misses it and the step can reach its 30-second deadline. Each
+stop, locals-success and locals-error frame now includes a leading separator in
+the same write as its payload and trailing newline, followed by a flush. This
+also terminates partial output emitted during `repr` evaluation. Parser matching,
+line caps and whole-reply refusal remain strict; arbitrary concurrent writes and
+same-process nonce forgery remain outside this repair's guarantee.
+
+The new `production_pdb_partial_control_prefix_smoke` asserts real progress after
+short, repeated and over-256-KiB partial prefixes and a noisy `repr`, then verifies
+Stop cleanup. The existing Windows/Linux `production_pdb_` filter selects this
+seventh smoke automatically. Producer and Rust wire fixtures cover the changed
+separator and exact physical-line boundaries. Local integration first passed
+six of seven smokes and exposed a prompt-only output leak: trimming line endings
+before removing the exact `(Pdb) ` prefix prevented that match. `wait_location`
+now strips the prompt first. The regression asserts no prompt leaks into output,
+and the EOF fixture still parses its entire identity output as JSON. The
+initial failure is retained; the final run passed all seven smokes.
+
+Final local Windows validation (Rust 1.100.0, Python 3.14.3) passed the locked
+native build, 83 default Rust tests (11 opt-in tests ignored), seven explicitly
+run PDB production smokes and all-target Clippy with `-D warnings`. A fresh Vite
+build, 16 frontend/browser gates, 16 producer cases and the production advisory
+policy passed. Negative controls rejected the old locals producer; a direct
+wrapper probe showed its third stop hidden with the old wrapper and recognized
+with the repaired wrapper.
+
+Hosted [run 47962302627](https://github.com/afalseskybroken/delcc/actions/runs/47962302627)
+passed all nine jobs at repair commit `8c43c0f`. The logs confirm seven PDB
+smokes passed with none ignored on each of Windows and Linux, including the new
+partial-prefix case. Ordinary suites passed 83 Windows tests and 72 Linux tests.
+This receipt update changes documentation only; the PR checks identify the
+result at any later head. Existing action-runtime deprecation warnings remain
+separate CI maintenance work.
+
+[severity:info] [state:verified-prior-revision] [difficulty:small]
+[vector:platform-evidence] The reviewer's Windows gap is resolved for the prior
+PR head: [hosted run 47721763805](https://github.com/afalseskybroken/delcc/actions/runs/47721763805)
+passed all nine jobs at `9c5a3d4`, with six PDB smokes executed successfully on
+both Windows and Linux. This evidence covers the selected fixtures, not a general
+pipe-atomicity guarantee. The review and A/B summary are retained privately;
+release signing/provenance, broader runtime coverage and the disclosed debuggee
+trust boundary retain their separate scopes.
+
+## PDB control-stream re-audit — 2026-12-07
+
+A maintainer-supplied follow-up targets merged source `d3e0af9`. Its retained
+pp1–pp6 receipts come from a newly compiled Linux test harness, not an identified
+Windows release executable. They document nonce-aware forgery, direct-descriptor
+interference, bounded floods, closed descriptors, command-stream theft and MI
+nesting observations. The pack's exit codes alone are not regression assertions;
+its broader build, browser, secret-scan and old-object-fetch claims have no raw
+receipts in that pack and retain their separate evidence status.
+
+[severity:P3] [state:disclosed] [difficulty:architecture]
+[vector:debuggee-trust-boundary] Per-session nonces distinguish stale/accidental
+frames; the same-process debuggee can read the wrapper nonce and forge or disrupt
+its own control stream. This limitation was already disclosed and is now stated
+explicitly in [SECURITY.md](SECURITY.md). Moving the wrapper cannot establish
+process isolation. The debuggee's existing full user rights remain the relevant
+execution boundary; the review does not establish host safety.
+
+[severity:P3] [state:fixed-and-verified-local] [difficulty:small]
+[vector:whole-frame-control-write] Success/error replies now include their newline
+in one write, followed by a flush. A deterministic interleaving regression rejects
+the original split-write producer and passes emitted frames through the real Rust
+reader/parser without weakening whole-reply refusal. This narrows an avoidable
+race; it does not promise arbitrary-size pipe atomicity or hostile-code isolation.
+
+Initial hosted run `47720557812` exposed a race in the new Linux EOF fixture:
+protocol EOF arrived before its completion sentinel was fully written. The
+fixture now deliberately separates those events and waits on complete sentinel
+contents with a bounded deadline, retaining verified Stop and cleanup assertions.
+
+Windows local validation (Rust 1.100.0, Python 3.14.3, Node 24.14.0) passed:
+83 default Rust tests; six serial real-PDB smokes, including the actual 30-second
+command-theft deadline and recovery; 12 producer fixtures; locked build and
+all-target Clippy; 17 frontend/browser/producer gates, fresh Vite build and the
+production advisory policy. CI explicitly runs all six PDB smokes on Windows and
+Linux; hosted minimum-version/platform results belong to the run at the PR head.
+The audit's Linux timings and probabilistic forged-frame counts remain observations,
+not thresholds. Prior PF04/PF06–08 receipts, GUI exit-event proof, macOS coverage
+and release provenance retain their separate recorded scopes.
 
 ## PF04 and PF06–08 local verification — 2026-12-06
 

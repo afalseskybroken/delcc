@@ -41,6 +41,7 @@ npx vite build
 node scripts/test-dist-closure.mjs
 node scripts/test-tmath-statement.mjs   # browser, fixture ngoại tuyến, Chrome hệ thống
 node scripts/test-tmath-boot.mjs        # browser, đường boot thật
+node scripts/test-tmath-editor.mjs      # browser, tải font và vị trí caret khi gõ
 node scripts/test-audit-mermaid.mjs    # math Mermaid + chuyển Excalidraw, ngoại tuyến
 node scripts/test-tmath-tools.mjs       # browser, panel công cụ (5 khối)
 npm audit --omit=dev --audit-level=high  # chặn high/critical production; lỗi dịch vụ là thất bại

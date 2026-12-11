@@ -54,7 +54,7 @@ require Node 22 LTS ≥ 22.13.0 (or Node ≥ 24.0.0), plus Rust ≥ 1.90.0. Plat
 
 Before running `delcc.exe`, compare its full SHA-256 with `hash.txt` for that exact release. A matching hash establishes byte agreement with that record; it does not authenticate the publisher. Publisher signing is not configured. See [release verification](docs/RELEASE-VERIFICATION.md) for commands and the limits of source/build evidence.
 
-## What works (v0.3.61a-alpha)
+## What works (v0.3.62a-alpha)
 
 Login (+ Google flow) → contests → workspace → problem → submit → verdict
 poll; rankings, submissions filters, account, settings; local CPH

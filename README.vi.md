@@ -57,7 +57,7 @@ Browser thuần dùng `fetch` trong giới hạn CORS của server. Shell deskto
 
 Trước khi chạy `delcc.exe`, đối chiếu SHA-256 đầy đủ với `hash.txt` của đúng bản phát hành. Hash chứng minh byte khớp bản ghi; nó không tự xác thực nhà phát hành. Hiện chưa cấu hình chữ ký publisher. Xem [hướng dẫn kiểm tra](docs/RELEASE-VERIFICATION.vi.md) và giới hạn bằng chứng nguồn/build ở đó.
 
-## Tính năng hiện có (v0.3.61a-alpha)
+## Tính năng hiện có (v0.3.62a-alpha)
 
 Đăng nhập (+ luồng Google) → thi → workspace → bài tập → nộp bài → poll kết
 quả; bảng xếp hạng, bộ lọc bài nộp, tài khoản, cài đặt; CPH biên dịch/chạy cục
