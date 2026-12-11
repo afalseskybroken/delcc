@@ -3,7 +3,8 @@
 Đối tượng: `delcc-PR5-verification-2026-12-09.md` lưu cục bộ, head PR #5
 `b142282dc2d56b0edbe825b36b56a9d9f3b98c8d` và `notes.zip` được cung cấp.
 Đích tích hợp hiện tại: `main` tại `0d1c27325489be4e62fd51b901704e8d8e2b84cf`.
-Đây là phân xử và rà source, chưa khẳng định check hosted hay release mới đã đạt.
+Đây là phân xử và rà source; tại mốc mở đầu chưa có check hosted/release mới.
+Receipt cuối bên dưới ghi các check hoàn tất sau đó.
 
 ## Kết luận từng claim
 
@@ -36,7 +37,7 @@ cho mọi privilege đang giữ, trừ `SeChangeNotifyPrivilege` nếu vốn đ�
 token Windows xác minh privilege khác bị xóa và bật lại trả
 `ERROR_NOT_ALL_ASSIGNED`. Source đã đóng đường khôi phục privilege này; unit test
 Windows local hiện đã đạt, nhưng chưa có kiểm tra khi chạy tương tác bằng token
-elevated thực sự và vẫn cần hosted xác nhận. Điều chỉnh group Administrators sang deny-only vẫn là
+elevated thực sự. Hosted sau đó đã đạt, như receipt cuối bên dưới. Điều chỉnh group Administrators sang deny-only vẫn là
 best-effort và được công bố riêng trong `SECURITY.vi.md`.
 
 **Giữ probe pack P3 — đã xử lý.** Hai file được giữ trong repo kèm ghi chú nguồn
@@ -127,3 +128,41 @@ trong evidence hosted, chạy ACL trên executable phát hành thật và so has
 upload/download trước khi kết luận hoàn tất. Trang release phải ghi receipt
 đúng. Evidence chưa ký không xác thực publisher hay kết quả build tái lập độc
 lập; các check này không đưa ra hai khẳng định đó.
+
+## Receipt phát hành cuối — ngày 11 tháng 12
+
+Bản tích hợp đã lên main tại merge
+`43b04c11a13a1868c4152ba5f94fb7d39ce9fd9d`; GitHub báo PR #5 MERGED.
+[CI run 48707251844](https://github.com/afalseskybroken/delcc/actions/runs/48707251844)
+đạt cả chín job tại đúng commit này. Log tải về xác nhận Windows 84 test default
+đạt (11 ignore), Linux 72 đạt (8 ignore), bảy smoke PDB production được chọn rõ
+đạt trên mỗi nền tảng, không smoke nào ignore. Năm check feature Windows độc lập
+và năm suite browser offline đều đạt.
+
+[Build-evidence unsigned run 48707251814](https://github.com/afalseskybroken/delcc/actions/runs/48707251814)
+đạt với Node 22.13.0, npm 10.9.2 và Rust/Cargo 1.90.0. Hash/length của cả 229
+tracked file khớp Git blob tại commit nguồn, tree
+`9379fb50b6fa447ec03e8285796eacdc68a9669e`. 17 lệnh thành công được ghi khớp
+checks.json; hash artifact/toolchain khớp; member ZIP khớp executable. Provenance
+tùy chọn được skip.
+
+Đúng executable hosted phát hành đã đạt cùng 14 assertion ACL Python/C++ thật
+như bản local; mọi deny ACL tạm đã phục hồi. File 18.255.872 byte có SHA-256
+`CA8AEB11EEE1A97AD51BAC31B877843033192DE3D9DD7C131CED1623A5679D29`.
+Artifact phát hành là bản hosted này, không phải bản build toolchain local khác.
+ZIP 9.039.089 byte có SHA-256
+`B9D99A908A4249F7FA7191290797FD56F0AD9D838A5FE1E5F92209E71A836815`.
+
+[Prerelease v0.3.62a-alpha](https://github.com/afalseskybroken/delcc/releases/tag/v0.3.62a-alpha)
+được đăng lúc 03:56:27 UTC (10:56:27 Asia/Bangkok). Tag trỏ commit nguồn đầy đủ
+ở trên. Ba asset tải về khớp staging và digest GitHub; ZIP chỉ chứa delcc.exe
+giống hệt; hash.txt chỉ ghi digest executable. Notes song ngữ đọc lại khớp sau
+chuẩn hóa newline. Timeout ban đầu cần retry/resume; receipt chỉ tính download
+hoàn tất và khớp.
+
+**[REL-01][severity:P2][state:closed-scoped-verified][effort:medium]
+[vector:bind-source-ci-and-release-bytes].** Gate publication tại mốc trước đã
+đạt cho cặp source/artifact này. ELEV-01, MONACO-01 và PDB-01 giữ phạm vi bằng
+chứng/kiến trúc đã nêu. Binary vẫn chưa ký, không có khẳng định build tái lập
+độc lập. Follow-up tài liệu này ghi publication sau commit release; không gán
+binary cho revision văn bản về sau.

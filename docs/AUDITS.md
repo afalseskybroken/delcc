@@ -13,7 +13,10 @@ released binary is defect-free. Corrections and later findings remain visible.
 records the supplied local review, retained pp1–pp8 probe pack, confirmed
 privilege-removal hardening and remaining unverified items. The release candidate
 integrates PR #5's Monaco/PDB changes with that hardening. Local checks were
-repeated on December 11; fresh exact-commit hosted CI remains a publication gate.
+repeated on December 11; exact-commit hosted CI subsequently passed all nine jobs.
+The linked final receipt records source `43b04c1`, hosted artifact verification,
+14 release-binary ACL assertions, publication and downloaded-byte readback for
+`v0.3.62a-alpha`.
 
 ## Scoped Windows runner repair — 2026-12-10
 

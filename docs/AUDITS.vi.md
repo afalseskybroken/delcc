@@ -10,7 +10,9 @@ source hiện tại hay binary cũ không có lỗi. Các correction được gi
 ghi lại review cục bộ được cung cấp, pack probe pp1–pp8 được giữ, hardening xóa
 privilege đã xác nhận và các mục chưa kiểm chứng. Ứng viên release tích hợp
 Monaco/PDB của PR #5 cùng hardening này. Check local đã chạy lại ngày 11 tháng
-12; CI hosted đúng commit vẫn là gate trước khi phát hành.
+12; CI hosted đúng commit sau đó đạt cả chín job. Receipt cuối được liên kết ghi
+source `43b04c1`, xác minh artifact hosted, 14 assertion ACL trên binary release,
+publication và readback byte tải về cho `v0.3.62a-alpha`.
 
 ## Sửa runner Windows trong phạm vi hẹp — 2026-12-10
 

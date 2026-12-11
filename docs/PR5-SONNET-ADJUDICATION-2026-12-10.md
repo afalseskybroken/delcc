@@ -4,7 +4,8 @@ Review target: local `delcc-PR5-verification-2026-12-09.md`, PR #5 head
 `b142282dc2d56b0edbe825b36b56a9d9f3b98c8d`, and its supplied `notes.zip`.
 Current integration target: `main` at `0d1c27325489be4e62fd51b901704e8d8e2b84cf`.
 This is an adjudication and source sweep, not a claim that new hosted or release
-checks have passed.
+checks have passed at the opening checkpoint. The final publication receipt below
+records the checks subsequently completed.
 
 ## Claim dispositions
 
@@ -43,7 +44,8 @@ integration uses `SE_PRIVILEGE_REMOVED` for every held privilege except
 the other privilege is absent and that re-enabling it returns
 `ERROR_NOT_ALL_ASSIGNED`. This closes the token-privilege restoration path in
 source; local Windows unit tests now pass, but no genuinely elevated
-interactive-run control was available and hosted confirmation remains pending. The
+interactive-run control was available. Hosted confirmation subsequently passed,
+as recorded in the final receipt below. The
 Administrators-group deny-only adjustment remains best-effort and is disclosed
 separately in `SECURITY.md`.
 
@@ -145,3 +147,45 @@ actual release executable with the ACL controls, and compare uploaded/downloaded
 asset hashes before claiming publication complete. The release page should
 record those exact receipts. Unsigned evidence authenticates neither publisher
 identity nor independent reproducibility; neither is claimed by these checks.
+
+## Final publication receipt — December 11
+
+The integration is published on main as merge
+`43b04c11a13a1868c4152ba5f94fb7d39ce9fd9d`; GitHub reports PR #5 MERGED.
+[CI run 48707251844](https://github.com/afalseskybroken/delcc/actions/runs/48707251844)
+passed all nine jobs at that exact commit. Downloaded logs confirm Windows
+84 default tests passed (11 ignored), Linux 72 passed (8 ignored), and seven
+explicitly selected production PDB smokes passed with none ignored on each
+platform. The five independent Windows feature checks and five offline browser
+suites passed.
+
+[Unsigned build-evidence run 48707251814](https://github.com/afalseskybroken/delcc/actions/runs/48707251814)
+passed with Node 22.13.0, npm 10.9.2 and Rust/Cargo 1.90.0. All 229 recorded
+tracked-file hashes/lengths match Git blobs at the source commit, tree
+`9379fb50b6fa447ec03e8285796eacdc68a9669e`. Its 17 recorded successful
+commands match checks.json, artifact/toolchain hashes match, and the ZIP member
+matches the executable. Optional provenance was skipped.
+
+The exact hosted release executable passed the same 14 real Python/C++ ACL
+launch assertions as the local build; all temporary deny ACLs were restored.
+Its 18,255,872 bytes have SHA-256
+`CA8AEB11EEE1A97AD51BAC31B877843033192DE3D9DD7C131CED1623A5679D29`.
+This hosted executable, not the different local-toolchain build, is the published
+artifact. The 9,039,089-byte ZIP has SHA-256
+`B9D99A908A4249F7FA7191290797FD56F0AD9D838A5FE1E5F92209E71A836815`.
+
+[Prerelease v0.3.62a-alpha](https://github.com/afalseskybroken/delcc/releases/tag/v0.3.62a-alpha)
+was published at 03:56:27 UTC (10:56:27 Asia/Bangkok). Its tag resolves to the
+full source commit above. The three downloaded assets match staging and GitHub's
+digests; the ZIP contains only the identical delcc.exe; hash.txt contains only
+the executable digest. Bilingual notes read back identically after newline
+normalization. Initial download timeouts required retry/resume; only completed
+matching downloads are counted in this receipt.
+
+**[REL-01][severity:P2][state:closed-scoped-verified][effort:medium]
+[vector:bind-source-ci-and-release-bytes].** The publication gates listed at the
+earlier checkpoint are now satisfied for this source/artifact pair. ELEV-01,
+MONACO-01 and PDB-01 retain the proof/architecture scopes stated above. The
+binary remains unsigned, with no independent reproducible-build claim. This
+documentation follow-up records publication after the release commit; it does
+not relabel the binary as built from a later prose-only revision.
