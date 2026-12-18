@@ -7,6 +7,16 @@ named revisions. A historical “clean” verdict is limited by its method, fixt
 and observation date; it does not establish that the current source or an older
 released binary is defect-free. Corrections and later findings remain visible.
 
+## Self-audit and repair — 2026-12-13
+
+[Source findings, repair vectors and scoped verification](SELF-AUDIT-2026-12-13.md)
+records the self-audit from `108d2c4`, the 0.3.63-alpha candidate, added behavioral
+regressions and remaining proof limits. Repairs are published on main at
+`ee9cc6d`; local checks and exact-commit hosted CI passed all nine jobs. The
+reported v0.3.62a 429 cause and official-client
+v1.1.2 parity review remain queued; source publication does not imply a new
+binary release.
+
 ## Claude Sonnet PR #5 review adjudication — 2026-12-10
 
 [Claim-by-claim adjudication and fresh source sweep](PR5-SONNET-ADJUDICATION-2026-12-10.md)

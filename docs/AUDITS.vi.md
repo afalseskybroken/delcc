@@ -4,6 +4,15 @@ Bản EN và toàn bộ các wave lịch sử: [AUDITS.md](AUDITS.md). Một k�
 cũ chỉ có phạm vi phương pháp, fixture và ngày quan sát của nó; không chứng minh
 source hiện tại hay binary cũ không có lỗi. Các correction được giữ công khai.
 
+## Tự audit và sửa lỗi — 2026-12-13
+
+[Phát hiện source, hướng sửa và kiểm chứng có phạm vi](SELF-AUDIT-2026-12-13.vi.md)
+ghi tự audit từ `108d2c4`, ứng viên 0.3.63-alpha, regression hành vi mới và các
+giới hạn chứng minh còn lại. Sửa đổi đã lên main tại `ee9cc6d`; check local và
+CI hosted đúng commit đạt cả chín job. Nguyên nhân 429 được báo trên v0.3.62a
+và review parity official client v1.1.2
+còn được xếp hàng; công bố source không đồng nghĩa phát hành binary mới.
+
 ## Phân xử review Claude Sonnet PR #5 — 2026-12-10
 
 [Phân xử từng claim và rà source mới](PR5-SONNET-ADJUDICATION-2026-12-10.vi.md)
