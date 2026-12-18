@@ -204,8 +204,10 @@ let edgeLabelColor = EDGE_LABEL_LIGHT;
 
 let fillColors = FILL_COLORS_LIGHT;
 
-let canvasWidth: number;
-let canvasHeight: number;
+// A lazy mount can finish while the pane is hidden. Start with a usable
+// coordinate space until its first nonzero ResizeObserver measurement.
+let canvasWidth = 300;
+let canvasHeight = 150;
 
 let mousePos: Vector2D = { x: 0, y: 0 };
 
@@ -318,6 +320,13 @@ let edges: string[] = [];
 let edgeMap = new Map<string, number | undefined>();
 let edgeToPos = new Map<string, number>();
 let edgeLabels = new Map<string, string>();
+let isEdgeNumeric = true;
+
+// The standalone settings UI reads these hints. Drawing the embedded graph
+// must continue even with unavailable or full storage.
+function storeGraphHint(name: string, value: boolean): void {
+  try { localStorage.setItem(name, String(value)); } catch { /* optional hint */ }
+}
 
 let ebccEdgeMap: EBCCEdgeMap | undefined = undefined;
 let vbccColorMap: VBCCColorMap | undefined = undefined;
@@ -346,6 +355,7 @@ let testCaseBoundingBoxes: Map<number, Bounds> | undefined = undefined;
 
 function updateNodes(graphNodes: string[]): void {
   const incoming = new Set(graphNodes);
+  draggedNodes = draggedNodes.filter(u => incoming.has(u));
   const existing = new Set(nodes);
   let deletedNodes: string[] = [];
 
@@ -613,7 +623,7 @@ function buildSettings(): void {
   if (settings.bipartiteMode) {
     let isBipartite: boolean;
     [isBipartite, colorMap, layerMap] = buildBipartite(nodes, adj);
-    localStorage.setItem("isBipartite", isBipartite.toString());
+    storeGraphHint("isBipartite", isBipartite);
     if (!isBipartite) {
       colorMap = undefined;
       layerMap = undefined;
@@ -657,7 +667,7 @@ function buildSettings(): void {
 export function updateGraph(testCases: TestCases) {
   nodesToConceal.clear();
 
-  let isEdgeNumeric = true;
+  isEdgeNumeric = true;
 
   let rawNodes: string[] = [];
   let rawEdges: string[] = [];
@@ -720,7 +730,7 @@ export function updateGraph(testCases: TestCases) {
     }
   }
 
-  localStorage.setItem("isEdgeNumeric", isEdgeNumeric.toString());
+  storeGraphHint("isEdgeNumeric", isEdgeNumeric);
 
   const sizeError = graphSizeProblem(rawNodes.length, rawEdges.length);
   if (sizeError) throw new Error(sizeError);
@@ -755,7 +765,7 @@ export function updateGraph(testCases: TestCases) {
 
   let isBipartite: boolean;
   [isBipartite] = buildBipartite(nodes, adj);
-  localStorage.setItem("isBipartite", isBipartite.toString());
+  storeGraphHint("isBipartite", isBipartite);
 
   let curIdx = 0;
   testCaseMap.clear();
@@ -991,7 +1001,7 @@ function renderEdges(renderer: GraphRenderer) {
     let thickness = edgeBorderWidthHalf;
 
     if (
-      localStorage.getItem("isEdgeNumeric") === "true" &&
+      isEdgeNumeric &&
       settings.showMSTs &&
       mstMap !== undefined &&
       mstMap.get(e)
@@ -1551,6 +1561,7 @@ export function animateGraph(
       if (cancelled) return;
 
       pendingFrame = requestAnimationFrame(animate);
+      if (!canvas.isConnected || !canvas.getClientRects().length) return;
 
       mainRenderer.clearRect(0, 0, canvasWidth + 20, canvasHeight + 20);
       indicatorRenderer.clearRect(0, 0, canvasWidth + 20, canvasHeight + 20);
@@ -1597,5 +1608,8 @@ export function animateGraph(
     window.clearTimeout(pendingTimeout);
     window.cancelAnimationFrame(pendingFrame);
     window.removeEventListener("keydown", keydownHandler);
+    draggedNodes = [];
+    undoStates = [];
+    inAnnotation = inErase = false;
   };
 }

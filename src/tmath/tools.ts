@@ -42,6 +42,10 @@ export function evalExpr(src: string, angleDeg: boolean, x?: number): number {
   const skip = () => { while (i < s.length && (s[i] === " " || s[i] === "\t" || s[i] === "_")) i++; };
   // angle mode is name-based: DEG wraps the trig family in AND out
   const callFn = (name: string, args: number[]): number => {
+    if (!Object.prototype.hasOwnProperty.call(FUNCS, name)) throw new Error(`unknown function: ${name}`);
+    const f = FUNCS[name];
+    const variadic = name === "min" || name === "max";
+    if (variadic ? !args.length : args.length !== f.length) throw new Error(`wrong argument count: ${name}`);
     if (angleDeg) {
       if (name === "sin") return Math.sin(args[0] * Math.PI / 180);
       if (name === "cos") return Math.cos(args[0] * Math.PI / 180);
@@ -51,8 +55,6 @@ export function evalExpr(src: string, angleDeg: boolean, x?: number): number {
       if (name === "atan") return Math.atan(args[0]) * 180 / Math.PI;
       if (name === "atan2") return Math.atan2(args[0], args[1]) * 180 / Math.PI;
     }
-    const f = FUNCS[name];
-    if (!f) throw new Error(`unknown function: ${name}`);
     return f(...args);
   };
   const number = (): number => {
@@ -87,7 +89,7 @@ export function evalExpr(src: string, angleDeg: boolean, x?: number): number {
         if (name === "if") return args.length === 3 && args[0] !== 0 ? args[1] : args.length === 3 ? args[2] : callFn(name, args);
         return callFn(name, args);
       }
-      if (name in CONSTS) return CONSTS[name];
+      if (Object.prototype.hasOwnProperty.call(CONSTS, name)) return CONSTS[name];
       throw new Error(`unknown identifier: ${name}`);
     }
     throw new Error("expected a value");
@@ -127,7 +129,7 @@ export function evalExpr(src: string, angleDeg: boolean, x?: number): number {
     }
   };
   // precedence low -> high; "xor" spelled as a word ( ^ is power, C-like)
-  const BINOPS: string[][] = [["|", "xor"], ["&"], ["<<", ">>"], ["+", "-"], ["*", "/", "%"]];
+  const BINOPS: string[][] = [["|"], ["xor"], ["&"], ["<<", ">>"], ["+", "-"], ["*", "/", "%"]];
   function expr(_level: number): number { return binary(0); }
   const value = expr(0);
   skip();
@@ -139,7 +141,8 @@ export function evalExpr(src: string, angleDeg: boolean, x?: number): number {
 
 const fmtNum = (v: number, base: string): string => {
   if (!Number.isFinite(v)) return String(v);
-  const rounded = Math.round(v * 1e12) / 1e12;
+  // Fixed decimal scaling can overflow or round a nonzero answer to zero.
+  const rounded = Number.isInteger(v) ? v : Number(v.toPrecision(15));
   if (base === "hex" || base === "oct" || base === "bin") {
     if (!Number.isInteger(rounded)) return `${rounded} (not an integer — base display needs a whole number)`;
     const n = Math.abs(Math.trunc(rounded));
@@ -149,6 +152,25 @@ const fmtNum = (v: number, base: string): string => {
   }
   return String(rounded);
 };
+
+// At large offsets the desired grid spacing can be smaller than the distance
+// between representable numbers. Incrementing a coordinate can then stall.
+function plotTicks(min: number, max: number): number[] {
+  const raw = (max - min) / 8;
+  const power = Math.pow(10, Math.floor(Math.log10(raw)));
+  const n = raw / power;
+  const step = (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * power;
+  if (!(step > 0) || !Number.isFinite(step)) return [min, max];
+  const start = Math.ceil(min / step) * step;
+  const ticks: number[] = [];
+  // This 1/2/5 scale needs at most 15 ticks including both endpoints.
+  for (let i = 0; i < 16; i++) {
+    const tick = start + i * step;
+    if (tick > max) break;
+    if (tick >= min && (!ticks.length || tick > ticks[ticks.length - 1])) ticks.push(tick);
+  }
+  return ticks.length ? ticks : [min, max];
+}
 
 // pass #111: the scoped AGE stylesheet (utilities + theme vars, preflight contained)
 import "../vendor/age/age.css";
@@ -336,7 +358,7 @@ export function openToolsPanel(): void {
       if (!sketchDisposed && panel === ownerPanel) ownerSketchHost.textContent = "sketch mount failed: " + String(e);
     });
   };
-
+  if (active === "sketch") pushSketch();
 }
 
 // ---------- calculator wiring ----------
@@ -357,27 +379,37 @@ function wireCalc(root: HTMLElement): void {
   const angle = root.querySelector<HTMLButtonElement>("[data-calc-angle]")!;
   let deg = false;
   let ans = 0; // pass #114: the keypad's Ans — last finite result, decimal literal
-  angle.onclick = () => { deg = !deg; angle.textContent = deg ? "DEG" : "RAD"; if (input.value.trim()) run(); };
+  angle.onclick = () => {
+    deg = !deg;
+    angle.textContent = deg ? "DEG" : "RAD";
+    if (input.value.trim()) run();
+    if (!plotPanel.hidden) renderPlot();
+  };
   // pass #125 (He: "a little bit of buffering time before History is logged"): typing
   // evals live but only LOGS once the expression has held for a beat (1.2 s without a
   // further edit) — a keystroke walk (1, 12, 123…) leaves one entry, not four. The =
   // key is a deliberate act and logs immediately.
   let histTimer: ReturnType<typeof setTimeout> | null = null;
-  let histPending = "";
+  const cancelHistory = (): void => {
+    if (histTimer !== null) clearTimeout(histTimer);
+    histTimer = null;
+  };
+  panelResizeCleanups.push(cancelHistory);
   const pushHistory = (v: string, line: string): void => {
+    if (calcHistory[0] === `${v} = ${line}`) return;
     calcHistory.unshift(`${v} = ${line}`);
     if (calcHistory.length > 30) calcHistory.pop();
     renderHistory();
   };
   const scheduleHistory = (v: string, line: string): void => {
-    histPending = v;
-    if (histTimer) clearTimeout(histTimer);
     histTimer = setTimeout(() => {
       histTimer = null;
-      if (input.value.trim() === histPending) pushHistory(histPending, line);
+      pushHistory(v, line);
     }, 1200);
   };
-  const run = (explicit = false): void => {
+  const run = (mode: "live" | "explicit" | "restore" = "live"): void => {
+    cancelHistory();
+    out.classList.remove("tm-error");
     const v = input.value.trim();
     if (!v) { out.textContent = "—"; return; }
     try {
@@ -385,12 +417,10 @@ function wireCalc(root: HTMLElement): void {
       const line = fmtNum(r, base.value);
       out.textContent = `= ${line}`;
       if (Number.isFinite(r)) ans = r;
-      if (input.dataset.last !== v && Number.isFinite(r)) {
-        input.dataset.last = v;
-        if (explicit) pushHistory(v, line); else scheduleHistory(v, line);
+      if (mode !== "restore" && Number.isFinite(r)) {
+        if (mode === "explicit") pushHistory(v, line); else scheduleHistory(v, line);
       }
     } catch (e) { out.textContent = e instanceof Error ? e.message : String(e); out.classList.add("tm-error"); return; }
-    out.classList.remove("tm-error");
   };
   // pass #116 (He: "What if we want to delete history?"): a clear chip heads the row —
   // wipes the record (the results already on screen are just display state).
@@ -401,14 +431,15 @@ function wireCalc(root: HTMLElement): void {
     hist.innerHTML = (calcHistory.length
       ? `<button type="button" class="tm-tools-hist tm-tools-hist-clear" data-hist-clear>${esc(t("tools.histClear"))}</button>`
       : "") + calcHistory.map((h, i) => `<span class="tm-hist-item"><button type="button" class="tm-tools-hist" data-hist-i="${i}">${esc(h)}</button><button type="button" class="tm-hist-del" data-hist-del="${i}" title="${esc(t("tools.histDelOne"))}" aria-label="${esc(t("tools.histDelOne"))}">×</button></span>`).join("");
-    hist.querySelectorAll<HTMLButtonElement>(".tm-tools-hist[data-hist-i]").forEach(b => b.onclick = () => { input.value = b.textContent!.split(" = ")[0] ?? ""; input.focus(); });
+    hist.querySelectorAll<HTMLButtonElement>(".tm-tools-hist[data-hist-i]").forEach(b => b.onclick = () => { input.value = b.textContent!.split(" = ")[0] ?? ""; run("restore"); input.focus(); });
     hist.querySelectorAll<HTMLButtonElement>("[data-hist-del]").forEach(b => b.onclick = () => {
       const i = Number(b.dataset.histDel);
       if (Number.isInteger(i) && i >= 0 && i < calcHistory.length) { calcHistory.splice(i, 1); renderHistory(); }
     });
     const clear = hist.querySelector<HTMLButtonElement>("[data-hist-clear]");
-    if (clear) clear.onclick = () => { calcHistory.length = 0; renderHistory(); };
+    if (clear) clear.onclick = () => { cancelHistory(); calcHistory.length = 0; renderHistory(); };
   };
+  renderHistory();
   input.oninput = () => run();
   base.onchange = () => run();
   // pass #114: the button pad — He ("Calculator should have UI-rendered button for the
@@ -470,8 +501,8 @@ function wireCalc(root: HTMLElement): void {
       input.value = "";
       input.focus();
       input.dispatchEvent(new Event("input"));
-    } else if (act === "eval") run(true); // the = key: deliberate — log immediately
-    else if (act === "ans") insertAtCaret(input, fmtNum(ans, "dec"));
+    } else if (act === "eval") run("explicit"); // the = key: deliberate — log immediately
+    else if (act === "ans") insertAtCaret(input, String(ans));
   });
   // ---------- pass #118: the multigraph plot panel ----------
   // He: "make f(x) a button to invoke plot … multigraphing (f(x) + g(x) + other
@@ -513,12 +544,6 @@ function wireCalc(root: HTMLElement): void {
     if (v !== 0 && (Math.abs(v) >= 1e6 || Math.abs(v) < 1e-4)) return v.toExponential(3);
     return String(Math.round(v * 1e4) / 1e4);
   };
-  const niceStep = (span: number): number => {
-    const raw = span / 8;
-    const pow = Math.pow(10, Math.floor(Math.log10(raw)));
-    const n = raw / pow;
-    return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * pow;
-  };
   const N_PLOT = 600;
   // the crosshair redraws read this cache — pointer moves never re-sample the curves
   let plotSamples: { ys: number[]; color: string }[] = [];
@@ -546,10 +571,10 @@ function wireCalc(root: HTMLElement): void {
     ctx.clearRect(0, 0, W, H);
     ctx.strokeStyle = ink; ctx.fillStyle = ink;
     ctx.font = "10px " + (css.fontFamily || "sans-serif");
-    const sx = niceStep(xmax - xmin), sy = niceStep(ymax - ymin);
+    const xTicks = plotTicks(xmin, xmax), yTicks = plotTicks(ymin, ymax);
     ctx.globalAlpha = 0.18; ctx.lineWidth = 1; ctx.beginPath();
-    for (let gx = Math.ceil(xmin / sx) * sx; gx <= xmax; gx += sx) { ctx.moveTo(px(gx), 0); ctx.lineTo(px(gx), H); }
-    for (let gy = Math.ceil(ymin / sy) * sy; gy <= ymax; gy += sy) { ctx.moveTo(0, py(gy)); ctx.lineTo(W, py(gy)); }
+    for (const gx of xTicks) { ctx.moveTo(px(gx), 0); ctx.lineTo(px(gx), H); }
+    for (const gy of yTicks) { ctx.moveTo(0, py(gy)); ctx.lineTo(W, py(gy)); }
     ctx.stroke();
     ctx.globalAlpha = 0.55; ctx.beginPath();
     if (ymin < 0 && ymax > 0) { ctx.moveTo(0, py(0)); ctx.lineTo(W, py(0)); }
@@ -557,9 +582,9 @@ function wireCalc(root: HTMLElement): void {
     ctx.stroke();
     ctx.globalAlpha = 1;
     ctx.textAlign = "center"; ctx.textBaseline = "bottom";
-    for (let gx = Math.ceil(xmin / sx) * sx; gx <= xmax; gx += sx) ctx.fillText(fmtTick(gx), px(gx), H - 2);
+    for (const gx of xTicks) ctx.fillText(fmtTick(gx), px(gx), H - 2);
     ctx.textAlign = "left"; ctx.textBaseline = "top";
-    for (let gy = Math.ceil(ymin / sy) * sy; gy <= ymax; gy += sy) ctx.fillText(fmtTick(gy), 2, py(gy) + 2);
+    for (const gy of yTicks) ctx.fillText(fmtTick(gy), 2, py(gy) + 2);
     ctx.lineWidth = 1.6;
     for (const s of plotSamples) {
       ctx.strokeStyle = s.color;
@@ -568,7 +593,7 @@ function wireCalc(root: HTMLElement): void {
       for (let k = 0; k <= N_PLOT; k++) {
         const y = s.ys[k];
         if (!Number.isFinite(y) || y < ymin - (ymax - ymin) * 2 || y > ymax + (ymax - ymin) * 2) { pen = false; continue; }
-        const X = px(xmin + (xmax - xmin) * k / N_PLOT), Y = py(y);
+        const X = px(xmin + (xmax - xmin) * (k / N_PLOT)), Y = py(y);
         if (pen) ctx.lineTo(X, Y); else { ctx.moveTo(X, Y); pen = true; }
       }
       ctx.stroke();
@@ -583,8 +608,8 @@ function wireCalc(root: HTMLElement): void {
   let plotTimer: ReturnType<typeof setTimeout> | null = null;
   const schedulePlot = (): void => { if (plotTimer) clearTimeout(plotTimer); plotTimer = setTimeout(renderPlot, 250); };
   const renderPlot = (): void => {
-    const xmin = parseFloat(plotXmin.value), xmax = parseFloat(plotXmax.value);
-    if (!Number.isFinite(xmin) || !Number.isFinite(xmax) || !(xmax > xmin)) {
+    const xmin = Number(plotXmin.value), xmax = Number(plotXmax.value);
+    if (!plotXmin.value.trim() || !plotXmax.value.trim() || !Number.isFinite(xmax - xmin) || !(xmax > xmin)) {
       plotNote.textContent = t("tools.plotErrRange"); plotSamples = []; drawPlot(); return;
     }
     plotSamples = []; rowErrs = plotFns.map(() => null);
@@ -594,7 +619,7 @@ function wireCalc(root: HTMLElement): void {
       if (!f.on || !f.expr.trim()) return;
       const ys: number[] = [];
       for (let k = 0; k <= N_PLOT; k++) {
-        const x = xmin + (xmax - xmin) * k / N_PLOT;
+        const x = xmin + (xmax - xmin) * (k / N_PLOT);
         try {
           const y = evalExpr(f.expr, deg, x);
           ys.push(y);
@@ -629,8 +654,18 @@ function wireCalc(root: HTMLElement): void {
       const p99 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.99) + 1)];
       if (Number.isFinite(p1) && Number.isFinite(p99) && p99 > p1 && ymax - ymin > 30 * (p99 - p1)) { ymin = p1; ymax = p99; }
     }
-    if (!(ymax - ymin > 1e-9)) { ymin -= 1; ymax += 1; }
-    const padY = (ymax - ymin) * 0.08; ymin -= padY; ymax += padY;
+    if (!(ymax - ymin > 1e-9)) {
+      const half = Math.max(1, Math.abs(ymin) * 1e-6);
+      ymin = Math.max(-Number.MAX_VALUE, ymin - half);
+      ymax = Math.min(Number.MAX_VALUE, ymax + half);
+    }
+    const padY = (ymax - ymin) * 0.08;
+    if (Number.isFinite(ymax - ymin + 2 * padY)) {
+      ymin = Math.max(-Number.MAX_VALUE, ymin - padY);
+      ymax = Math.min(Number.MAX_VALUE, ymax + padY);
+    } else if (!Number.isFinite(ymax - ymin)) {
+      plotNote.textContent = t("tools.plotErrNone"); plotSamples = []; drawPlot(); return;
+    }
     plotView = { xmin, xmax, ymin, ymax };
     drawPlot();
     plotNote.textContent = `x ∈ [${fmtTick(xmin)}, ${fmtTick(xmax)}]  y ∈ [${fmtTick(ymin)}, ${fmtTick(ymax)}] · ${deg ? "DEG" : "RAD"}`
@@ -671,22 +706,30 @@ function wireCalc(root: HTMLElement): void {
   // new window, because the sample cache is range-bound. Y keeps the auto-fit (the
   // outlier-resistant range is a feature; a y-zoom would fight it).
   const setRange = (a: number, b: number): void => {
-    plotXmin.value = String(parseFloat(a.toPrecision(12)));
-    plotXmax.value = String(parseFloat(b.toPrecision(12)));
+    if (!(b > a) || !Number.isFinite(b - a)) return;
+    const lo = Number(a.toPrecision(12)), hi = Number(b.toPrecision(12));
+    const rounded = hi > lo && Number.isFinite(hi - lo);
+    plotXmin.value = String(rounded ? lo : a);
+    plotXmax.value = String(rounded ? hi : b);
   };
   let dragX: number | null = null;
-  let panRaf = false;
+  let dragDirty = false;
+  let panRaf: number | null = null;
+  const schedulePan = (): void => {
+    // Several pointer updates can arrive in a frame. Use the last requested
+    // window for the next delta, while sampling the curves only once per frame.
+    if (panRaf === null) panRaf = requestAnimationFrame(() => { panRaf = null; renderPlot(); });
+  };
   const panTo = (clientX: number): void => {
     const r = plotCanvas.getBoundingClientRect();
     if (!r.width || dragX === null) return;
-    const dx = (clientX - dragX) / r.width * (plotView.xmax - plotView.xmin);
+    const xmin = Number(plotXmin.value), xmax = Number(plotXmax.value);
+    const dx = (clientX - dragX) / r.width * (xmax - xmin);
     if (Math.abs(clientX - dragX) < 2) return; // a click is not a pan
     dragX = clientX;
-    setRange(plotView.xmin - dx, plotView.xmax - dx);
-    if (!panRaf) { // re-sampling 600 points per curve per event is fine; per FRAME is the ceiling
-      panRaf = true;
-      requestAnimationFrame(() => { panRaf = false; renderPlot(); });
-    }
+    setRange(xmin - dx, xmax - dx);
+    dragDirty = true;
+    schedulePan();
   };
   plotCanvas.style.cursor = "grab";
   // pass #150 (He: "make the experience smoother for one with drivers that doesn't
@@ -711,21 +754,19 @@ function wireCalc(root: HTMLElement): void {
     const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
     // per-event ratio clamp: pointer jitter must not read as a zoom spike
     const ratio = Math.max(0.9, Math.min(1.1, dist / pinchBase.dist));
-    const span = plotView.xmax - plotView.xmin;
+    const lo = Number(plotXmin.value), hi = Number(plotXmax.value);
+    const span = hi - lo;
     const span2 = span / ratio;
     if (!(span2 > 1e-9) || span2 > 1e12) { pinchBase = { dist, mid }; return; }
-    const cx = plotView.xmin + (mid.x - r.left) / r.width * span;
+    const cx = lo + (pinchBase.mid.x - r.left) / r.width * span;
     const pan = (mid.x - pinchBase.mid.x) / r.width * span;
-    let xmin = cx - (cx - plotView.xmin) * (span2 / span) - pan;
-    let xmax = cx + (plotView.xmax - cx) * (span2 / span) - pan;
+    const xmin = cx - (cx - lo) * (span2 / span) - pan;
+    const xmax = cx + (hi - cx) * (span2 / span) - pan;
     if (!(xmax - xmin > 1e-9) || xmax - xmin > 1e12) { pinchBase = { dist, mid }; return; }
     setRange(xmin, xmax);
     pinchBase = { dist, mid };
     pinchDirty = true;
-    if (!panRaf) { // the sample cache is range-bound — one re-sample per frame
-      panRaf = true;
-      requestAnimationFrame(() => { panRaf = false; renderPlot(); });
-    }
+    schedulePan();
   };
   plotCanvas.onpointerdown = e => {
     if (plotPanel.hidden || !plotSamples.length) return;
@@ -761,7 +802,8 @@ function wireCalc(root: HTMLElement): void {
   const releasePointer = (e: PointerEvent): void => {
     plotPointers.delete(e.pointerId);
     if (plotPointers.size < 2) {
-      if (pinchBase && pinchDirty) persistPlot(); // a pinch that moved the view is a user edit
+      if (pinchDirty || dragDirty) persistPlot();
+      dragDirty = false;
       pinchBase = null;
       pinchDirty = false;
     }
@@ -829,7 +871,11 @@ function wireCalc(root: HTMLElement): void {
   // maximize toggle dispatch window resize, a real window resize fires it natively
   const onPlotResize = (): void => { if (plotPanel.isConnected && !plotPanel.hidden && plotSamples.length) drawPlot(); };
   window.addEventListener("resize", onPlotResize);
-  panelResizeCleanups.push(() => window.removeEventListener("resize", onPlotResize));
+  panelResizeCleanups.push(() => {
+    window.removeEventListener("resize", onPlotResize);
+    if (plotTimer !== null) clearTimeout(plotTimer);
+    if (panRaf !== null) cancelAnimationFrame(panRaf);
+  });
 }
 
 // ---------- bytes & encodings wiring ----------
@@ -839,8 +885,8 @@ function wireCalc(root: HTMLElement): void {
 // selection, overwrite/insert editing, undo, search. The lazy import keeps it out of
 // the main chunk; the theme rides the inherited --tmath-* custom properties.
 type HexEditorElement = HTMLElement & { source: unknown };
-let hexBuffer: import("@hexcanvas/core").MemoryBinaryBuffer | null = null;
 function wireBytes(root: HTMLElement): void {
+  let hexBuffer: import("@hexcanvas/core").MemoryBinaryBuffer | null = null;
   const text = root.querySelector<HTMLTextAreaElement>("[data-bytes-text]")!;
   const hex = root.querySelector<HTMLTextAreaElement>("[data-bytes-hex]")!;
   const dump = root.querySelector<HTMLElement>("[data-bytes-dump]")!;
@@ -853,6 +899,7 @@ function wireBytes(root: HTMLElement): void {
   // (Apply edits can never race a pending repaint).
   let hexCore: typeof import("@hexcanvas/core") | null = null;
   let hexLoadTimer: ReturnType<typeof setTimeout> | null = null;
+  panelResizeCleanups.push(() => { if (hexLoadTimer !== null) clearTimeout(hexLoadTimer); });
   // pass #146: the bytes the NEXT paint must show. paintEditor's own capture can be
   // stale — two in-flight imports (the open's paint + the first edit's paint) resolve
   // out of order, and the first buffer init used to win with its OPEN-TIME bytes (the
@@ -908,7 +955,7 @@ function wireBytes(root: HTMLElement): void {
   const formatHex = (): void => {
     const el = hex;
     const caret = el.selectionStart ?? el.value.length;
-    const nibbleCount = (s: string): number => s.replace(/[^0-9a-fA-F]/g, "").length;
+    const nibbleCount = (s: string): number => s.replace(/0x/gi, "").replace(/[^0-9a-fA-F]/g, "").length;
     const target = nibbleCount(el.value.slice(0, caret));
     // the SAME stream the parser sees: 0x prefixes are stripped before grouping, or a
     // formatted "0 FF 00" would re-parse as the nibbles 0f f0 on the next keystroke

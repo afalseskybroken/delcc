@@ -284,6 +284,9 @@ try {
     const centerZ = (parseFloat(gz.xmin) + parseFloat(gz.xmax)) / 2;
     const centerP = (parseFloat(gp.xmin) + parseFloat(gp.xmax)) / 2;
     assert.ok(centerP < centerZ, `drag pan: the window center moved left (${centerZ} -> ${centerP})`);
+    const persisted = await page.evaluate(() => JSON.parse(localStorage.getItem("delcc-tmath-plot-v2")));
+    assert.equal(persisted.xmin, gp.xmin, "drag pan saves the new window");
+    assert.equal(persisted.xmax, gp.xmax, "both endpoints are saved together");
 
     // double-click resets to the default window
     await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
@@ -313,6 +316,74 @@ try {
 
     console.log("PASS tools plot: bitmap tracks the box x dpr (constant-size numbers), wheel zoom 20->16 around the cursor, drag pan shifts the window, dblclick resets, zoom buttons (+/-/reset) work");
   } catch (err) { await fail("plot zoom", err); }
+
+  try {
+    const values = await page.evaluate(() => {
+      const expr = document.querySelector("[data-calc-expr]");
+      const out = document.querySelector("[data-calc-out]");
+      const run = value => {
+        expr.value = value;
+        expr.dispatchEvent(new Event("input"));
+        return out.textContent;
+      };
+      const tiny = run("1e-20");
+      const huge = run("1e300");
+      run("1+2");
+      document.querySelector('[data-action="eval"]').click();
+      const first = document.querySelector("[data-hist-i]");
+      const logged = first?.textContent;
+      run("6*7");
+      first?.click();
+      const restored = [expr.value, out.textContent];
+      document.querySelector("[data-calc-angle]").click();
+      const note = document.querySelector("[data-plot-note]").textContent;
+      document.querySelector("[data-hist-clear]")?.click();
+      return { tiny, huge, logged, restored, note };
+    });
+    assert.equal(values.tiny, "= 1e-20");
+    assert.equal(values.huge, "= 1e+300");
+    assert.equal(values.logged, "1+2 = 3", "equals immediately records a typed expression");
+    assert.deepEqual(values.restored, ["1+2", "= 3"], "history restores the matching value too");
+    assert.match(values.note, /DEG/, "angle toggle resamples an open plot");
+    console.log("PASS tools calculator: numeric display, immediate history, restore and angle mode");
+  } catch (err) { await fail("calculator history", err); }
+
+  // Mount Graph in this panel before hiding it: the plot group closed the
+  // previous graph owner. Resize twice without a layout box; both dimensions
+  // and annotation pixels must survive until Graph becomes visible again.
+  try {
+    const before = pageErrors.length;
+    await page.click('.tm-tools-tabs [data-tab="graph"]');
+    await page.waitForFunction(() => {
+      const cs = [...document.querySelectorAll(".tm-age-scope canvas")];
+      return cs.length === 3 && cs.every(c => c.width > 0 && c.height > 0 && c.getBoundingClientRect().width > 0);
+    });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const snapshot = () => page.locator(".tm-age-scope canvas").evaluateAll(cs => ({
+      dimensions: cs.map(c => [c.width, c.height]),
+      annotation: [...cs[1].getContext("2d").getImageData(12, 12, 1, 1).data],
+    }));
+    await page.locator(".tm-age-scope canvas").nth(1).evaluate(c => {
+      const ctx = c.getContext("2d");
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = "#ff00ff";
+      ctx.fillRect(8, 8, 16, 16);
+      ctx.restore();
+    });
+    const shown = await snapshot();
+    assert.deepEqual(shown.annotation, [255, 0, 255, 255], "the annotation sentinel was painted");
+    await page.click('.tm-tools-tabs [data-tab="calc"]');
+    await page.waitForFunction(() => document.querySelector(".tm-age-scope canvas").getBoundingClientRect().width === 0);
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("resize"));
+      window.dispatchEvent(new Event("resize"));
+    });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await snapshot(), shown, "hidden resizing retains all three bitmaps and annotation pixels");
+    assert.deepEqual(pageErrors.slice(before), []);
+    console.log("PASS tools graph: resizing a hidden pane preserves its bitmaps and annotations");
+  } catch (err) { await fail("hidden graph resize", err); }
 
   // ---- pass #152: the AGE graph zoom (wheel notch = zoom, tiny delta = pan, badge = reset) ----
   try {
@@ -344,6 +415,19 @@ try {
 
     console.log("PASS tools age zoom: notch zooms the view, tiny delta pans, the reset badge returns identity");
   } catch (err) { await fail("age zoom", err); }
+
+  try {
+    assert.equal(await page.locator("[data-hist-i]").count(), 0, "cleared history stays clear after the debounce");
+    await page.click('.tm-tools-tabs [data-tab="sketch"]');
+    const sketch = page.locator("[data-sketch-host] .excalidraw").first();
+    await sketch.waitFor({ state: "visible", timeout: 40000 });
+    await page.click("[data-tools-close]");
+    await page.evaluate(() => window.tools.openToolsPanel());
+    await sketch.waitFor({ state: "visible", timeout: 40000 });
+    assert.ok(await page.locator('[data-pane="sketch"]').isVisible());
+    await page.click("[data-tools-close]");
+    console.log("PASS tools sketch: reopening directly to the active Sketch tab mounts a live drawing");
+  } catch (err) { await fail("sketch reopen", err); }
 } finally {
   await browser?.close();
   await server.close();

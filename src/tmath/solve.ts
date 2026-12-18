@@ -38,8 +38,8 @@ type Editor = ReturnType<typeof createEditor>;
 const CPP_STD: Record<string, string> = { CPP03: "c++03", CPP11: "c++11", CPP14: "c++14", CPP17: "c++17", CPP20: "c++20" };
 const stdFor = (language: string): string => CPP_STD[String(language ?? "").toUpperCase()] ?? "";
 
-// If browser storage is full/disabled, preserve drafts across in-app navigation.
-// These values live only in this WebView and are keyed by account/contest/problem.
+// Preserve unsaved work across navigation. The recovery keys follow each store:
+// drafts use account/scope/problem, and shared local cases use the problem code.
 const unsavedDrafts = new Map<string, string>();
 const draftVersions = new Map<string, number>();
 const MAX_DRAFT_SOURCE = 262_144;
@@ -64,7 +64,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   let debugRequestId: string | null = null;
   let editorLoading = false, switchingLanguage = false, dirty = false, revision = 0;
   let switchingSource: string | null = null;
-  let stopping = false, submittedHere = 0;
+  let stopping: Promise<boolean> | null = null, submittedHere = 0;
   let detectDone = false, draftTimer: ReturnType<typeof setTimeout> | null = null;
   let problem: ProblemDetail | ContestProblemDetail;
   // limit seeds from the problem payload itself: TL seconds -> ms, ML KB -> MB
@@ -77,6 +77,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     const kb = Number((problem as {memory_limit?: unknown})?.memory_limit);
     return Number.isFinite(kb) && kb > 0 ? Math.max(16, Math.min(4096, Math.round(kb / 1024))) : 256;
   };
+  const caseStorageKey = `cph-tc:${args.code}`;
   let cases: cph.CphCase[] = [];
   let activeCaseId = "";
   let caseTab: "input" | "output" | "options" = "input";
@@ -91,7 +92,6 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   let lastScore: { passed: number; total: number } | null = null;
   let rawMath = read("delcc-math-mode") === "raw";
   const listeners = new AbortController();
-  const drafts = new Map<string, string>();
   const storagePrefix = `delcc-tmath-draft:${encodeURIComponent(args.username)}:${encodeURIComponent(args.draftScope ?? args.contestKey ?? "public")}:${encodeURIComponent(args.code)}:`;
   const langKey = `${storagePrefix}language`;
   const $ = <T extends HTMLElement = HTMLElement>(selector: string) => host.querySelector<T>(selector)!;
@@ -158,7 +158,8 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     if (!sel || !draftsStore) return;
     sel.innerHTML = draftsStore.drafts.map(d => `<option value="${esc(d.id)}"${d.id === draftsStore!.active ? " selected" : ""}>${esc(d.name)}</option>`).join("");
     const count = $("[data-drafts-count]"); if (count) count.textContent = t("drafts.count", { n: String(draftsStore.drafts.length) });
-    const busy = submitting || running;
+    const busy = submitting || running || debugging || debugBusy;
+    sel.disabled = busy;
     const sa = $<HTMLButtonElement>('[data-action="draft-save-as"]'); if (sa) sa.disabled = busy;
     const rn = $<HTMLButtonElement>('[data-action="draft-rename"]'); if (rn) rn.disabled = busy;
     const del = $<HTMLButtonElement>('[data-action="draft-delete"]'); if (del) del.disabled = busy || draftsStore.drafts.length < 2;
@@ -194,11 +195,14 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   };
   const saved = () => {
     if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
-    if (!language || !fallback || !draftsStore) return;
-    const value = source(); drafts.set(language,value);
-    const d = activeDraft(); d.source = value; d.language = language;
+    if (!fallback || !draftsStore) return;
+    // A problem with no allowed languages can still have an editable draft.
+    // Preserve its last language until the user can select a replacement.
+    const value = source();
+    const d = activeDraft(); d.source = value;
+    if (language) d.language = language;
     const ok = persistDraftsStore();
-    try { if (ok) { localStorage.setItem(draftKey(language),value); localStorage.setItem(langKey,language); } } catch { /* the legacy mirror is best-effort */ }
+    try { if (ok && language) { localStorage.setItem(draftKey(language),value); localStorage.setItem(langKey,language); } } catch { /* the legacy mirror is best-effort */ }
     // pass #141 (W8-02): dirty clears only on a CONFIRMED persist — after a failed
     // save the beforeunload path (line ~1012) still re-saves, still sees dirty, and
     // still warns instead of waving the source out of the window.
@@ -223,7 +227,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     // pass #58: the language pill can't take the disabled attribute — a lock class drives
     // the styling and switchLanguage() re-checks the same conditions
     const langMenu = $("[data-language-menu]");
-    if (langMenu) langMenu.classList.toggle("tm-locked", submitting || !language);
+    if (langMenu) langMenu.classList.toggle("tm-locked", submitting || running || debugging || debugBusy || !language);
     const available = !!language && cph.cphSupported(cph.cphLangKey(language)) && !!cph.toolchainFor(cph.cphLangKey(language));
     host.querySelectorAll<HTMLButtonElement>("[data-run]").forEach(b => b.disabled = running || debugging || debugBusy || !available || !canRunHere());
     const compileBtn = host.querySelector<HTMLButtonElement>('[data-action="compile"]');
@@ -235,7 +239,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     // debugBusy used to disable it, so an infinite Continue could not be interrupted
     // until the 30 s engine timeout expired. The Rust side unwinds the wait on the
     // Stop interrupt (#144's INTERRUPT flag) and the step errors honestly.
-    if (stopBtn) stopBtn.disabled = debugRequestId ? stopInFlight : (!running || stopping);
+    if (stopBtn) stopBtn.disabled = debugRequestId ? stopInFlight : (!running || !!stopping);
     host.dataset.debugShortcuts = debugRequestId && !debugExited ? "true" : "false";
     // pass #106: the debug panel's own buttons follow the session state
     host.querySelectorAll<HTMLButtonElement>("[data-debug-step]").forEach(b => b.disabled = !debugging || debugBusy || debugExited);
@@ -246,6 +250,9 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     const editorPresent = !!editor && !$("[data-monaco]").hidden;
     (["editor-undo","editor-redo","editor-find"] as const).forEach(a => { const b = host.querySelector<HTMLButtonElement>(`[data-action="${a}"]`); if (b) b.disabled = !editorPresent; });
     host.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLTextAreaElement>("[data-cases] input,[data-cases] textarea,[data-cases] button,[data-add-case],[data-remove-case],[data-import-samples],[data-action=export-cases],[data-action=import-cases]").forEach(b => b.disabled = running);
+    // A general busy-state refresh must not opt an unscored case into scoring.
+    const expected = host.querySelector<HTMLTextAreaElement>("[data-expected]");
+    if (expected) expected.disabled = running || !host.querySelector<HTMLInputElement>("[data-score]")?.checked;
     $("[data-add-case]").toggleAttribute("disabled", running || cases.length >= MAX_CASES);
     const removeCase = host.querySelector<HTMLButtonElement>("[data-remove-case]");
     if (removeCase) removeCase.toggleAttribute("disabled", running || !cases.length);
@@ -266,9 +273,30 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     }
   }
 
+  function loadCasePool(): cph.CphCase[] {
+    const recovery = unsavedDrafts.get(caseStorageKey);
+    return recovery === undefined ? cph.loadCases(args.code) : cph.sanitizeCases(JSON.parse(recovery));
+  }
+
+  function saveCasePool(): boolean {
+    if (disposed || !ownsSession()) return false;
+    const ok = cph.saveCases(args.code, cases);
+    keepUnsaved(caseStorageKey, ok ? null : JSON.stringify(cases));
+    $("[data-case-recovery]").hidden = ok;
+    return ok;
+  }
+
+  function exportCurrentCases(): string {
+    if (!unsavedDrafts.has(caseStorageKey)) return cph.exportCasePool(args.code);
+    // The durable pool can be stale or unreadable. Keep the shared v1 envelope
+    // and export the same portable fields from the current editor instead.
+    const pool = JSON.parse(cph.exportCasePool(args.code));
+    pool.cases = cases.map(c => ({input:c.input, expected:c.expected ?? null}));
+    return JSON.stringify(pool);
+  }
+
   function persistCases(): void {
-    // Same store/schema as baseplate and WIP: samples are visible there too.
-    cph.saveCases(args.code,cases); revision++;
+    saveCasePool(); revision++;
     const summary = $("[data-solve-status]");
     if (summary && !summary.hidden) note(t("cph.stale"));
   }
@@ -304,7 +332,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       host.querySelectorAll<HTMLButtonElement>("[data-case-tab]").forEach(x => x.setAttribute("aria-selected",String(x.dataset.caseTab === caseTab)));
       host.querySelectorAll<HTMLElement>("[data-case-pane]").forEach(p => { p.hidden = p.dataset.casePane !== caseTab; });
     });
-    if (!cases.length) return;
+    if (!cases.length) { controls(); return; }
     const c = cases.find(c=>c.id===activeCaseId)!;
     $("[data-input]").oninput = e => { c.input = (e.currentTarget as HTMLTextAreaElement).value; persistCases(); };
     $("[data-expected]").oninput = e => { c.expected = (e.currentTarget as HTMLTextAreaElement).value; persistCases(); };
@@ -364,32 +392,48 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   }
 
   async function compileSource(): Promise<void> {
-    if (running || disposed || switchingLanguage) return;
+    if (running || debugging || debugBusy || disposed || !ownsSession() || switchingLanguage) return;
     if (!source().trim()) { note(t("problem.emptySource"), "error"); return; }
     const lang = cph.cphLangKey(language);
     if (!cph.cphSupported(lang) || !cph.toolchainFor(lang)) { note(t("problem.runUnavailable"), "error"); return; }
     // pass #55: no busy write here — the Output tab carries the running state (run dot)
     // and a "running locally" box flashing over long jobs is exactly the leftover He flagged
-    running = true; stopping = false; controls();
+    const startRevision = revision;
+    running = true; controls();
+    paintSandboxTag();
     showOutput();
     const out = $("[data-manual-stdout]"); out.innerHTML = `<span class="tm-run-dot"></span>${esc(t("cph.busy"))}`;
     try {
       const r = await cph.compileOnly(lang, source(), stdFor(language));
-      if (disposed) return;
+      if (disposed || !ownsSession()) return;
       $("[data-compile]").textContent = r.compile_log;
       out.textContent = [r.compile_log.trim(), r.cancelled ? t("cph.cancelled") : [exitLine(r.exit_code), `${r.time_ms} ms`].filter(Boolean).join(" · ")].filter(Boolean).join("\n\n");
       // pass #58: the Output tab already carries exit/time — the status line stays empty on success
-      note(r.cancelled ? t("cph.cancelled") : "");
+      note(r.cancelled ? t("cph.cancelled") : startRevision !== revision ? t("cph.stale") : "");
     } catch(e) {
-      if (!disposed) { const m = e instanceof Error ? e.message : String(e); logError(`cph compile: ${m}`); note(`${t("cph.failed")} · ${m}`, "error"); out.textContent = m; }
+      if (!disposed && ownsSession()) { const m = e instanceof Error ? e.message : String(e); logError(`cph compile: ${m}`); note(`${t("cph.failed")} · ${m}`, "error"); out.textContent = m; }
     }
-    finally { running = false; stopping = false; if (!disposed) controls(); }
+    finally { await finishLocal(); }
   }
 
   async function stopLocal(): Promise<void> {
-    if (!running || stopping || disposed) return;
-    stopping = true; controls();
-    try { await cph.stopRun(); } catch { /* the running job's own promise settles the UI */ }
+    if (!running || stopping || disposed || !ownsSession()) return;
+    const request = cph.stopRun().catch(() => false);
+    stopping = request; controls();
+    // The bridge returns false when a run is still preparing or IPC failed.
+    // Keep Stop available for a retry in that case.
+    if (!await request && stopping === request) {
+      stopping = null;
+      controls();
+    }
+  }
+
+  async function finishLocal(): Promise<void> {
+    // Stop is global on the native side. Do not admit another job in this pane
+    // while cancellation of the preceding one is still crossing the bridge.
+    if (stopping) await stopping;
+    running = false; stopping = null;
+    controls();
   }
 
   // ---------- pass #172 (He's call): the sandbox posture telemetry ----------
@@ -424,7 +468,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       editor?.debugLine(null);
       // pass #164 (W11-L06): the output watcher killed the tree on the 32 MiB cap —
       // an exit_code of None here used to paint as "code 0" (overflow = success).
-      status.textContent = snap.overflow ? t("debug.overflowed") : t("debug.exited", { n: snap.exit_code ?? 0 });
+      status.textContent = snap.overflow ? t("debug.overflowed") : t("debug.exited", { n: snap.exit_code ?? "—" });
     } else {
       status.textContent = `${t("debug.line", { n: snap.line ?? 0 })}${snap.function ? ` · ${snap.function}` : ""}`;
       editor?.debugLine(snap.line);
@@ -449,7 +493,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   }
 
   async function startDebug(): Promise<void> {
-    if (running || debugging || debugBusy || submitting || disposed || !ownsSession() || switchingLanguage) return;
+    if (running || debugging || debugBusy || submitting || disposed || !ownsSession() || switchingLanguage || !canRunHere()) return;
     const lang = cph.cphLangKey(language);
     // pass #124: the lane list lives Rust-side — cpp/rust/go/pascal (gdb) and python
     // (pdb) run; java/javascript return an honest queued error from the shell, which
@@ -567,7 +611,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
 
   // official iE: submit goes through a confirm dialog (Radix Dialog; Esc / outside click = back)
   function confirmSubmit(): void {
-    if (submitting || disposed || switchingLanguage || !language) return;
+    if (submitting || debugging || debugBusy || disposed || !ownsSession() || switchingLanguage || !language) return;
     if (host.querySelector("dialog[data-confirm-submit]")) return;
     // pass #99 (1.1.0 parity): file-I/O problems require the source to reference the
     // judge's input/output file names before submit — official blocks the submit; so
@@ -592,7 +636,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   }
 
   async function run(mode: "all" | "case" | "stdin"): Promise<void> {
-    if (running || debugging || debugBusy || disposed || switchingLanguage || !canRunHere()) return;
+    if (running || debugging || debugBusy || disposed || !ownsSession() || switchingLanguage || !canRunHere()) return;
     // The existing native runner returns RAN (unscored) for blank expected output.
     const manual = mode === "stdin";
     const active = cases.find(c => c.id === activeCaseId);
@@ -607,7 +651,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     const limit = problemTlMs(); // panel fields are gone (audit #32) — problem payload is the base
     const memLimit = problemMemMb();
     const startRevision = revision;
-    running = true; stopping = false; controls(); // pass #55: busy lives in the Output tab, not a flashing status box
+    running = true; controls(); paintSandboxTag(); // pass #55: busy lives in the Output tab, not a flashing status box
     // single-run modes (stdin / current TC) own the console; Run-all never clots it
     const single = manual || mode === "case";
     if (single) { showOutput(); $("[data-manual-stdout]").innerHTML = `<span class="tm-run-dot"></span>${esc(t("cph.busy"))}`; }
@@ -615,8 +659,8 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     runMarks.clear(); lastResults.clear(); lastScore = null;
     try {
       const result = await cph.runAll(lang,source(),selected.map(c=>({...c})),limit,memLimit,stdFor(language));
+      if (disposed || !ownsSession()) return;
       paintSandboxTag(result.sandboxed);
-      if (disposed) return;
       $("[data-compile]").textContent = result.compile_log;
       const scored = selected.filter(c => typeof c.expected === "string" && c.expected.trim().length > 0);
       const passed = result.results.filter(r=>r.verdict === "AC").length;
@@ -646,12 +690,12 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       }
       paintCases();
       if (disposed) return;
-    } catch(e) { if (!disposed) { const m = e instanceof Error ? e.message : String(e); logError(`cph run: ${m}`); note(`${t("cph.failed")} · ${m}`, "error"); if (single) $("[data-manual-stdout]").textContent = m; } }
-    finally { running = false; stopping = false; if (!disposed) controls(); }
+    } catch(e) { if (!disposed && ownsSession()) { const m = e instanceof Error ? e.message : String(e); logError(`cph run: ${m}`); note(`${t("cph.failed")} · ${m}`, "error"); if (single) $("[data-manual-stdout]").textContent = m; } }
+    finally { await finishLocal(); }
   }
 
   async function submit(): Promise<void> {
-    if (submitting || disposed || switchingLanguage || !language) return;
+    if (submitting || debugging || debugBusy || disposed || !ownsSession() || switchingLanguage || !language) return;
     const code = source();
     if (!code.trim()) { note(t("problem.emptySource"), "error"); return; }
     if (("can_submit" in problem && !problem.can_submit) || ("statement_hidden" in problem && problem.statement_hidden)) return;
@@ -663,7 +707,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
         : args.contestKey
           ? await api.submitContest(token(),args.contestKey,args.code,language,code,args.participationId)
           : await api.submitPublic(token(),args.code,language,code);
-      if (disposed) return;
+      if (disposed || !ownsSession()) return;
       if (!Number.isSafeInteger(result.submission_id) || result.submission_id <= 0) throw new Error(t("errors.invalid"));
       submittedHere++; // official decrements the counter on an accepted submission
       // pass #92: remember the language for the next problem's default (the user's own
@@ -672,7 +716,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       // pass #58 (He: Official jumps to the Submissions tab upon submit) — no local
       // verdict box, no watch loop; the Submissions view is the judging surface
       args.onSubmissions();
-    } catch(e) { if (!disposed) { const el = $("[data-solve-status]"); el.hidden = false; el.classList.add("tm-error"); el.innerHTML = errorBox(e); } }
+    } catch(e) { if (!disposed && ownsSession()) { const el = $("[data-solve-status]"); el.hidden = false; el.classList.add("tm-error"); el.innerHTML = errorBox(e); } }
     finally { submitting = false; if (!disposed) controls(); }
   }
 
@@ -681,7 +725,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     editorLoading = true;
     try {
       const { createEditor } = await import("./editor");
-      if (disposed) return;
+      if (disposed || !ownsSession()) return;
       const value = fallback!.value;
       $("[data-monaco]").hidden = false;
       const created = createEditor($("[data-monaco]"),value,language,args.preferences,changed);
@@ -689,12 +733,12 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       editor = created;
       fallback!.hidden = true; $("[data-editor-message]").replaceChildren();
     } catch {
-      if (!disposed) {
+      if (!disposed && ownsSession()) {
         $("[data-monaco]").hidden = true; fallback!.hidden = false;
         $("[data-editor-message]").innerHTML = `<p class="tm-muted">${text("problem.editorFallback")}</p>${button("problem.retryEditor","retry-editor")}`;
         $<HTMLButtonElement>('[data-action="retry-editor"]').onclick = () => void mountEditor();
       }
-    } finally { editorLoading = false; }
+    } finally { editorLoading = false; controls(); }
   }
 
   // pass #59 fix (He): the split mirrors Official — SIDE BY SIDE when wide, top/bottom
@@ -783,7 +827,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       problem = args.loadDetail
         ? await args.loadDetail()
         : args.contestKey ? await api.contestProblem(token(),args.contestKey,args.code,true) : await api.problem(token(),args.code,true);
-      if (disposed) return;
+      if (disposed || !ownsSession()) return;
       const allowed = Array.isArray(problem.allowed_languages) ? problem.allowed_languages.filter((l): l is string=>typeof l === "string" && !!l) : [];
       const { existed } = loadDraftsStore();
       const ad0 = activeDraft();
@@ -806,10 +850,11 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       const lastLocal = read("delcc-tmath-last-lang");
       if (!storedLang && !defaultApplied && allowed.includes(lastLocal) && language !== lastLocal) language = lastLocal;
       if (!storedLang && !defaultApplied && !allowed.includes(lastLocal) && language && args.username) {
-        const initial = language;
+        const initial = language, initialRevision = revision, initialDraftVersion = draftVersion;
         void api.submissions(auth.accessToken()!, { page: 1, page_size: 1, scope: "public_practice", user: args.username }).then(rows => {
           const latest = Array.isArray(rows) ? String(rows[0]?.language ?? "") : "";
-          if (!disposed && initial === language && allowed.includes(latest) && latest !== language) switchLanguage(latest);
+          if (!disposed && ownsSession() && initial === language && initialRevision === revision &&
+              initialDraftVersion === draftVersion && allowed.includes(latest) && latest !== language) switchLanguage(latest);
         }).catch(() => { /* no history — the first allowed language stands */ });
       }
       const hidden = "statement_hidden" in problem && problem.statement_hidden;
@@ -904,7 +949,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       // extracted from the old native-select onchange. Commit rules unchanged: only after
       // BOTH Monaco operations succeed; a failed switch recovers through the editor fallback.
       const switchLanguage = (next: string): void => {
-        if (disposed || switchingLanguage || submitting || !next || next === language) return;
+        if (disposed || !ownsSession() || switchingLanguage || submitting || running || debugging || debugBusy || !next || next === language) return;
         if (!allowed.includes(next)) return;
         // pass #103: draft-centric — the SOURCE STAYS (it is the open draft's one
         // document); the language switch re-keys the draft, matching the official
@@ -912,7 +957,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
         const previousLanguage = language, previousSource = source();
         saved(); switchingSource = previousSource; switchingLanguage = true;
         try {
-          editor?.setLanguage(next,previousSource);
+          editor?.setLanguage(next);
           if (disposed) return;
           language = next; fallback!.value = previousSource;
         } catch {
@@ -939,34 +984,37 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       // pass #103: the multi-draft bar — selector + count + save-as / rename / delete.
       // Switching waits for the outgoing draft's save (official rule), loads the target
       // into the editor, and the busy states disable the whole bar via controls().
-      const loadDraftIntoEditor = (target: Draft): void => {
+      const loadDraftIntoEditor = (target: Draft, removeId?: string): void => {
+        // Keep the outgoing draft active through synchronous Monaco callbacks.
+        // A reentrant disposal saves its source and must never overwrite target.
         const next = allowed.includes(target.language) ? target.language : allowed[0] ?? "";
         const previousSource = source();
         switchingSource = previousSource; switchingLanguage = true;
         try {
           editor?.setLanguage(next, target.source);
           if (disposed) return;
-          language = next; fallback!.value = target.source;
         } catch {
           if (disposed) return;
           editor?.dispose(); editor = null;
-          fallback!.value = target.source; fallback!.hidden = false;
+          fallback!.hidden = false;
           $("[data-monaco]").hidden = true;
           $("[data-editor-message]").innerHTML = `<p class="tm-muted">${text("problem.editorFallback")}</p>${button("problem.retryEditor","retry-editor")}`;
           $<HTMLButtonElement>('[data-action="retry-editor"]').onclick = () => void mountEditor();
         } finally { switchingLanguage = false; switchingSource = null; }
-        if (disposed) return;
+        if (disposed || !draftsStore) return;
+        language = next; fallback!.value = target.source;
+        if (removeId) draftsStore.drafts = draftsStore.drafts.filter(d => d.id !== removeId);
+        draftsStore.active = target.id;
         revision++; saved(); controls(); paintLangMenu();
+        if (lastResults.size || lastScore || $("[data-manual-stdout]")?.textContent) note(t("cph.stale"));
       };
       const switchDraft = (id: string): void => {
-        if (disposed || switchingLanguage || submitting || !draftsStore) return;
+        if (disposed || !ownsSession() || switchingLanguage || submitting || running || debugging || debugBusy || !draftsStore) return;
         if (id === draftsStore.active) return;
         const target = draftsStore.drafts.find(d => d.id === id);
         if (!target) return;
         saved(); // official rule: the outgoing draft's save lands BEFORE the switch
-        draftsStore.active = id; persistDraftsStore();
         loadDraftIntoEditor(target);
-        paintDrafts();
       };
       const saveAsDraft = (): void => {
         if (disposed || !draftsStore) return;
@@ -1001,11 +1049,9 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
         const d = activeDraft();
         const dlg = draftDialog(`<h2>${text("drafts.delete")}</h2><p>${text("drafts.deleteConfirm", { name: d.name })}</p><div class="tm-confirm-actions"><button type="button" class="tm-button" data-d-back>${text("common.back")}</button><button type="button" class="tm-button destructive" data-d-ok>${text("drafts.delete")}</button></div>`);
         dlg.querySelector<HTMLButtonElement>('[data-d-ok]')!.onclick = () => {
-          draftsStore!.drafts = draftsStore!.drafts.filter(x => x.id !== d.id);
-          draftsStore!.active = draftsStore!.drafts[0]!.id;
-          persistDraftsStore();
-          loadDraftIntoEditor(activeDraft());
-          paintDrafts();
+          if (disposed || !ownsSession() || !draftsStore || activeDraft() !== d) return;
+          const survivor = draftsStore.drafts.find(x => x.id !== d.id);
+          if (survivor) loadDraftIntoEditor(survivor, d.id);
           dlg.close();
         };
         dlg.showModal();
@@ -1018,12 +1064,15 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       if (dirty) { const status = $("[data-draft]"); if (status) { status.textContent = t("problem.unsaved"); status.className = "tm-error"; } }
       // Persisted local data is untrusted. Cap work and normalize IDs before rendering.
       const ids = new Set<string>();
-      cases = cph.loadCases(args.code).filter(c => c && typeof c.input === "string" && c.input.length <= MAX_CASE_TEXT && (c.expected == null || (typeof c.expected === "string" && c.expected.length <= MAX_CASE_TEXT))).slice(0,MAX_CASES).map(c => {
+      cases = loadCasePool().filter(c => c && typeof c.input === "string" && c.input.length <= MAX_CASE_TEXT && (c.expected == null || (typeof c.expected === "string" && c.expected.length <= MAX_CASE_TEXT))).slice(0,MAX_CASES).map(c => {
         const id = typeof c.id === "string" && c.id && !ids.has(c.id) ? c.id : cph.newCase().id; ids.add(id);
         return {id,input:c.input,expected:c.expected ?? null,enabled:c.enabled !== false,
           ...(typeof c.timeLimitMs === "number" && Number.isFinite(c.timeLimitMs) ? {timeLimitMs:Math.max(100,Math.min(10_000,c.timeLimitMs))} : {}),
           ...(typeof c.memoryLimitMb === "number" && Number.isFinite(c.memoryLimitMb) ? {memoryLimitMb:Math.max(16,Math.min(4096,c.memoryLimitMb))} : {})};
       });
+      $("[data-cases]").insertAdjacentHTML("beforebegin", `<div data-case-recovery class="tm-error" role="status" hidden>${text("cph.casesUnsaved")} ${button("problem.retrySave", "retry-cases")}</div>`);
+      $("[data-case-recovery]").hidden = !unsavedDrafts.has(caseStorageKey);
+      $('[data-action="retry-cases"]').onclick = () => { saveCasePool(); };
       paintCases();
       $<HTMLButtonElement>("[data-import-samples]").onclick = addSamples;
       // case-pool round-trip (lane 2 backend by Claude pass #10; UI by Nyx): export writes the
@@ -1031,7 +1080,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       // (local on() helper: wire() is declared further down in this block — TDZ, not reusable here)
       const onPool = (sel: string, fn: () => void) => { const b = host.querySelector<HTMLButtonElement>(sel); if (b) b.onclick = fn; };
       onPool('[data-action="export-cases"]', () => {
-        const blob = new Blob([cph.exportCasePool(args.code)], { type: "application/json" });
+        const blob = new Blob([exportCurrentCases()], { type: "application/json" });
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
         a.download = `delcc-cases-${args.code}.json`;
@@ -1039,28 +1088,38 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
         setTimeout(() => URL.revokeObjectURL(a.href), 4_000);
       });
       onPool('[data-action="import-cases"]', () => $("[data-pool-file]").click());
-      $<HTMLInputElement>("[data-pool-file]").onchange = async e => {
-        const f = (e.currentTarget as HTMLInputElement).files?.[0];
-        if (!f || disposed) return;
+      const importCases = async (e: Event): Promise<void> => {
+        // currentTarget is only valid during dispatch. Capture and reset the
+        // input now so the same file can be selected after any outcome.
+        const input = e.currentTarget as HTMLInputElement;
+        const f = input.files?.[0];
+        input.value = "";
+        if (!f || disposed || !ownsSession() || running) return;
         // pass #144 (wave-8 W8-L12): preflight the FILE before reading it — the pool
         // caps at 40 cases x 100k chars, so anything past ~16 MB cannot produce a
         // single accepted case and would only spike memory being parsed.
         if (f.size > 16 * 1024 * 1024) {
           note(t("cph.importFailed"), "error");
-          (e.currentTarget as HTMLInputElement).value = "";
           return;
         }
         try {
-          const r = cph.importCasePool(args.code, await f.text());
+          const content = await f.text();
+          if (disposed || !ownsSession()) return;
+          if (running) { note(t("errors.conflict"), "error"); return; }
+          // Import appends to durable storage. Never replace pending edits with
+          // a merge based on an older copy of the pool.
+          if (unsavedDrafts.has(caseStorageKey) && !saveCasePool()) return;
+          const r = cph.importCasePool(args.code, content);
           cases = cph.loadCases(args.code);
-          runMarks.clear();
+          revision++;
+          runMarks.clear(); lastResults.clear(); lastScore = null;
           paintCases();
           note(t("cph.importResult", { added: r.added, skipped: r.skipped }));
         } catch {
-          note(t("cph.importFailed"), "error");
+          if (!disposed && ownsSession()) note(t("cph.importFailed"), "error");
         }
-        (e.currentTarget as HTMLInputElement).value = "";
       };
+      $<HTMLInputElement>("[data-pool-file]").onchange = importCases;
       $<HTMLButtonElement>("[data-add-case]").onclick = () => {
         if (cases.length >= MAX_CASES) return;
         const added = { ...cph.newCase(), expected: null, enabled: true };
@@ -1144,9 +1203,9 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       const debugStopBtn = host.querySelector<HTMLButtonElement>('[data-action="debug-stop"]');
       if (debugStopBtn) debugStopBtn.onclick = () => void stopDebug();
       splitter(); monoGrip(); void mountEditor();
-      void cph.detectOnce().catch(()=>[]).then(()=>{ if (!disposed) { detectDone = true; controls(); } });
+      void cph.detectOnce().catch(()=>[]).then(()=>{ if (!disposed && ownsSession()) { detectDone = true; controls(); } });
     } catch(e) {
-      if (!disposed) { host.innerHTML = errorBox(e) + button("common.retry","retry"); $<HTMLButtonElement>('[data-action="retry"]').onclick = () => void load(); }
+      if (!disposed && ownsSession()) { host.innerHTML = errorBox(e) + button("common.retry","retry"); $<HTMLButtonElement>('[data-action="retry"]').onclick = () => void load(); }
     }
   }
 
@@ -1161,7 +1220,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     // F2 (the Gemini audit): a run in flight must be cancelled on disposal — the
     // JobGuard otherwise holds the slot for the full run timeout and every future
     // run/compile/debug errors with "a local run is already in progress".
-    if (running) void cph.stopRun();
+    if (running && !stopping) void cph.stopRun().catch(() => {});
     // Existing HTTP and bounded native CPH bridges have no cancellation command.
     // Late continuations must not touch a replacement view.
   };

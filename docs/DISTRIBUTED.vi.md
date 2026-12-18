@@ -22,14 +22,20 @@ node scripts/delcc-worker.mjs job.json --out results-operator.json
 ~~~
 
 Toolchain repo cần Node 22 LTS ≥ 22.13.0 hoặc Node ≥ 24.0.0. Job cpp dùng g++ từ PATH (đổi bằng CXX); job
-python dùng python (đổi bằng PYTHON). Commit kết quả vào branch job và mở PR
-results: <job name> — <handle>. Timings là số máy báo, chỉ dùng so tương đối giữa
-máy. Bản ghi gửi đi là file người dùng chủ động commit, không tự upload.
+python dùng python (đổi bằng PYTHON). Kiểm tra file kết quả trước khi commit vào
+branch job và mở PR `results: <job name> — <handle>`. Báo cáo gồm kết quả, thời gian,
+chuỗi toolchain và phần trích output chương trình hoặc thông báo của compiler.
+Các trường đó có thể chứa đường dẫn cục bộ hoặc dữ liệu do job in ra. Chỉ nên dùng
+thời gian đo để so sánh tương đối giữa các máy.
 
 Đường dẫn tương đối của file job, giá trị `source` và `--out` được tính từ
 thư mục gọi lệnh worker. Nếu job nằm trong thư mục con, đường dẫn source phải
 tính từ thư mục gọi lệnh hoặc dùng đường dẫn tuyệt đối. Compiler và chương trình
 bài giải chạy với thư mục làm việc là thư mục tạm riêng của worker.
+
+Bỏ `expected` để chạy case mà không chấm đáp án. Lần chạy thành công có nhãn
+`RAN` và được đếm riêng với đáp án đúng. Lỗi biên dịch hoặc lỗi khi chạy vẫn
+trả mã thoát khác 0, kể cả với job không chấm đáp án.
 
 ## Các giới hạn thật
 

@@ -96,7 +96,7 @@
    axes; with a user-set height the bodies flex-fill and the AGE iframe grows with them. */
 .tm-tools-resize-corner { position: absolute; left: 0; top: 0; width: 16px; height: 16px; cursor: nwse-resize; z-index: 6; }
 .tm-tools-panel[data-user-height] .tm-tools-body { max-height: none; flex: 1 1 0; min-height: 0; }
-.tm-tools-panel[data-user-height] .tm-tools-body[data-pane="graph"] { display: flex; flex-direction: column; gap: 10px; }
+.tm-tools-panel[data-user-height]:not(.minimized) .tm-tools-body[data-pane="graph"]:not([hidden]) { display: flex; flex-direction: column; gap: 10px; }
 .tm-tools-panel[data-user-height] .tm-graph-box { flex: 1 1 0; height: auto; min-height: 240px; }
 .tm-tools-panel[data-user-height].maximized .tm-graph-box { height: auto; }
 

@@ -100,10 +100,35 @@ export const WINDOW_ICON_KEY = "delcc-window-icon";
 export const FOOTER_NOTE_KEY = "delcc-footer-note";
 const IDENTITY_TITLE_MAX = 120;
 const IDENTITY_FILE_MAX = 512 * 1024;
+type IdentityIcon = { width: number; height: number; rgba: string };
+type IdentityResult = "applied" | "native" | "storage";
+type WindowIconResult = IdentityResult | "tooBig" | "badIcon" | "superseded";
+
+let identityQueue = Promise.resolve();
+let iconSelection = 0;
+let identityRevision = 0;
+
+// Keep native effects in order across settings remounts. Picked files are read
+// outside this queue so reset does not wait for an obsolete upload.
+function queueIdentity<T>(apply: () => Promise<T>): Promise<T> {
+  const next = identityQueue.then(apply);
+  identityQueue = next.then(() => undefined, () => undefined);
+  return next;
+}
+
+async function applyWindowIdentity(title: string | null, icon: IdentityIcon | null, resetIcon = false): Promise<"applied" | "native"> {
+  try {
+    const { applyIdentity: invokeIdentity } = await import("../lib/transport");
+    await invokeIdentity(title, icon, resetIcon);
+    return "applied";
+  } catch {
+    return "native";
+  }
+}
 
 // Any browser-decodable image (png/ico/jpeg/webp) → RGBA the Rust command accepts.
 // Downscaled to ≤ 256 px on the long edge. Returns null when the browser can't decode it.
-export async function iconToRgba(url: string): Promise<{ width: number; height: number; rgba: string } | null> {
+export async function iconToRgba(url: string): Promise<IdentityIcon | null> {
   try {
     const img = new Image();
     img.src = url;
@@ -135,45 +160,57 @@ const cleanTitle = (raw: string): string =>
 // Applies the persisted identity (boot) — a no-op when nothing was customized. An
 // unparseable stored icon is dropped back to the bundle icon instead of erroring.
 export async function applyIdentity(): Promise<void> {
-  try {
-    const title = cleanTitle(read(WINDOW_TITLE_KEY));
-    const iconUrl = read(WINDOW_ICON_KEY);
-    if (!title && !iconUrl) return;
+  const revision = identityRevision;
+  const title = cleanTitle(read(WINDOW_TITLE_KEY));
+  const iconUrl = read(WINDOW_ICON_KEY);
+  if (!title && !iconUrl) return;
+  await queueIdentity(async () => {
+    if (revision !== identityRevision) return;
     const icon = iconUrl.startsWith("data:image/") ? await iconToRgba(iconUrl) : null;
-    const { applyIdentity: invokeIdentity } = await import("../lib/transport");
-    await invokeIdentity(title, icon, !icon);
-  } catch { /* plain-browser dev or a rejected payload — the default identity stays */ }
+    if (revision !== identityRevision) return;
+    await applyWindowIdentity(title, icon, !icon);
+  });
+}
+
+export async function setWindowTitle(raw: string): Promise<IdentityResult> {
+  const title = cleanTitle(raw);
+  if (!write(WINDOW_TITLE_KEY, title)) return "storage";
+  // The queued title write follows boot restoration without cancelling its icon.
+  return queueIdentity(() => applyWindowIdentity(title, null));
 }
 
 // Settings picker: validate a picked file's size, encode, persist, apply live.
-export async function setWindowIcon(file: File): Promise<"applied" | "tooBig" | "badIcon" | "storage"> {
+export async function setWindowIcon(file: File): Promise<WindowIconResult> {
+  const selection = ++iconSelection;
   if (file.size > IDENTITY_FILE_MAX) return "tooBig";
-  const url: string = await new Promise((resolve) => {
-    const fr = new FileReader();
-    fr.onload = () => resolve(String(fr.result));
-    fr.onerror = () => resolve("");
-    fr.readAsDataURL(file);
-  });
+  const url = await new Promise<string>(resolve => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+    reader.onerror = reader.onabort = () => resolve("");
+    reader.readAsDataURL(file);
+  }).catch(() => "");
+  if (selection !== iconSelection) return "superseded";
   if (!url.startsWith("data:image/")) return "badIcon";
   const rgba = await iconToRgba(url);
+  if (selection !== iconSelection) return "superseded";
   if (!rgba) return "badIcon";
-  // pass #141 (W8-02): write() reports — a failed persist used to fall through to
-  // "applied" (the dead catch below never ran), claiming an icon that died at restart.
-  if (!write(WINDOW_ICON_KEY, url)) return "storage"; // quota — the honest status line says so
-  const { applyIdentity: invokeIdentity } = await import("../lib/transport");
-  await invokeIdentity(null, rgba, false);
-  return "applied";
+  return queueIdentity<WindowIconResult>(async () => {
+    if (selection !== iconSelection) return "superseded";
+    if (!write(WINDOW_ICON_KEY, url)) return "storage";
+    ++identityRevision;
+    return applyWindowIdentity(null, rgba);
+  });
 }
 
-export function resetWindowIdentity(): void {
-  write(WINDOW_TITLE_KEY, "");
-  write(WINDOW_ICON_KEY, "");
-  void (async () => {
-    try {
-      const { applyIdentity: invokeIdentity } = await import("../lib/transport");
-      await invokeIdentity("", null, true);
-    } catch { /* plain-browser dev */ }
-  })();
+export async function resetWindowIdentity(): Promise<IdentityResult> {
+  ++iconSelection;
+  ++identityRevision;
+  let storageFailed = false;
+  for (const key of [WINDOW_TITLE_KEY, WINDOW_ICON_KEY]) {
+    try { localStorage.removeItem(key); } catch { storageFailed = true; }
+  }
+  const applied = await queueIdentity(() => applyWindowIdentity("", null, true));
+  return storageFailed ? "storage" : applied;
 }
 export function savePreferences(p: Preferences): void {
   write("delcc-tmath-preferences", JSON.stringify(p));

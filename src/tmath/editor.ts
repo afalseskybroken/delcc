@@ -59,11 +59,13 @@ export function createEditor(host: HTMLElement, value: string, language: string,
       const command = action === "findReplace" ? "editor.action.startFindReplaceAction" : action;
       editor.trigger("tm-editor-toolbar",command,null);
     },
-    setLanguage: (key: string, source: string) => {
+    // Switching syntax on this draft keeps the cursor and undo history. Loading
+    // another draft replaces its document, even if both drafts have equal text.
+    setLanguage: (key: string, source?: string) => {
       if (disposed) throw new Error("Editor is disposed");
       monaco.editor.setModelLanguage(model, monacoLang(key));
       if (disposed) throw new Error("Editor was disposed during language change");
-      model.setValue(source);
+      if (source !== undefined) model.setValue(source);
     },
     dispose: () => {
       if (disposed) return;

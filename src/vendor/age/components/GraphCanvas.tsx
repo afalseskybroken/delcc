@@ -200,14 +200,14 @@ export function GraphCanvas({
     const width = pixelRatio * rect.width;
     const height = pixelRatio * rect.height;
 
-    const annotations = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const annotations = canvas.width && canvas.height ? ctx.getImageData(0, 0, canvas.width, canvas.height) : null;
 
     canvas.width = width;
     canvas.height = height;
 
     ctx.scale(pixelRatio, pixelRatio);
 
-    ctx.putImageData(annotations, 0, 0);
+    if (annotations) ctx.putImageData(annotations, 0, 0);
   };
 
   const resizeCanvasIndicator = (): void => {
@@ -238,20 +238,16 @@ export function GraphCanvas({
   };
 
   const resizeCanvas = (): void => {
+    // A hidden pane has no layout box. Retain all three bitmaps and node
+    // positions until the observer measures the pane after it becomes visible.
+    const rect = refMain.current?.getBoundingClientRect();
+    if (!rect?.width || !rect.height) return;
     resizeCanvasMain();
     resizeCanvasOverall();
     resizeCanvasIndicator();
   };
 
   useEffect(() => {
-    let font = new FontFace(
-      "JB",
-      "url(/age/JetBrainsMono-Bold.ttf)",
-    );
-
-    font.load();
-    document.fonts.add(font);
-
     let canvasMain = refMain.current;
     let canvasAnnotation = refAnnotation.current;
     let canvasIndicator = refIndicator.current;
@@ -282,6 +278,9 @@ export function GraphCanvas({
       return;
     }
 
+    const font = new FontFace("JB", "url(/age/JetBrainsMono-Bold.ttf)");
+    document.fonts.add(font);
+    void font.load().catch(() => document.fonts.delete(font));
     resizeCanvas();
 
     // pass #142 (wave-8 W8-11): the animation loop's cancellation rides the effect
@@ -299,8 +298,12 @@ export function GraphCanvas({
     oversampleCanvas(canvasAnnotation, ctxAnnotation, OVERSAMPLE_FACTOR);
     oversampleCanvas(canvasIndicator, ctxIndicator, OVERSAMPLE_FACTOR);
 
+    const observer = new ResizeObserver(resizeCanvas);
+    observer.observe(canvasMain);
     window.addEventListener("resize", resizeCanvas);
     return () => {
+      observer.disconnect();
+      document.fonts.delete(font);
       window.removeEventListener("resize", resizeCanvas);
       stopAnimation();
     };
@@ -319,9 +322,7 @@ export function GraphCanvas({
   }, [settings]);
 
   useEffect(() => {
-    resizeCanvasMain();
-    resizeCanvasOverall();
-    resizeCanvasIndicator();
+    resizeCanvas();
   }, [settings.expandedCanvas]);
 
   const loseInputFocus = () => {

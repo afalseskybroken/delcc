@@ -34,7 +34,8 @@ export interface HomeworkContext {
   navigate: HomeworkNav;
   returnToContest: () => void;
   mountSolve: HomeworkMountSolve;
-  detailHtml: (submission: any) => string;
+  detailHtml: (submission: HomeworkSubmissionDetail) => string;
+  wireCaseToggles: (scope: ParentNode) => void;
 }
 
 const pageOf = (params: URLSearchParams): number => {
@@ -49,13 +50,18 @@ const paramOf = (params: URLSearchParams, key: string, cap: number): string => {
   const v = params.get(key) ?? "";
   return v.length <= cap && !/[\u0000-\u001f\u007f]/.test(v) ? v : "";
 };
+const submissionId = (params: URLSearchParams): number | null => {
+  const raw = params.get("sub") ?? "";
+  const id = Number(raw);
+  return /^\d+$/.test(raw) && Number.isSafeInteger(id) && id > 0 ? id : null;
+};
 const resultPill = (s: HomeworkSubmission): string =>
   `<span class="tm-result-pill${s.result === "AC" ? " ok" : !s.is_terminal ? " pending" : " bad"}">${esc(s.result ?? s.status ?? "—")}${!s.is_terminal && s.current_testcase ? ` · #${esc(s.current_testcase)}` : ""}</span>`;
 const progress = (value: string): string => {
   const key = `homework.progress.${value}` as "homework.progress.solved";
-  return esc(text(key));
+  return text(key);
 };
-const stateLabel = (value: string): string => esc(text(`homework.state.${value}` as "homework.state.open"));
+const stateLabel = (value: string): string => text(`homework.state.${value}` as "homework.state.open");
 
 export function mountHomework(host: HTMLElement, ctx: HomeworkContext): () => void {
   let disposed = false;
@@ -73,10 +79,16 @@ export function mountHomework(host: HTMLElement, ctx: HomeworkContext): () => vo
   };
   const stop = (): void => {
     disposed = true;
-    if (poll != null) window.clearInterval(poll);
+    if (poll != null) window.clearTimeout(poll);
     poll = null;
     disposeSolve?.();
     disposeSolve = null;
+  };
+  const pollAgain = (load: () => Promise<void>): void => {
+    poll = window.setTimeout(() => {
+      poll = null;
+      if (alive()) void load();
+    }, 10_000);
   };
   const wireRetry = (action: string, fn: () => void): void => {
     host.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!.onclick = fn;
@@ -92,7 +104,7 @@ export function mountHomework(host: HTMLElement, ctx: HomeworkContext): () => vo
   }
 
   const itemRow = (p: HomeworkProblem, showContest: boolean): string =>
-    `<tr><td><button type="button" class="tm-hw-open" data-hw-code="${esc(p.code)}" title="${esc(p.name)}">${esc(p.code)}</button></td>` +
+    `<tr><td><button type="button" class="tm-hw-open" data-hw-code="${esc(p.code)}" data-hw-contest="${esc(p.contest_key)}" title="${esc(p.name)}">${esc(p.code)}</button></td>` +
     `<td>${esc(p.name)}</td>` +
     (showContest ? `<td><a href="#/homework?contest=${encodeURIComponent(p.contest_key)}">${esc(p.contest_name)}</a></td>` : "") +
     `<td>${esc(p.points)}${p.partial ? ` <span class="tm-tag">${text("homework.partial")}</span>` : ""}</td>` +
@@ -103,7 +115,7 @@ export function mountHomework(host: HTMLElement, ctx: HomeworkContext): () => vo
     `<td>${p.can_submit ? "—" : esc(p.submit_blocked_reason ?? text("homework.cannotSubmit"))}</td></tr>`;
   const wireOpen = (): void => {
     host.querySelectorAll<HTMLButtonElement>("[data-hw-code]").forEach(b => b.onclick = () =>
-      back({ code: b.dataset.hwCode ?? "", view: "problem" }));
+      back({ contest: cleanKey(b.dataset.hwContest ?? null), code: b.dataset.hwCode ?? "", view: "problem" }));
   };
 
   async function renderList(): Promise<void> {
@@ -122,7 +134,7 @@ export function mountHomework(host: HTMLElement, ctx: HomeworkContext): () => vo
       ctx.navigate(next);
     };
     try {
-      if (contest) {
+      if (contest && !search) {
         const data = await api.homeworkContext(token(), contest, { page, page_size: 20 });
         if (!alive()) return;
         if (!cleanKey(data?.contest_key) || data.contest_key !== contest) throw new Error(text("errors.invalid"));
@@ -148,6 +160,8 @@ export function mountHomework(host: HTMLElement, ctx: HomeworkContext): () => vo
       if (!alive()) return;
       host.querySelector<HTMLElement>(".tm-hw-card")!.innerHTML = errorBox(e) + button("common.retry", "retry");
       wireRetry("retry", () => void renderList());
+    } finally {
+      if (alive()) host.querySelector(".tm-hw-card")?.removeAttribute("aria-busy");
     }
   }
 
@@ -192,53 +206,51 @@ export function mountHomework(host: HTMLElement, ctx: HomeworkContext): () => vo
   async function renderHistory(): Promise<void> {
     if (!key) { setBusy(empty("errors.invalid")); return; }
     const problem = paramOf(ctx.params, "problem", 128);
-    setBusy(`${loading()}<div id="tm-hw-history"></div>`);
+    host.innerHTML = `<section class="tm-page-title tm-hw-title"><div><div class="tm-eyebrow">TMATH / STUDENT</div><h1>${text("homework.history")}</h1></div><button type="button" class="tm-button" data-action="hw-back">${text("homework.backList")}</button></section>` +
+      `<form class="tm-hw-filters" data-hw-filter><label>${text("homework.problem")}<input name="problem" maxlength="128" value="${esc(problem)}"></label><button type="submit" class="tm-button">${text("homework.apply")}</button></form>` +
+      `<section class="tm-card tm-hw-card" id="tm-hw-history" aria-busy="true">${loading()}</section>`;
+    host.querySelector<HTMLFormElement>("[data-hw-filter]")!.onsubmit = event => {
+      event.preventDefault();
+      const p = String(new FormData(event.currentTarget as HTMLFormElement).get("problem") ?? "").slice(0, 128);
+      back({ view: "history", ...(p ? { problem: p } : {}) });
+    };
+    host.querySelector<HTMLButtonElement>('[data-action="hw-back"]')!.onclick = () => back({});
+    const card = host.querySelector<HTMLElement>("#tm-hw-history")!;
     const load = async (): Promise<void> => {
+      card.setAttribute("aria-busy", "true");
+      card.querySelector<HTMLButtonElement>('[data-action="retry"]')?.setAttribute("disabled", "");
       try {
         const data = await api.homeworkSubmissions(token(), key, { page, page_size: 20, problem });
         if (!alive()) return;
-        host.innerHTML = `<section class="tm-page-title tm-hw-title"><div><div class="tm-eyebrow">TMATH / STUDENT</div><h1>${text("homework.history")}</h1></div><button type="button" class="tm-button" data-action="hw-back">${text("homework.backList")}</button></section>` +
-          `<form class="tm-hw-filters" data-hw-filter><label>${text("homework.problem")}<input name="problem" maxlength="128" value="${esc(problem)}"></label><button type="submit" class="tm-button">${text("homework.apply")}</button></form>` +
-          `<section class="tm-card tm-hw-card">${data.items.length ? `<div class="tm-table-wrap"><table class="tm-table tm-hw-table"><thead><tr><th>#</th><th>${text("homework.problem")}</th><th>${text("homework.submittedAt")}</th><th>${text("homework.language")}</th><th>${text("homework.result")}</th><th>${text("account.points")}</th><th></th></tr></thead><tbody>${data.items.map(s => `<tr><td><button type="button" class="tm-sub-id" data-hw-source="${esc(s.id)}"${s.can_view_source ? "" : " disabled"}>#${esc(s.id)}</button></td><td><button type="button" class="tm-hw-open" data-hw-code="${esc(s.problem)}">${esc(s.problem_name || s.problem)}</button></td><td title="${esc(s.date)}">${esc(date(s.date))}</td><td>${esc(s.language ?? "—")}</td><td>${resultPill(s)}</td><td>${esc(s.points ?? "—")}</td><td><button type="button" class="tm-icon-button" data-hw-detail="${esc(s.id)}"${s.is_terminal && s.can_view_detail ? "" : " disabled"} aria-label="${text("subs.details")}">${text("subs.details")}</button></td></tr>`).join("")}</tbody></table></div>` : empty("common.empty")}${pager(data.has_more)}</section>`;
-        host.querySelector<HTMLFormElement>("[data-hw-filter]")!.onsubmit = event => {
-          event.preventDefault();
-          const p = String(new FormData(event.currentTarget as HTMLFormElement).get("problem") ?? "").slice(0, 128);
-          back({ view: "history", ...(p ? { problem: p } : {}) });
-        };
-        host.querySelector<HTMLButtonElement>('[data-action="hw-back"]')!.onclick = () => back({});
+        card.innerHTML = `${data.items.length ? `<div class="tm-table-wrap"><table class="tm-table tm-hw-table"><thead><tr><th>#</th><th>${text("homework.problem")}</th><th>${text("homework.submittedAt")}</th><th>${text("homework.language")}</th><th>${text("homework.result")}</th><th>${text("account.points")}</th><th></th></tr></thead><tbody>${data.items.map(s => `<tr><td><button type="button" class="tm-sub-id" data-hw-source="${esc(s.id)}"${s.can_view_source ? "" : " disabled"}>#${esc(s.id)}</button></td><td><button type="button" class="tm-hw-open" data-hw-code="${esc(s.problem)}" data-hw-contest="${esc(key)}">${esc(s.problem_name || s.problem)}</button></td><td title="${esc(s.date)}">${esc(date(s.date))}</td><td>${esc(s.language ?? "—")}</td><td>${resultPill(s)}</td><td>${esc(s.points ?? "—")}</td><td><button type="button" class="tm-icon-button" data-hw-detail="${esc(s.id)}"${s.is_terminal && s.can_view_detail ? "" : " disabled"} aria-label="${text("subs.details")}">${text("subs.details")}</button></td></tr>`).join("")}</tbody></table></div>` : empty("common.empty")}${pager(data.has_more)}`;
         wireOpen(); wirePager();
         host.querySelectorAll<HTMLButtonElement>("[data-hw-source]").forEach(b => b.onclick = () => back({ view: "source", sub: b.dataset.hwSource ?? "" }));
         host.querySelectorAll<HTMLButtonElement>("[data-hw-detail]").forEach(b => b.onclick = () => back({ view: "detail", sub: b.dataset.hwDetail ?? "" }));
-        if (data.items.some(s => !s.is_terminal) && poll == null) {
-          poll = window.setInterval(() => {
-            if (!alive()) { if (poll != null) window.clearInterval(poll); poll = null; return; }
-            void load();
-          }, 10_000);
-        } else if (!data.items.some(s => !s.is_terminal) && poll != null) {
-          window.clearInterval(poll); poll = null;
-        }
+        if (data.items.some(s => !s.is_terminal)) pollAgain(load);
       } catch (e) {
         if (!alive()) return;
-        setBusy(errorBox(e) + button("common.retry", "retry") + button("homework.backList", "hw-back"));
+        card.innerHTML = errorBox(e) + button("common.retry", "retry");
         wireRetry("retry", () => void load());
-        wireRetry("hw-back", () => back({}));
+      } finally {
+        card.removeAttribute("aria-busy");
       }
     };
     await load();
   }
 
   async function renderDetail(): Promise<void> {
-    if (!key || !/^\d+$/.test(ctx.params.get("sub") ?? "")) { setBusy(empty("errors.invalid")); return; }
-    const id = Number(ctx.params.get("sub"));
+    const id = submissionId(ctx.params);
+    if (!key || id == null) { setBusy(empty("errors.invalid")); return; }
     const load = async (): Promise<void> => {
       try {
+        host.querySelector<HTMLButtonElement>('[data-action="retry"]')?.setAttribute("disabled", "");
         const s: HomeworkSubmissionDetail = await api.homeworkSubmission(token(), key, id);
         if (!alive()) return;
+        if (s.id !== id || s.contest_key !== key) throw new Error(text("errors.invalid"));
         host.innerHTML = `<section class="tm-page-title tm-hw-title"><div><div class="tm-eyebrow">TMATH / STUDENT</div><h1>#${esc(s.id)} · ${esc(s.problem_name || s.problem)}</h1></div><button type="button" class="tm-button" data-action="hw-back">${text("homework.backHistory")}</button></section><section class="tm-card tm-hw-card">${ctx.detailHtml(s)}</section>`;
         host.querySelector<HTMLButtonElement>('[data-action="hw-back"]')!.onclick = () => back({ view: "history", problem: s.problem });
-        if (!s.is_terminal) {
-          poll = window.setTimeout(() => void load(), 10_000) as unknown as number;
-        }
+        ctx.wireCaseToggles(host);
+        if (!s.is_terminal) pollAgain(load);
       } catch (e) {
         if (!alive()) return;
         setBusy(errorBox(e) + button("common.retry", "retry"));
@@ -249,13 +261,14 @@ export function mountHomework(host: HTMLElement, ctx: HomeworkContext): () => vo
   }
 
   async function renderSource(): Promise<void> {
-    if (!key || !/^\d+$/.test(ctx.params.get("sub") ?? "")) { setBusy(empty("errors.invalid")); return; }
-    const id = Number(ctx.params.get("sub"));
+    const id = submissionId(ctx.params);
+    if (!key || id == null) { setBusy(empty("errors.invalid")); return; }
     setBusy(`<section class="tm-page-title tm-hw-title"><div><div class="tm-eyebrow">TMATH / STUDENT</div><h1>${text("homework.sourceTitle")}</h1><p class="tm-muted">#${esc(id)}</p></div><button type="button" class="tm-button" data-action="hw-back">${text("homework.backHistory")}</button></section><div role="status" data-hw-source-body>${loading()}</div>`);
     host.querySelector<HTMLButtonElement>('[data-action="hw-back"]')!.onclick = () => back({ view: "history" });
     try {
       const data = await api.homeworkSubmissionSource(token(), key, id);
       if (!alive()) return;
+      if (data.submission_id !== id || data.contest_key !== key) throw new Error(text("errors.invalid"));
       const body = host.querySelector<HTMLElement>("[data-hw-source-body]")!;
       if (typeof data?.source !== "string" || !data.source) { body.innerHTML = empty("subs.noSourceProvided"); return; }
       const CAP = 262_144;

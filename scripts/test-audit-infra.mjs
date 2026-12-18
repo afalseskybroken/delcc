@@ -110,6 +110,56 @@ test("A28: trusted Node fixture exercises worker result serialization without a 
   assert.equal(Buffer.byteLength(row.stderr.split("\n")[0]), 2000);
 }));
 
+test("worker reports unscored runs separately and refuses unsupported job requests", () => temporary(dir => {
+  const source = path.join(dir, "fixture.mjs"), output = path.join(dir, "result.json");
+  fs.writeFileSync(source, "console.log('answer')");
+  function run(cases, options = {}, args = ["--out", output]) {
+    fs.writeFileSync(path.join(dir, "job.json"), JSON.stringify({ language: "python", source, cases, ...options }));
+    return spawnSync(process.execPath, [path.join(root, "scripts/delcc-worker.mjs"), "job.json", ...args], {
+      cwd: dir, env: { ...process.env, PYTHON: process.execPath }, encoding: "utf8", timeout: 10000,
+    });
+  }
+  const unscored = run([{}]);
+  assert.equal(unscored.status, 0, unscored.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(output, "utf8")).summary, "1 unscored");
+  const mixed = run([{}, { expected: "answer" }, { expected: "wrong" }], { compare: "exact" });
+  assert.equal(mixed.status, 1, mixed.stderr);
+  const report = JSON.parse(fs.readFileSync(output, "utf8"));
+  assert.equal(report.summary, "1/2 passed, 1 unscored");
+  assert.deepEqual(report.cases.map(row => row.verdict), ["RAN", "AC", "WA"]);
+  assert.equal(run([null]).status, 2);
+  assert.equal(run([{}], { compare: "numeric" }).status, 2);
+  assert.equal(run([{}], {}, ["--out"]).status, 2);
+  assert.deepEqual(JSON.parse(fs.readFileSync(output, "utf8")), report, "invalid input must leave the last report intact");
+}));
+
+test("dist closure requires the entry module and catches fallback fonts in merged CSS", () => temporary(dir => {
+  const assets = path.join(dir, "dist", "assets"), index = path.join(dir, "dist", "index.html");
+  const script = path.join(dir, "scripts", "test-dist-closure.mjs");
+  fs.mkdirSync(path.dirname(script)); fs.mkdirSync(assets, { recursive: true });
+  fs.copyFileSync(path.join(root, "scripts/test-dist-closure.mjs"), script);
+  // Satisfy the historical size floors even when the whole page is missing.
+  for (let i = 0; i < 151; i++) fs.writeFileSync(path.join(assets, `${i}.js`), `import './${(i + 1) % 151}.js'`);
+  const check = (status, message) => {
+    const result = spawnSync(process.execPath, [script], { cwd: dir, encoding: "utf8", timeout: 10000 });
+    assert.equal(result.status, status, result.stderr || result.stdout);
+    if (message) assert.match(result.stderr, message);
+  };
+  check(1, /index\.html/);
+  fs.writeFileSync(index, '<!-- <script type="module" src="/assets/0.js"></script> -->');
+  check(1, /index\.html/);
+  fs.writeFileSync(index, '<script type="module" crossorigin src="/assets/0.js"></script>');
+  const css = path.join(assets, "index.css");
+  fs.writeFileSync(path.join(assets, "KaTeX_Main.woff2"), "fixture");
+  fs.writeFileSync(css, "@font-face{src:url('/assets/KaTeX_Main.woff2')}");
+  check(0);
+  fs.appendFileSync(css, "@font-face{src:url('KaTeX_Main.woff')}");
+  check(1, /KaTeX_Main\.woff/);
+  fs.writeFileSync(css, "");
+  fs.writeFileSync(path.join(assets, "KaTeX_Main.ttf"), "orphan");
+  check(1, /KaTeX_Main\.ttf/);
+}));
+
 test("A29: all seven version files and both npm lock positions are sensitive", () => temporary(dir => {
   const files = ["package.json", "package-lock.json", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "src-tauri/tauri.conf.json", "README.md", "README.vi.md"];
   const originals = new Map(files.map(file => [file, fs.readFileSync(path.join(root, file), "utf8")]));
@@ -167,7 +217,7 @@ test("A31: unique owned harnesses preserve a preexisting fixed-name file", () =>
   assert.deepEqual(fs.readdirSync(dir), ["probe-harness.html"]);
 }));
 
-test("RH: build evidence hashes exact bytes and refuses unsupported clean/source claims", () => temporary(dir => {
+test("RH: build evidence hashes exact bytes and refuses malformed checks", () => temporary(dir => {
   const artifact = path.join(dir, "synthetic.bin");
   fs.writeFileSync(artifact, Buffer.from([0, 1, 2, 255]));
   const first = hashFile(artifact);
@@ -178,10 +228,41 @@ test("RH: build evidence hashes exact bytes and refuses unsupported clean/source
   assert.throws(() => hashFile(dir), /not a regular file/);
   for (const checks of [[], [{ command: "synthetic", exitCode: 1 }], [{ command: "", exitCode: 0 }], {}]) assert.throws(() => validateChecks(checks));
   assert.deepEqual(validateChecks([{ command: "node synthetic.mjs", exitCode: 0, secret: "discarded fixture" }]), [{ command: "node synthetic.mjs", exitCode: 0 }]);
-  const output = path.join(dir, "evidence.json");
-  // An owned non-repository fixture cannot masquerade as a clean committed source.
-  assert.throws(() => writeBuildEvidence(dir, output, [artifact], artifact, artifact));
-  assert.equal(fs.existsSync(output), false);
+}));
+
+test("build evidence accepts a clean checkout and refuses a nested source directory", () => temporary(dir => {
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: dir, encoding: "utf8", timeout: 10000 });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git("init", "--quiet");
+  fs.writeFileSync(path.join(dir, "source.txt"), "tracked");
+  git("add", "source.txt");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "fixture");
+  const stage = path.join(dir, "stage");
+  fs.mkdirSync(stage);
+  const output = path.join(stage, "evidence.json"), artifact = path.join(stage, "artifact.txt"), checks = path.join(stage, "checks.json");
+  fs.writeFileSync(artifact, "fixture");
+  fs.writeFileSync(checks, JSON.stringify([{ command: "fixture", exitCode: 0 }]));
+  const originalSha = process.env.GITHUB_SHA;
+  try {
+    const commit = git("rev-parse", "HEAD");
+    process.env.GITHUB_SHA = commit;
+    // Even valid checks cannot make a nested directory stand for the entire source tree.
+    assert.throws(() => writeBuildEvidence(stage, output, [artifact], checks, artifact), /checkout root/);
+    assert.equal(fs.existsSync(output), false);
+    const receipt = writeBuildEvidence(dir, output, [artifact], checks, artifact);
+    assert.equal(receipt.commit, commit);
+    assert.equal(receipt.trackedFiles, 1);
+    assert.deepEqual(JSON.parse(fs.readFileSync(output, "utf8")).source, {
+      commit, tree: git("rev-parse", "HEAD^{tree}"), trackedWorktreeClean: true,
+      trackedFiles: [{ path: "source.txt", ...hashFile(path.join(dir, "source.txt")) }],
+    });
+  } finally {
+    if (originalSha === undefined) delete process.env.GITHUB_SHA;
+    else process.env.GITHUB_SHA = originalSha;
+  }
 }));
 
 test("RH: hashing uses handle timestamps when pathname metadata lags", t => temporary(dir => {

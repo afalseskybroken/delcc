@@ -46,6 +46,10 @@ jobs:
         run: node --experimental-vm-modules scripts/test-audit-shared.mjs
       - name: frontend lifecycle and data regressions
         run: node --experimental-vm-modules scripts/test-audit-frontend.mjs
+      - name: legacy layout case ownership and settings regressions
+        run: |
+          node scripts/test-legacy-ui.mjs
+          node scripts/test-settings-ui.mjs
       - name: graph bounds and lifecycle regressions
         run: node scripts/test-audit-frontend-graph.mjs
       - name: production build
@@ -85,6 +89,8 @@ jobs:
         run: node scripts/test-tmath-editor.mjs
       - name: CSP boot-gate (browser, real boot path, system Chrome)
         run: node scripts/test-tmath-boot.mjs
+      - name: workspace, homework and community async regressions (offline, system Chrome)
+        run: node scripts/test-audit-workspace.mjs
       # pass #145 (wave-9 W9-04): the W8-11 lifecycle lock joins CI — the audit flagged
       # it as "a regression lock not wired into CI". Failure output self-diagnoses
       # (captured page errors + console + the AGE error surface).

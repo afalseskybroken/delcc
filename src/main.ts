@@ -35,6 +35,9 @@ let submitCtx: { problem: any; contest: string | null; part: number | null; join
 let cancelLegacyRun: (() => void) | null = null;
 let cancelWatch: (() => void) | null = null;
 function bumpView() {
+  if (typeof invalidatePublicRequests === "function") invalidatePublicRequests();
+  if (typeof invalidateSubmissions === "function") invalidateSubmissions();
+  if (typeof contestListRequest !== "undefined") contestListRequest++;
   viewGen++;
   submitCtx = null;
   const stopWatch = cancelWatch;
@@ -86,10 +89,12 @@ function paintEditorPrefButtons() {
 }
 
 let edMod: typeof import("./lib/editor") | null = null;
-async function initEditor(language: string) {
+async function initEditor(language: string, alive: () => boolean) {
   edMod = edMod ?? await import("./lib/editor");
+  if (!alive()) return;
   edMod.mount($("monaco"), edMod.monacoLang(language), () => {
     const m2 = $("vmsg"); if (m2.className !== "err") m2.textContent = "";
+    clearCaseResults();
   }, editorPrefs);
   paintEditorPrefButtons();
 }
@@ -198,7 +203,10 @@ function render() {
         <button id="cphMock">Mock Submit</button>
         <span class="muted" title="java assumes a public class named Main">paste your own or import official TCs; java expects class Main</span>
       </div>
-      <div id="cphMockOut" class="muted" hidden></div>
+      <div id="cphCaseCount" class="muted" hidden></div>
+      <div id="cphCaseSave" class="err" role="status" hidden></div>
+      <div id="cphImportStatus" class="muted" role="status"></div>
+      <div id="cphMockOut" class="muted" role="status" hidden></div>
       <pre id="cphCompileLog" class="err" hidden></pre>
       <div id="cphCases"></div>
     </div>
@@ -333,17 +341,18 @@ function wire() {
   };
   ($("reloadP") as HTMLButtonElement).onclick = async () => {
     try {
-      S.contest = null; S.mode = "public"; S.part = null; joined = false;
+      bumpView();
+      cphResetFor(null);
+      S.contest = null; S.mode = "public"; S.part = null; S.problem = null; joined = false;
       updateContestButtons();
       setPublicUI(true);
       await relaunchPublic();
     } catch (e) { ($("pmsg") as HTMLElement).textContent = humanError(e); }
   };
   // filters (public lane only): server replaces the list from page 1.
-  let psearchTimer: number | undefined;
   ($("psearch") as HTMLInputElement).oninput = () => {
-    clearTimeout(psearchTimer);
-    psearchTimer = setTimeout(() => void relaunchPublic(), 350) as unknown as number;
+    invalidatePublicRequests();
+    psearchTimer = window.setTimeout(() => void relaunchPublic(), 350);
   };
   ($("ptype") as HTMLSelectElement).onchange = () => void relaunchPublic();
   ($("pgroup") as HTMLSelectElement).onchange = () => void relaunchPublic();
@@ -352,7 +361,7 @@ function wire() {
   pstate.io?.disconnect();
   pstate.io = new IntersectionObserver((ents) => {
     for (const en of ents) {
-      if (en.isIntersecting && S.contest == null && pstate.started) void loadProblemsPage();
+      if (en.isIntersecting) void loadProblemsPage();
     }
   }, { rootMargin: "260px" });
   pstate.io.observe($("pScrollRow"));
@@ -361,6 +370,7 @@ function wire() {
     const v = ($("lang") as HTMLSelectElement).value;
     try { localStorage.setItem("delcc-lang-pref", v); } catch { /* private mode */ }
     if (edMod) edMod.setLang(edMod.monacoLang(v));
+    clearCaseResults();
     paintCphStatus();
   };
   ($("mathToggle") as HTMLButtonElement).onclick = () => {
@@ -389,12 +399,16 @@ function wire() {
     await openContest(S.contest);
   };
   ($("leaveC") as HTMLButtonElement).onclick = async () => {
+    const contest = S.contest, generation = viewGen, session = auth.sessionVersion();
+    if (!contest) return;
+    const alive = () => generation === viewGen && session === auth.sessionVersion() && S.contest === contest;
+    const button = $("leaveC") as HTMLButtonElement;
+    button.disabled = true;
     try {
-      if (S.contest && joined) await api.leave(auth.accessToken()!, S.contest);
-    } catch (e) { cmsgSet(humanError(e)); return; }
-    S.contest = null; S.mode = "public"; S.part = null; joined = false;
+      if (joined) await api.leave(auth.accessToken()!, contest);
+    } catch (e) { if (alive()) { button.disabled = false; cmsgSet(humanError(e)); } return; }
+    if (!alive()) return;
     cmsgSet("left — public list below");
-    updateContestButtons();
     ($("reloadP") as HTMLButtonElement).click();
   };
   wireHome();
@@ -415,8 +429,10 @@ function wireHome() {
   ($("snext") as HTMLButtonElement).onclick = () => { subsState.page++; void loadSubs(); };
   const sResult = $("sResult") as HTMLSelectElement;
   sResult.innerHTML += Object.keys(VERDICT).map((k) => `<option value="${k}">${esc(VERDICT[k])} (${k})</option>`).join("");
-  let sDebounce: number | undefined;
-  const refilter = () => { clearTimeout(sDebounce); sDebounce = window.setTimeout(() => { subsState.page = 1; void loadSubs(); }, 350); };
+  const refilter = () => {
+    invalidateSubmissions();
+    subsSearchTimer = window.setTimeout(() => { subsState.page = 1; void loadSubs(); }, 350);
+  };
   ($("sUser") as HTMLInputElement).oninput = refilter;
   ($("sProblem") as HTMLInputElement).oninput = refilter;
   ($("sScope") as HTMLSelectElement).onchange = () => { subsState.page = 1; void loadSubs(); };
@@ -456,6 +472,7 @@ function applySubsFilterPrefs() {
 
 // ---------- WIP home grid: current / recent contests, rtc feed, profile, clock, public subs ----------
 let clockTimer: number | null = null;
+let homeRequestGeneration = 0;
 const link = (k: string, label: string) => `<a href="#" data-k="${esc(k)}">${esc(label)}</a>`;
 function bindContestLinks(host: HTMLElement) {
   host.querySelectorAll("a[data-k]").forEach((a) =>
@@ -463,6 +480,8 @@ function bindContestLinks(host: HTMLElement) {
 }
 async function loadHome(username?: string) {
   const t = auth.accessToken(); if (!t) return;
+  const generation = ++homeRequestGeneration, session = auth.sessionVersion();
+  const alive = () => generation === homeRequestGeneration && session === auth.sessionVersion();
   const name = username ?? activeName();
   $("homeUser").textContent = name; $("homeName").textContent = name;
   $("homePfp").textContent = (name[0] || "?").toUpperCase();
@@ -472,6 +491,7 @@ async function loadHome(username?: string) {
   tick(); clockTimer = window.setInterval(tick, 1000);
   try {
     const h: any = await api.home(t);
+    if (!alive()) return;
     const cur = [...(h.current_contests || []), ...(h.future_contests || [])];
     $("homeCurrent").innerHTML = cur.length
       ? cur.slice(0, 6).map((c: any) => `<div>${link(c.key, c.name)} <span class="muted">${esc(String(c.start_time || "").slice(0, 16))}</span></div>`).join("")
@@ -480,25 +500,40 @@ async function loadHome(username?: string) {
     const rtc = [...(h.recent_comments || []).map((c: any) => `<div><b>${esc(c.author)}</b> on ${esc(c.page_title || c.page)} <span class="muted">${esc(c.time || "")}</span></div>`),
       ...(h.posts || []).map((p: any) => `<div>📰 ${esc(p.title)}</div>`)];
     $("homeRtc").innerHTML = rtc.slice(0, 12).join("") || "nothing yet";
-  } catch (e) { $("homeCurrent").textContent = humanError(e); }
+  } catch (e) { if (alive()) $("homeCurrent").textContent = humanError(e); }
   try {
     const mine: any = await api.contests(t, { page: 1, page_size: 5 });
+    if (!alive()) return;
     const arr = Array.isArray(mine) ? mine : (mine?.items || mine?.data || []);
     $("homeRecent").innerHTML = arr.length ? arr.map((c: any) => `<div>${link(c.key, c.name)}</div>`).join("") : "none joined yet";
     bindContestLinks($("homeRecent"));
-  } catch (e) { $("homeRecent").textContent = humanError(e); }
+  } catch (e) { if (alive()) $("homeRecent").textContent = humanError(e); }
   try {
     const subs = await api.submissions(t, { page_size: 8 });
+    if (!alive()) return;
     $("homeSubs").innerHTML = subs.map((x: any) => `<div>#${esc(x.id)} ${esc(x.problem)} · ${esc(x.user)} · <b>${esc(x.result || x.status)}</b></div>`).join("") || "none";
-  } catch (e) { $("homeSubs").textContent = humanError(e); }
+  } catch (e) { if (alive()) $("homeSubs").textContent = humanError(e); }
 }
 
 const subsState: { page: number; openId: number | null } = { page: 1, openId: null };
+let subsRequest = 0, subsDetailRequest = 0;
+let subsSearchTimer: number | undefined;
+
+function invalidateSubmissions() {
+  clearTimeout(subsSearchTimer);
+  subsSearchTimer = undefined;
+  subsRequest++;
+  subsDetailRequest++;
+  subsState.openId = null;
+}
 
 async function loadSubs() {
   const t = auth.accessToken(); if (!t) return;
+  invalidateSubmissions();
+  const generation = subsRequest, session = auth.sessionVersion(), page = subsState.page;
+  const alive = () => generation === subsRequest && session === auth.sessionVersion();
   $("smsg").textContent = "loading…";
-  subsState.openId = null; // filters/page changed — any open detail row is stale, collapse it
+  tb_closeDetail();
   try {
     const scope = ($("sScope") as HTMLSelectElement).value;
     const user = ($("sUser") as HTMLInputElement).value.trim();
@@ -506,15 +541,17 @@ async function loadSubs() {
     const result = ($("sResult") as HTMLSelectElement).value;
     const pageSize = +($("sPageSize") as HTMLSelectElement).value || 30;
     const subs = await api.submissions(t, {
-      page: subsState.page, page_size: pageSize,
+      page, page_size: pageSize,
       ...(scope ? { scope } : {}), ...(user ? { user } : {}),
       ...(problem ? { problem } : {}), ...(result ? { result } : {}),
     });
+    if (!alive()) return;
     paintSubsTable(subs);
-    ($("spage") as HTMLElement).textContent = "p" + subsState.page;
+    ($("spage") as HTMLElement).textContent = "p" + page;
     $("smsg").textContent = `${subs.length} shown`;
     saveSubsFilterPrefs();
   } catch (e) {
+    if (!alive()) return;
     $("smsg").textContent = humanError(e); $("subsBody").innerHTML = "";
     // a restored filter that 401s everywhere would otherwise keep reapplying itself forever —
     // drop it so the next visit starts from defaults instead of repeating the same dead end.
@@ -546,6 +583,8 @@ function paintSubsTable(subs: any[]) {
 
 // row click -> fetch + expand a detail row beneath it with per-case results. one open at a time.
 async function toggleSubDetail(id: number, tr: Element) {
+  const generation = ++subsDetailRequest, session = auth.sessionVersion();
+  const alive = () => generation === subsDetailRequest && session === auth.sessionVersion() && subsState.openId === id;
   const next = tr.nextElementSibling;
   if (next?.classList.contains("sub-detail")) { next.remove(); subsState.openId = null; return; }
   tb_closeDetail();
@@ -559,7 +598,7 @@ async function toggleSubDetail(id: number, tr: Element) {
     const t = auth.accessToken()!;
     const scope = ($("sScope") as HTMLSelectElement).value || undefined;
     const d = await api.submission(t, id, scope);
-    if (subsState.openId !== id) return; // user moved on while this was in flight
+    if (!alive()) return;
     if (d.can_view_detail === false || !d.cases?.length) {
       row.innerHTML = `<td colspan="${cols}">#${id} · ${esc(plain(d.result || d.status))}` +
         `${d.can_view_detail === false ? " — no case detail available for this submission." : " — no cases reported."}</td>`;
@@ -573,7 +612,7 @@ async function toggleSubDetail(id: number, tr: Element) {
       `<table class="sub-cases"><thead><tr><th>case</th><th>batch</th><th>status</th><th>time</th><th>mem</th><th>pts</th></tr></thead><tbody>${caseRows}</tbody></table>` +
       `</td>`;
   } catch (e) {
-    if (subsState.openId !== id) return;
+    if (!alive()) return;
     row.innerHTML = `<td colspan="${cols}" class="err">${esc(humanError(e))}</td>`;
   }
 }
@@ -649,25 +688,31 @@ function updateContestButtons() {
   const ok = S.contest != null && joined;
   ($("joinC") as HTMLButtonElement).disabled = !S.contest || ok;
   ($("leaveC") as HTMLButtonElement).disabled = !S.contest;
-  ($("submit") as HTMLButtonElement).disabled = !ok;
+  ($("submit") as HTMLButtonElement).disabled = !submitCtx || submitCtx.problem !== S.problem
+    || (submitCtx.join === "contest" && (!ok || submitCtx.contest !== S.contest));
 }
 
 async function openContest(key: string) {
   const gen = bumpView();
-  S.contest = key; S.mode = "contest"; S.part = null; joined = false; S.problem = null;
   cmsgSet("joining " + key + "…");
+  invalidatePublicRequests();
+  cphResetFor(null);
+  const session = auth.sessionVersion();
+  const alive = () => gen === viewGen && session === auth.sessionVersion() && S.contest === key;
+  S.contest = key; S.mode = "contest"; S.part = null; joined = false; S.problem = null;
   updateContestButtons();
   setPublicUI(false); // contest lane: fixed list, filters off
+  $("problems").replaceChildren();
   const t = auth.accessToken()!;
   try {
     const j: any = await api.join(t, key);
-    if (gen !== viewGen) return; // a newer selection owns the view now
+    if (!alive()) return;
     S.part = j.participation_id ?? j.id ?? null;
     joined = true;
     cmsgSet("joined " + key);
     showView("#v-problems");
   } catch (e) {
-    if (gen !== viewGen) return;
+    if (!alive()) return;
     const msg2 = humanError(e);
     if (/already joined|already participated|participation exists|already in/i.test(msg2)) {
       joined = true;
@@ -682,12 +727,13 @@ async function openContest(key: string) {
   }
   try {
     const list = await api.contestProblems(t, key);
-    if (gen !== viewGen) return;
+    if (!alive()) return;
     const arr = Array.isArray(list) ? list : ((list as any).items || (list as any).data || []);
     renderProblems(arr.map((p: any) => ({ ...p, _join: "contest" })));
-  } catch (e) { if (gen === viewGen) ($("cmsg") as HTMLElement).textContent = humanError(e); }
+  } catch (e) { if (alive()) cmsgSet(humanError(e)); }
+  if (!alive()) return;
   try { await api.workspace(t, key); } catch { /* workspace optional */ }
-  if (gen === viewGen) updateContestButtons();
+  if (alive()) updateContestButtons();
 }
 
 // ---------- Auth wiring (baseplate: plain login) ----------
@@ -746,9 +792,10 @@ async function doLogout() {
   if (p) { p.token = null; setProfList(upsertProfile(profList(), p)); }
   authedId = null;
   await auth.logout();
+  cphResetFor(null);
   S.contest = S.problem = null; S.mode = null; S.part = null; joined = false;
   // public lane: drop accumulated pages so the next login starts clean
-  pstate.started = false; pstate.page = 1; pstate.items = []; pstate.exhausted = false;
+  resetLegacyLists();
   render();
 }
 
@@ -826,6 +873,7 @@ function passPromptFor(p?: Profile): string {
 
 async function afterLogin(username: string) {
   bumpView(); // fresh session — nothing from the previous one may still commit
+  cphResetFor(null);
   const t = auth.getToken()!;
   const sp = $("stepPass") as HTMLInputElement | null; // baseplate lane has no stepped flow
   if (sp) sp.value = "";
@@ -835,7 +883,9 @@ async function afterLogin(username: string) {
   ($("reloadP") as HTMLButtonElement).disabled = false;
   setPhase("user");
   joined = false;
-  S.contest = null; S.mode = null; S.part = null;
+  S.contest = null; S.problem = null; S.mode = null; S.part = null;
+  resetLegacyLists();
+  setPublicUI(true);
   updateContestButtons();
   if (S.layout === "wip") { showView("#v-home"); void loadHome(username); void loadContests(); return; }
   showView("#v-contests");
@@ -1059,13 +1109,17 @@ function wireConfig() {
 
 // ---------- Contests ----------
 let cpage = 1;
+let contestListRequest = 0;
 
 async function loadContests() {
+  const generation = ++contestListRequest, session = auth.sessionVersion(), page = cpage, view = viewGen;
+  const alive = () => generation === contestListRequest && session === auth.sessionVersion();
   cmsgSet("loading…");
   try {
     const t = auth.accessToken()!;
     const q = ($("csearch") as HTMLInputElement)?.value.trim();
-    const list = await api.contests(t, { ...(q ? { search: q } : {}), page: cpage, page_size: 100 });
+    const list = await api.contests(t, { ...(q ? { search: q } : {}), page, page_size: 100 });
+    if (!alive()) return;
     const arr = Array.isArray(list) ? list : ((list as any).items || (list as any).data || []);
     ($("contests") as HTMLElement).innerHTML = arr.map((c: any) => {
       const flags = [
@@ -1078,10 +1132,11 @@ async function loadContests() {
     }).join("") || `<tr><td class="muted">none</td></tr>`;
     ($("contests") as HTMLElement).querySelectorAll("a").forEach((a) =>
       (a as HTMLElement).onclick = () => openContest((a as HTMLElement).dataset.k!));
-    cmsgSet(arr.length + " contest(s) — joined/mine (API lists no past)");
-    ($("cpage") as HTMLElement).textContent = "p" + cpage;
+    if (view === viewGen) cmsgSet(arr.length + " contest(s) — joined/mine (API lists no past)");
+    ($("cpage") as HTMLElement).textContent = "p" + page;
     try {
       const h: any = await api.home(t);
+      if (!alive()) return;
       const now = [...(h.current_contests || []), ...(h.future_contests || [])];
       ($("contestsNow") as HTMLElement).innerHTML = now.map((c: any) =>
         `<tr><td><a data-k="${esc(c.key)}">${esc(c.name || c.key)}</a></td>` +
@@ -1089,8 +1144,8 @@ async function loadContests() {
         || `<tr><td class="muted">none right now</td></tr>`;
       ($("contestsNow") as HTMLElement).querySelectorAll("a").forEach((a) =>
         (a as HTMLElement).onclick = () => openContest((a as HTMLElement).dataset.k!));
-    } catch (e) { ($("contestsNow") as HTMLElement).innerHTML = `<tr><td class="muted">${esc(humanError(e))}</td></tr>`; }
-  } catch (e) { ($("cmsg") as HTMLElement).textContent = humanError(e); }
+    } catch (e) { if (alive()) $("contestsNow").textContent = humanError(e); }
+  } catch (e) { if (alive() && view === viewGen) cmsgSet(humanError(e)); }
 }
 
 // ---------- Problems ----------
@@ -1101,6 +1156,25 @@ let pstate: {
   items: any[]; topics: string[];
   io: IntersectionObserver | null;
 } = { started: false, loading: false, exhausted: false, page: 1, items: [], topics: [], io: null };
+let publicRequest = 0;
+let psearchTimer: number | undefined;
+
+function invalidatePublicRequests() {
+  clearTimeout(psearchTimer);
+  psearchTimer = undefined;
+  publicRequest++;
+  pstate.loading = false;
+}
+
+function resetLegacyLists() {
+  invalidatePublicRequests();
+  invalidateSubmissions();
+  contestListRequest++;
+  cpage = subsState.page = 1;
+  pstate.started = false; pstate.page = 1; pstate.items = []; pstate.topics = []; pstate.exhausted = false;
+  if (clockTimer !== null) clearInterval(clockTimer);
+  clockTimer = null;
+}
 
 const ROW_HEAD = `<tr><th>code</th><th>name · group</th><th>types</th><th>pts</th><th>solvers</th></tr>`;
 
@@ -1160,7 +1234,8 @@ function paintGroupOptions() {
   const sel = $("pgroup") as HTMLSelectElement;
   if (!sel) return;
   const keep = sel.value;
-  const groups = [...new Set(pstate.items.map((p: any) => p.group).filter(Boolean))] as string[];
+  // A zero-result filter must remain selected until it is explicitly changed.
+  const groups = [...new Set([keep, ...pstate.items.map((p: any) => p.group)].filter(Boolean))] as string[];
   sel.innerHTML = `<option value="">group — all</option>` +
     groups.map((g: string) => `<option value="${esc(g)}" ${g === keep ? "selected" : ""}>${esc(g)}</option>`).join("");
   sel.value = keep;
@@ -1179,20 +1254,26 @@ function setPstat(t: string) { const e = $("pstat"); if (e) e.textContent = t; }
 
 async function ensureTopics() {
   if (pstate.topics.length) return;
+  const session = auth.sessionVersion();
   try {
     const t = auth.accessToken()!;
-    pstate.topics = (await api.topics(t)) || [];
+    const topics = await api.topics(t);
+    if (session !== auth.sessionVersion()) return;
+    pstate.topics = topics || [];
     paintTypeOptions();
   } catch { /* topics are sugar; ignore failures */ }
 }
 
 function resetPublic() {
+  invalidatePublicRequests();
   pstate.page = 1; pstate.items = []; pstate.exhausted = false; pstate.started = true;
 }
 
 async function loadProblemsPage() {
   const t = auth.accessToken();
-  if (!t || !pstate.started || pstate.loading || pstate.exhausted) return;
+  if (!t || S.contest !== null || psearchTimer !== undefined || !pstate.started || pstate.loading || pstate.exhausted) return;
+  const generation = ++publicRequest, session = auth.sessionVersion(), page = pstate.page;
+  const alive = () => generation === publicRequest && session === auth.sessionVersion() && S.contest === null;
   pstate.loading = true;
   setPstat(`loading page ${pstate.page}…`);
   try {
@@ -1202,11 +1283,12 @@ async function loadProblemsPage() {
       group: ($("pgroup") as HTMLSelectElement)?.value ?? "",
     };
     const list = await api.problems(t, {
-      page: pstate.page, page_size: 50,
+      page, page_size: 50,
       ...(fr.search ? { search: fr.search } : {}),
       ...(fr.type ? { type: fr.type } : {}),
       ...(fr.group ? { group: fr.group } : {}),
     });
+    if (!alive()) return;
     const arr = Array.isArray(list) ? list : ((list as any).items || (list as any).data || []);
     const seen = new Set(pstate.items.map((p: any) => p.code));
     const fresh = arr.filter((p: any) => p?.code && !seen.has(p.code));
@@ -1218,12 +1300,14 @@ async function loadProblemsPage() {
       ? `${pstate.items.length} problems · end of list`
       : `${pstate.items.length} loaded · page ${pstate.page - 1} — scroll for more`);
     void ensureTopics();
-  } catch (e) { setPstat("error — " + humanError(e)); }
-  finally { pstate.loading = false; }
+  } catch (e) { if (alive()) setPstat("error — " + humanError(e)); }
+  finally { if (generation === publicRequest) pstate.loading = false; }
 }
 
 async function relaunchPublic() {
+  if (S.contest !== null) return;
   resetPublic();
+  $("problems").replaceChildren();
   await loadProblemsPage();
 }
 
@@ -1233,13 +1317,16 @@ async function openProblem(p: any) {
   S.problem = p;
   ($("stmt") as HTMLElement).textContent = "loading…";
   ($("submit") as HTMLButtonElement).disabled = true;
+  cphResetFor(null);
+  const session = auth.sessionVersion();
+  const alive = () => gen === viewGen && session === auth.sessionVersion();
   try {
     const t = auth.accessToken()!;
     const inTauri = "__TAURI__" in window;
     const d: any = p._join === "contest"
       ? await api.contestProblem(t, contestKey!, p.code, inTauri)
       : await api.problem(t, p.code, inTauri);
-    if (gen !== viewGen) return; // a newer problem/contest owns the view now
+    if (!alive()) return false;
     // DOMPurify's default export is a FACTORY arrow (root) => createDOMPurify(root)
     // that carries .sanitize as properties. Calling it with HTML spawns a new
     // instance whose "window" is a string — bail-out arrow leaks as text ("c=>Oo(c)").
@@ -1288,14 +1375,18 @@ async function openProblem(p: any) {
       : Array.from(sel.options).map((o) => o.value || o.text);
     const pref: string = (() => { try { return localStorage.getItem("delcc-lang-pref") || ""; } catch { return ""; } })();
     const first: string = pref && accepted.includes(pref) ? pref : (accepted[0] || sel.value);
-    await initEditor(first);
-    if (gen !== viewGen) return; // editor mount raced a newer selection
+    await initEditor(first, alive);
+    if (!alive()) return false;
     if (first) sel.value = first;
     // the context that produced the statement on screen is the only thing submit acts on
     submitCtx = { problem: p, contest: contestKey, part: S.part, join: p._join === "contest" ? "contest" : "public" };
     ($("submit") as HTMLButtonElement).disabled = false;
     cphResetFor(p.code);
-  } catch (e) { if (gen !== viewGen) return; ($("stmt") as HTMLElement).textContent = humanError(e); showView("#v-solve"); }
+    return true;
+  } catch (e) {
+    if (alive()) { $("stmt").textContent = humanError(e); showView("#v-solve"); }
+    return false;
+  }
 }
 
 async function onSubmit() {
@@ -1509,19 +1600,64 @@ interface CphUiState {
   results: Map<string, cph.CphCaseResult>;
   running: boolean;
   generation: number;
+  revision: number;
+  pendingSave: { code: string; cases: cph.CphCase[]; timer?: number } | null;
+  unsaved: Map<string, cph.CphCase[]>;
 }
-const cphUi: CphUiState = { problemCode: null, cases: [], results: new Map(), running: false, generation: 0 };
+const cphUi: CphUiState = {
+  problemCode: null, cases: [], results: new Map(), running: false, generation: 0,
+  revision: 0, pendingSave: null, unsaved: new Map(),
+};
+const CASE_LIMIT = 40;
+const CASE_TEXT_LIMIT = 100_000;
 
-function cphResetFor(problemCode: string) {
+function paintCaseSave() {
+  const status = $("cphCaseSave");
+  if (!status) return;
+  const failed = cphUi.problemCode !== null && cphUi.unsaved.has(cphUi.problemCode);
+  status.hidden = !failed;
+  status.textContent = failed ? "Couldn't save these cases. Changes are available until the app closes." : "";
+}
+
+function flushCaseSave() {
+  const pending = cphUi.pendingSave;
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  cphUi.pendingSave = null;
+  if (cph.saveCases(pending.code, pending.cases)) cphUi.unsaved.delete(pending.code);
+  else cphUi.unsaved.set(pending.code, pending.cases);
+  paintCaseSave();
+}
+
+function saveLegacyCases(debounce = false) {
+  const { problemCode: code, cases, pendingSave } = cphUi;
+  if (!code) return;
+  clearTimeout(pendingSave?.timer);
+  cphUi.pendingSave = { code, cases };
+  if (debounce) cphUi.pendingSave.timer = window.setTimeout(flushCaseSave, 400);
+  else flushCaseSave();
+}
+
+function clearCaseResults() {
+  cphUi.revision++;
+  cphUi.results.clear();
+  $("cphCases")?.querySelectorAll("[data-case-result]").forEach(result => result.remove());
+  $("cphCompileLog").hidden = true;
+  $("cphMockOut").hidden = true;
+}
+
+function cphResetFor(problemCode: string | null) {
+  if (cphUi.pendingSave) flushCaseSave();
   cancelLegacyRun?.();
   cphUi.generation++;
   cphUi.problemCode = problemCode;
-  cphUi.cases = cph.loadCases(problemCode);
+  cphUi.cases = problemCode ? (cphUi.unsaved?.get(problemCode) ?? cph.loadCases(problemCode)) : [];
   cphUi.results = new Map();
   ($("cphCompileLog") as HTMLElement).hidden = true;
   ($("cphMockOut") as HTMLElement).hidden = true; // stale mock verdict from the old problem
-  cphImportState.page = 1; cphImportState.exhausted = false; // lane 3: fresh sweep per problem
-  const moreBtn = $("cphImportMore") as HTMLButtonElement | null; if (moreBtn) moreBtn.hidden = true;
+  $("cphImportStatus").textContent = "";
+  cphImportState = { page: 1, remaining: [], exhausted: false, active: false };
+  if (!problemCode) $("cphPanel").hidden = true;
   void paintCphStatus();
   renderCphCases();
 }
@@ -1570,7 +1706,7 @@ function renderCphCases() {
   host.innerHTML = cphUi.cases.map((c, i) => {
     const r = cphUi.results.get(c.id);
     const cls = r ? (r.verdict === "AC" ? "ok" : r.verdict === "RAN" ? "" : "err") : "";
-    const badge = r ? `<span class="pill ${cls}">${esc(r.verdict)}${r.verdict !== "RAN" || r.time_ms != null ? ` · ${r.time_ms}ms` : ""}</span>` : "";
+    const badge = r ? `<span data-case-result class="pill ${cls}">${esc(r.verdict)}${r.verdict !== "RAN" || r.time_ms != null ? ` · ${r.time_ms}ms` : ""}</span>` : "";
     const showOutput = r && r.verdict !== "AC";
     return `<div class="cph-case" data-id="${esc(c.id)}">
       <div class="row"><b>TC ${i + 1}</b> ${badge}<button data-rm="${esc(c.id)}">remove</button></div>
@@ -1582,21 +1718,20 @@ function renderCphCases() {
         </label>
       </div>
       <div class="row">
-        <textarea data-field="input" data-id="${esc(c.id)}" placeholder="stdin">${esc(c.input)}</textarea>
-        <textarea data-field="expected" data-id="${esc(c.id)}" placeholder="expected output (optional)">${esc(c.expected || "")}</textarea>
+        <textarea data-field="input" data-id="${esc(c.id)}" maxlength="${CASE_TEXT_LIMIT}" placeholder="stdin">${esc(c.input)}</textarea>
+        <textarea data-field="expected" data-id="${esc(c.id)}" maxlength="${CASE_TEXT_LIMIT}" placeholder="expected output (optional)">${esc(c.expected || "")}</textarea>
       </div>
-      ${showOutput ? `<pre class="cph-out ${cls}">stdout:\n${esc(r!.stdout)}${r!.stderr ? `\nstderr:\n${esc(r!.stderr)}` : ""}</pre>` : ""}
+      ${showOutput ? `<pre data-case-result class="cph-out ${cls}">stdout:\n${esc(r!.stdout)}${r!.stderr ? `\nstderr:\n${esc(r!.stderr)}` : ""}</pre>` : ""}
     </div>`;
   }).join("") || `<div class="muted">no test cases yet — add one and paste the sample input (+ expected output, optional).</div>`;
 
   host.querySelectorAll("button[data-rm]").forEach((b) => (b as HTMLElement).onclick = () => {
     const id = (b as HTMLElement).dataset.rm!;
     cphUi.cases = cphUi.cases.filter((c) => c.id !== id);
-    cphUi.results.delete(id);
-    if (cphUi.problemCode) cph.saveCases(cphUi.problemCode, cphUi.cases);
+    clearCaseResults();
+    saveLegacyCases();
     renderCphCases();
   });
-  let saveTimer: number | undefined;
   host.querySelectorAll("input[data-tl]").forEach((inp) => (inp as HTMLElement).oninput = () => {
     const el = inp as HTMLInputElement;
     const id = el.dataset.tl!;
@@ -1604,52 +1739,71 @@ function renderCphCases() {
     if (!c) return;
     const n = Math.round(+el.value);
     c.timeLimitMs = el.value.trim() === "" || !Number.isFinite(n) ? undefined : Math.min(10000, Math.max(100, n));
-    cphUi.results.delete(id); // limit changed — old verdict's timing no longer applies
-    if (cphUi.problemCode) cph.saveCases(cphUi.problemCode, cphUi.cases);
+    clearCaseResults();
+    saveLegacyCases(true);
   });
   host.querySelectorAll("textarea[data-field]").forEach((ta) => (ta as HTMLElement).oninput = () => {
     const el = ta as HTMLTextAreaElement;
     const id = el.dataset.id!, field = el.dataset.field as "input" | "expected";
     const c = cphUi.cases.find((x) => x.id === id);
     if (!c) return;
+    if (el.value.length > CASE_TEXT_LIMIT) { el.value = c[field] ?? ""; return; }
     c[field] = el.value;
-    cphUi.results.delete(id); // source of truth changed — old verdict is stale
-    clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(() => { if (cphUi.problemCode) cph.saveCases(cphUi.problemCode!, cphUi.cases); }, 400);
+    clearCaseResults();
+    saveLegacyCases(true);
   });
   host.querySelectorAll("input[data-en]").forEach((cb) => (cb as HTMLElement).onchange = () => {
     const el = cb as HTMLInputElement;
     const c = cphUi.cases.find((x) => x.id === el.dataset.en!);
     if (!c) return;
     c.enabled = el.checked;
-    ($("cphMockOut") as HTMLElement).hidden = true; // mixture changed — stale mock verdict
-    if (cphUi.problemCode) cph.saveCases(cphUi.problemCode, cphUi.cases);
-    void paintCphIncludedCount();
+    clearCaseResults();
+    saveLegacyCases();
+    paintCphIncludedCount();
   });
   paintCphIncludedCount();
 }
 
 // how many cases Mock Submit would touch right now
 function paintCphIncludedCount() {
-  const el = $("cphMockOut"); if (!el) return;
+  const el = $("cphCaseCount"); if (!el) return;
   const n = cphUi.cases.filter((c) => c.enabled !== false).length;
-  el.textContent = `${n}/${cphUi.cases.length} case(s) included in Mock Submit`;
+  el.textContent = `${n}/${cphUi.cases.length} case(s) included in Mock Submit · limit ${CASE_LIMIT}`;
   el.hidden = cphUi.cases.length === 0;
+  const add = $("cphAddCase") as HTMLButtonElement;
+  add.disabled = !cphUi.problemCode || cphUi.cases.length >= CASE_LIMIT;
+  paintCaseSave();
+  paintCphImportButtons();
 }
 
 // shared runner core: compiles + runs `cases`, paints per-case badges, returns the
 // response (null on compile failure / error). `silent` lets Mock Submit paint its own
 // summary instead of the step-by-step status line.
 async function cphExecute(cases: cph.CphCase[], silent: boolean): Promise<cph.CphRunResponse | null> {
-  if (cphUi.running) return null;
+  if (cphUi.running || !cphUi.problemCode) return null;
+  const mockError = (message: string) => {
+    const out = $("cphMockOut") as HTMLElement;
+    out.hidden = false; out.className = "err"; out.textContent = "MOCK: " + message;
+  };
   const lk = cphCurrentLangKey();
-  if (!cph.cphSupported(lk)) { if (!silent) void paintCphStatus(); return null; }
+  if (!cph.cphSupported(lk)) {
+    if (silent) mockError("language not supported here yet."); else void paintCphStatus();
+    return null;
+  }
   const tc = cph.toolchainFor(lk);
-  if (!tc) { if (!silent) void paintCphStatus(); return null; }
+  if (!tc) {
+    if (silent) mockError("no " + lk + " compiler/interpreter found on PATH."); else void paintCphStatus();
+    return null;
+  }
   const src = getEditorValue();
-  if (!src.trim()) { if (!silent) ($("cphStatus") as HTMLElement).textContent = "CPH: editor is empty."; return null; }
-  const generation = cphUi.generation, problemCode = cphUi.problemCode, view = viewGen, session = auth.sessionVersion();
-  const alive = () => generation === cphUi.generation && problemCode === cphUi.problemCode && view === viewGen && session === auth.sessionVersion();
+  if (!src.trim()) {
+    if (silent) mockError("editor is empty."); else $("cphStatus").textContent = "CPH: editor is empty.";
+    return null;
+  }
+  const { generation, problemCode, revision } = cphUi;
+  const view = viewGen, session = auth.sessionVersion();
+  const ownsView = () => generation === cphUi.generation && problemCode === cphUi.problemCode && view === viewGen && session === auth.sessionVersion();
+  const alive = () => ownsView() && revision === cphUi.revision;
   const runCases = cases.map(c => ({ ...c }));
   let stopPromise: Promise<unknown> | null = null;
   const cancel = () => { stopPromise ??= cph.stopRun().catch(() => {}); };
@@ -1660,7 +1814,7 @@ async function cphExecute(cases: cph.CphCase[], silent: boolean): Promise<cph.Cp
   const logEl = $("cphCompileLog") as HTMLElement; logEl.hidden = true;
   if (!silent) ($("cphStatus") as HTMLElement).textContent = "CPH: compiling / running…";
   const limitRaw = +($("cphLimit") as HTMLInputElement).value || 2000;
-  const limit = Math.min(10000, Math.max(100, limitRaw));
+  const limit = Math.round(Math.min(10000, Math.max(100, limitRaw)));
   let response: cph.CphRunResponse | null = null;
   try {
     const res = await cph.runAll(lk, src, runCases, limit);
@@ -1668,10 +1822,11 @@ async function cphExecute(cases: cph.CphCase[], silent: boolean): Promise<cph.Cp
     if (!res.compile_ok) {
       logEl.hidden = false;
       logEl.textContent = res.compile_log || "compile failed (no output captured).";
-      if (!silent) ($("cphStatus") as HTMLElement).textContent = "CPH: compile failed.";
+      if (silent) mockError("compile failed.");
+      else ($("cphStatus") as HTMLElement).textContent = "CPH: compile failed.";
     } else {
       // full sweep replaces results; subset sweeps (Mock) merge so untouched badges survive
-      if (cases.length === cphUi.cases.length) {
+      if (runCases.length === cphUi.cases.length) {
         cphUi.results = new Map(res.results.map((r) => [r.id, r]));
       } else {
         const merged = new Map(cphUi.results);
@@ -1690,14 +1845,19 @@ async function cphExecute(cases: cph.CphCase[], silent: boolean): Promise<cph.Cp
     if (!alive()) return null;
     const msg = "CPH: " + ((e as Error)?.message || String(e));
     if (!silent) ($("cphStatus") as HTMLElement).textContent = msg;
-    else { const out = $("cphMockOut") as HTMLElement; out.hidden = false; out.className = "err"; out.textContent = "MOCK: " + msg.slice(5); }
+    else mockError(msg.slice(5));
   } finally {
     if (stopPromise) await stopPromise;
     if (cancelLegacyRun === cancel) cancelLegacyRun = null;
-    cphUi.running = false; runBtn.disabled = false;
-    if (mockBtn) mockBtn.disabled = false;
-    renderCphCases();
-    if (!alive()) void paintCphStatus();
+    cphUi.running = false;
+    ($("cphMock") as HTMLButtonElement).disabled = false;
+    if (alive()) {
+      runBtn.disabled = false;
+      if (response) renderCphCases();
+    } else if (ownsView() && lk === cphCurrentLangKey()) {
+      runBtn.disabled = false;
+      $("cphStatus").textContent = "CPH: inputs changed during the run. Run again to score them.";
+    } else void paintCphStatus();
   }
   return response;
 }
@@ -1710,6 +1870,7 @@ async function runCph() {
 // ---------- mock submit: score the ENABLED cases locally, judge-shaped summary ----------
 // Never posts anywhere. The summary says mock out loud — the disclosure is the feature.
 async function mockSubmit() {
+  if (cphUi.running) return;
   const out = $("cphMockOut") as HTMLElement;
   out.hidden = false;
   const enabled = cphUi.cases.filter((c) => c.enabled !== false);
@@ -1718,6 +1879,8 @@ async function mockSubmit() {
   if (!enabled.length) { out.className = "warn"; out.textContent = "MOCK: no cases included — enable some TCs, or use run all."; return; }
   if (!scored.length) { out.className = "warn"; out.textContent = "MOCK: no included case has an expected output — fill expected fields, or use run all."; return; }
 
+  out.className = "muted";
+  out.textContent = "MOCK: compiling / running…";
   const res = await cphExecute(scored, true);
   if (!res) return;
   const byId = new Map(res.results.map((r) => [r.id, r]));
@@ -1749,131 +1912,179 @@ function wireCph() {
     if (!panel.hidden) void paintCphStatus(); // first open: kick off (cached after) toolchain detection
   };
   ($("cphAddCase") as HTMLButtonElement).onclick = () => {
+    if (!cphUi.problemCode || cphUi.cases.length >= CASE_LIMIT) return;
     cphUi.cases.push(cph.newCase());
-    if (cphUi.problemCode) cph.saveCases(cphUi.problemCode, cphUi.cases);
+    clearCaseResults();
+    saveLegacyCases();
     renderCphCases();
   };
   ($("cphRunAll") as HTMLButtonElement).onclick = () => void runCph();
   ($("cphImport") as HTMLButtonElement).onclick = () => void cphImportCases();
   ($("cphImportMore") as HTMLButtonElement).onclick = () => void cphImportCases();
   ($("cphMock") as HTMLButtonElement).onclick = () => void mockSubmit();
+  $("cphLimit").oninput = clearCaseResults;
   renderCphCases();
 }
+window.addEventListener("pagehide", flushCaseSave);
 
 // ---------- mock harvest: pull I/Os for this problem out of past submissions ----------
 // The judge already serves SubmissionCase.input / .output / .answer to viewable
 // submissions (GET /submissions/{id} + /cases[], contract-listed). So "past mine"
 // is a legitimate read-only source: feed those I/Os into the local runner and
 // score offline. Results stay mock — the banner says so, loudly.
-const MOCK_CAP = 40;
-
 function cphNormalizeKey(s: string): string {
   return String(s ?? "").replace(/\r\n/g, "\n").split("\n").map((l) => l.trimEnd()).join("\n").trimEnd();
 }
 
 function cphCphKeyFor(c: cph.CphCase): string {
-  return cphNormalizeKey(c.input) + "\u0000" + cphNormalizeKey(c.expected || "");
+  return JSON.stringify([cphNormalizeKey(c.input), cphNormalizeKey(c.expected || "")]);
 }
 
-// Shared by the page-sweep harvester and the single-submission "→ CPH" pull (lane 4):
-// extracts importable cases from one submission's cases[], deduping against `seen` and
-// respecting whatever's left of the MOCK_CAP budget. Mutates cphUi.cases directly.
-function cphIngestCaseList(cs: any[], seen: Set<string>, capRemaining: number): number {
-  let added = 0;
+function collectImportedCases(cs: unknown[], pool: cph.CphCase[], seen: Set<string>, limit: number) {
   for (const c of cs) {
-    if (added >= capRemaining) break;
-    const input = c?.input;
-    const expected = c?.output ?? c?.answer;
-    if (typeof input !== "string" || input.length > 100_000) continue;
-    const cand: cph.CphCase = { id: cph.newCase().id, input, expected: typeof expected === "string" ? expected : "" };
+    if (pool.length >= limit) break;
+    if (!c || typeof c !== "object") continue;
+    const row = c as Record<string, unknown>;
+    const input = row.input;
+    const rawExpected = row.output ?? row.answer;
+    if (typeof input !== "string" || input.length > CASE_TEXT_LIMIT) continue;
+    if (typeof rawExpected === "string" && rawExpected.length > CASE_TEXT_LIMIT) continue;
+    const cand = { ...cph.newCase(), input, expected: typeof rawExpected === "string" ? rawExpected : "" };
     const k = cphCphKeyFor(cand);
     if (seen.has(k)) continue;
     seen.add(k);
-    cphUi.cases.push(cand);
-    added++;
+    pool.push(cand);
   }
+}
+
+function appendImportedCases(cases: cph.CphCase[]): number {
+  const seen = new Set(cphUi.cases.map(cphCphKeyFor));
+  const before = cphUi.cases.length;
+  for (const c of cases) {
+    if (cphUi.cases.length >= CASE_LIMIT) break;
+    const k = cphCphKeyFor(c);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    cphUi.cases.push(c);
+  }
+  const added = cphUi.cases.length - before;
+  if (added) { clearCaseResults(); saveLegacyCases(); renderCphCases(); }
   return added;
 }
 
-// lane 3: page-at-a-time sweep. `cphImportState.page` advances on every call so a second
-// click (the "more past TCs" button) continues where the last one left off instead of
-// re-scanning page 1; the ≤40-case cap and the ≤6-detail-fetches-per-click throttle both
-// stay exactly as before.
-const PAGE_SIZE = 20;
-const cphImportState: { page: number; exhausted: boolean } = { page: 1, exhausted: false };
+interface LegacyCaseImport { page: number; remaining: number[]; exhausted: boolean; active: boolean }
+const IMPORT_PAGE_SIZE = 20;
+const IMPORT_DETAIL_LIMIT = 6;
+let cphImportState: LegacyCaseImport = { page: 1, remaining: [], exhausted: false, active: false };
+
+function paintCphImportButtons() {
+  const { page, remaining, exhausted, active } = cphImportState;
+  const done = exhausted && !remaining.length;
+  const available = !!cphUi.problemCode && cphUi.cases.length < CASE_LIMIT && !done;
+  const more = $("cphImportMore") as HTMLButtonElement;
+  more.hidden = !available || page === 1;
+  more.disabled = active;
+  const start = $("cphImport") as HTMLButtonElement;
+  start.disabled = !available || active;
+}
+
+function legacyCaseImportOwner(code: string, state: LegacyCaseImport) {
+  const session = auth.sessionVersion(), generation = viewGen, context = submitCtx;
+  return () => context !== null && context.problem === S.problem && context.problem.code === code && context === submitCtx
+    && session === auth.sessionVersion() && generation === viewGen
+    && cphUi.problemCode === code && cphImportState === state;
+}
 
 async function cphImportCases() {
-  const code = S.problem?.code;
+  const code = cphUi.problemCode, state = cphImportState;
   const t = auth.accessToken();
-  if (!code || !t) { ($("cphStatus") as HTMLElement).textContent = "CPH: open a problem first, and log in."; return; }
-  if (!cphUi.problemCode || cphUi.problemCode !== code) cphResetFor(code);
-  const importBtn = $("cphImport") as HTMLButtonElement; importBtn.disabled = true;
-  const moreBtn = $("cphImportMore") as HTMLButtonElement | null; if (moreBtn) { moreBtn.disabled = true; moreBtn.hidden = true; }
-  ($("cphStatus") as HTMLElement).textContent = `CPH: harvesting past submissions (page ${cphImportState.page})…`;
+  if (!code || !t || state.active || cphUi.cases.length >= CASE_LIMIT || (state.exhausted && !state.remaining.length)) return;
+  const alive = legacyCaseImportOwner(code, state);
+  if (!alive()) return;
+  state.active = true;
+  paintCphImportButtons();
+  const status = $("cphImportStatus");
+  status.textContent = "CPH: loading cases from past submissions…";
+  const candidates: cph.CphCase[] = [];
   const seen = new Set(cphUi.cases.map(cphCphKeyFor));
-  let added = 0, scanned = 0, fetched = 0, hitInViewable = false;
+  let attempted = 0, skipped = 0;
   try {
-    const mine: any[] = await api.submissions(t, { problem: code, page: cphImportState.page, page_size: PAGE_SIZE });
-    cphImportState.exhausted = mine.length < PAGE_SIZE;
-    for (const row of mine) {
-      if (fetched >= 6 || cphUi.cases.length >= MOCK_CAP) break;
-      const id = row.id;
-      if (id == null) continue;
-      scanned++;
-      let d: any;
-      try { d = await api.submission(t, Number(id)); }
-      catch { continue; } // 403/404 on old/private submissions — just skip
-      fetched++;
-      if (d && d.can_view_detail === false) continue;
-      hitInViewable = true;
-      const cs: any[] = Array.isArray(d?.cases) ? d.cases : [];
-      added += cphIngestCaseList(cs, seen, MOCK_CAP - cphUi.cases.length);
+    if (!state.remaining.length) {
+      const mine = await api.submissions(t, { problem: code, page: state.page, page_size: IMPORT_PAGE_SIZE });
+      if (!alive()) return;
+      if (!Array.isArray(mine)) throw new Error("unexpected submissions response");
+      state.remaining = mine.slice(0, IMPORT_PAGE_SIZE).filter(row => row?.problem === code)
+        .map(row => row.id).filter(id => Number.isSafeInteger(id) && id > 0);
+      state.exhausted = mine.length < IMPORT_PAGE_SIZE;
+      state.page++;
     }
-    cphImportState.page++;
-    if (cphUi.problemCode) cph.saveCases(cphUi.problemCode, cphUi.cases);
-    renderCphCases();
-    const note = [
-      added ? `${added} case(s) imported from ${fetched} submission(s)` : "no importable case I/Os found this page",
-      hitInViewable ? "" : " (none viewable — details locked)",
-      scanned - fetched > 0 ? ` · ${scanned - fetched} submission(s) skipped` : "",
-      " — mock — not judged",
-    ].filter(Boolean).join("");
-    ($("cphStatus") as HTMLElement).textContent = "CPH: " + note;
-    // note stays on screen until the next status paint (run, toggle, lang change).
-    if (moreBtn) moreBtn.hidden = cphImportState.exhausted || cphUi.cases.length >= MOCK_CAP;
+    while (state.remaining.length && attempted < IMPORT_DETAIL_LIMIT && cphUi.cases.length + candidates.length < CASE_LIMIT) {
+      const id = state.remaining[0];
+      attempted++;
+      try {
+        const d = await api.submission(t, id);
+        if (!alive()) return;
+        if (d?.id !== id || d.problem !== code || d.can_view_detail === false || !Array.isArray(d.cases)) skipped++;
+        else collectImportedCases(d.cases, candidates, seen, CASE_LIMIT - cphUi.cases.length);
+      } catch (e) {
+        if (!alive()) return;
+        if (!(e instanceof ApiError) || (e.status !== 403 && e.status !== 404)) throw e;
+        skipped++;
+      }
+      state.remaining.shift();
+    }
+    const added = appendImportedCases(candidates);
+    status.textContent = `CPH: ${added ? `${added} case(s) imported` : "no new importable cases"}`
+      + (skipped ? ` · ${skipped} submission(s) unavailable` : "") + " · mock — not judged";
   } catch (e) {
-    ($("cphStatus") as HTMLElement).textContent = "CPH: harvest failed — " + humanError(e);
+    if (alive()) {
+      appendImportedCases(candidates);
+      status.textContent = "CPH: import interrupted — " + humanError(e);
+    }
   } finally {
-    importBtn.disabled = false;
-    if (moreBtn) moreBtn.disabled = false;
+    state.active = false;
+    if (alive()) paintCphImportButtons();
   }
 }
 
 // lane 4: pull one specific submission's cases, from the submissions tab's "→ CPH" link.
 async function cphImportFromSubmission(id: number, problemCode: string) {
   const t = auth.accessToken();
-  if (!t) return;
-  if (!S.problem || S.problem.code !== problemCode) await openProblem({ code: problemCode });
-  else showView("#v-solve"); // already loaded — openProblem's own showView only fires on (re)load
-  const panel = $("cphPanel") as HTMLElement; panel.hidden = false;
-  void paintCphStatus();
-  ($("cphStatus") as HTMLElement).textContent = `CPH: pulling cases from submission #${id}…`;
+  if (!t || !Number.isSafeInteger(id) || id <= 0 || !problemCode) return;
+  const session = auth.sessionVersion();
+  if (submitCtx?.join !== "public" || submitCtx.problem?.code !== problemCode) {
+    if (!await openProblem({ code: problemCode })) return;
+  }
+  const state = cphImportState;
+  const alive = legacyCaseImportOwner(problemCode, state);
+  if (session !== auth.sessionVersion() || !alive() || state.active) return;
+  showView("#v-solve");
+  $("cphPanel").hidden = false;
+  const status = $("cphImportStatus");
+  if (cphUi.cases.length >= CASE_LIMIT) { status.textContent = `CPH: case limit reached (${CASE_LIMIT}).`; return; }
+  state.active = true;
+  paintCphImportButtons();
+  status.textContent = `CPH: pulling cases from submission #${id}…`;
   try {
-    const d: any = await api.submission(t, id); // can_view_detail checked below, before touching cases[]
+    const d = await api.submission(t, id);
+    if (!alive()) return;
+    if (d?.id !== id || d.problem !== problemCode) throw new Error("submission does not match this problem");
     if (d?.can_view_detail === false) {
-      ($("cphStatus") as HTMLElement).textContent = `CPH: submission #${id} detail is locked — nothing to pull.`;
+      status.textContent = `CPH: submission #${id} detail is locked.`;
       return;
     }
-    const cs: any[] = Array.isArray(d?.cases) ? d.cases : [];
+    const candidates: cph.CphCase[] = [];
     const seen = new Set(cphUi.cases.map(cphCphKeyFor));
-    const got = cphIngestCaseList(cs, seen, MOCK_CAP - cphUi.cases.length);
-    if (cphUi.problemCode) cph.saveCases(cphUi.problemCode, cphUi.cases);
-    renderCphCases();
-    ($("cphStatus") as HTMLElement).textContent = got
+    collectImportedCases(Array.isArray(d.cases) ? d.cases : [], candidates, seen, CASE_LIMIT - cphUi.cases.length);
+    const got = appendImportedCases(candidates);
+    status.textContent = got
       ? `CPH: ${got} case(s) pulled from #${id} — mock — not judged.`
       : `CPH: submission #${id} had no new importable cases.`;
   } catch (e) {
-    ($("cphStatus") as HTMLElement).textContent = "CPH: " + humanError(e);
+    if (alive()) status.textContent = "CPH: " + humanError(e);
+  } finally {
+    state.active = false;
+    if (alive()) paintCphImportButtons();
   }
 }
 

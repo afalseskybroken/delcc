@@ -36,6 +36,14 @@ async function probeBridge(): Promise<InvokeFn | null> {
   return invokeFn;
 }
 
+async function readResponseText(response: Response): Promise<string> {
+  try { return await response.text(); }
+  catch (e) {
+    if (response.ok) throw e;
+    return "";
+  }
+}
+
 export async function transport(
   method: string,
   url: string,
@@ -58,7 +66,9 @@ export async function transport(
     return { status: env.status, json, text: env.body };
   }
   const r = await fetch(url, { method, headers, body: bodyText });
-  const text = await r.text().catch(() => "");
+  // An interrupted success body is a failed read. Keep known HTTP errors
+  // actionable even if their optional explanatory body was interrupted.
+  const text = await readResponseText(r);
   let json: any = {};
   try { json = JSON.parse(text); } catch { json = {}; }
   if (r.status >= 400) logError(`api ${method} ${url} -> ${r.status}`);
@@ -78,9 +88,11 @@ export async function fetchAsset(url: string): Promise<string | null> {
   }
   try {
     const r = await fetch(url, { headers: { Accept: "image/*" }, signal: AbortSignal.timeout(10_000) });
-    if (!r.ok) return null;
     const ct = (r.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-    if (!ct.startsWith("image/")) return null;
+    if (!r.ok || !ct.startsWith("image/")) {
+      void r.body?.cancel().catch(() => {});
+      return null;
+    }
     // pass #141 (wave-8 W8-01): stream the body and bail the moment it would cross the
     // cap — arrayBuffer() used to allocate the complete response BEFORE the size check,
     // so a chunked server could balloon the dev-page's memory past the advertised cap.
@@ -89,14 +101,16 @@ export async function fetchAsset(url: string): Promise<string | null> {
     if (!reader) return null;
     const parts: Uint8Array[] = [];
     let size = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      size += value.byteLength;
-      if (size > MAX) { void reader.cancel().catch(() => {}); return null; }
-      parts.push(value);
-    }
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        size += value.byteLength;
+        if (size > MAX) { void reader.cancel().catch(() => {}); return null; }
+        parts.push(value);
+      }
+    } finally { reader.releaseLock(); }
     const bytes = new Uint8Array(size);
     let off = 0;
     for (const p of parts) { bytes.set(p, off); off += p.byteLength; }
@@ -110,7 +124,7 @@ export async function fetchAsset(url: string): Promise<string | null> {
 // is CORS-blocked on profile pages; plain-browser dev keeps a best-effort fetch.
 export async function siteGet(path: string): Promise<TransportResponse> {  const direct = async (): Promise<TransportResponse> => {
     const r = await fetch(`https://oj.tmathcoding.vn${path}`, { headers: { Accept: "text/html" }, signal: AbortSignal.timeout(10_000) });
-    return { status: r.status, json: {}, text: await r.text().catch(() => "") };
+    return { status: r.status, json: {}, text: await readResponseText(r) };
   };
   try {
     const inv = await invoke();
@@ -166,7 +180,9 @@ export interface CphCompileResponse { compile_ok: boolean; compile_log: string; 
 export async function cphDetect(force = false): Promise<CphToolchain[]> {
   const inv = await invoke();
   if (!inv) return [];
-  try { return (await inv("cph_detect", { force })) as unknown as CphToolchain[]; } catch { return []; }
+  // A failed desktop probe is retryable. Only a successful empty scan (or
+  // browser dev without a bridge) can establish that no tools are available.
+  return (await inv("cph_detect", { force })) as unknown as CphToolchain[];
 }
 
 // pass #78: mirror the Settings toolchain override into the shell's execution allowlist

@@ -5,7 +5,7 @@ import { cphSupported, toolchainOverride, setToolchainOverride, CPH_LANGS, detec
 import { LANG_DISPLAY } from "../lib/langmap";
 import { logSnapshot, clearLog, onLog, formatEntries } from "../lib/applog";
 import { esc, text, button, errorBox, empty, copyText, sanitizeFooterNote } from "./ui";
-import { applyPreferences, read, write, savePreferences, type Preferences, WINDOW_TITLE_KEY, WINDOW_ICON_KEY, FOOTER_NOTE_KEY, setWindowIcon, resetWindowIdentity } from "./preferences";
+import { clamp, read, write, savePreferences, type Preferences, WINDOW_TITLE_KEY, FOOTER_NOTE_KEY, setWindowTitle, setWindowIcon, resetWindowIdentity } from "./preferences";
 import manifest from "../../package.json";
 
 const REPO_URL = "https://github.com/afalseskybroken/delcc";
@@ -49,6 +49,9 @@ export function renderSettings(host: HTMLElement, prefs: Preferences, onChange: 
     <section class="tm-card tm-settings-section"><h2>${text("settings.identity")}</h2><p class="tm-muted">${text("settings.identityHint")}</p><div class="tm-field"><label for="tm-win-title">${text("settings.winTitle")}</label><input id="tm-win-title" spellcheck="false" maxlength="120" placeholder="${text("settings.winTitlePlaceholder")}" value="${esc(read(WINDOW_TITLE_KEY))}"><small class="tm-muted">${text("settings.winTitleHint")}</small></div><div class="tm-field"><label for="tm-win-icon">${text("settings.winIcon")}</label><input id="tm-win-icon" type="file" accept="image/png,image/x-icon,image/vnd.microsoft.icon,image/jpeg,image/webp"><small class="tm-muted">${text("settings.winIconHint")}</small><div data-icon-state class="tm-muted" role="status" aria-live="polite"></div></div><div class="tm-field"><label for="tm-footer-note">${text("settings.footerNote")}</label><input id="tm-footer-note" spellcheck="false" maxlength="240" placeholder="${text("app.independent")}" value="${esc(read(FOOTER_NOTE_KEY))}"><small class="tm-muted">${text("settings.footerNoteHint")}</small></div>${button("settings.identityReset", "identity-reset")}</section><section class="tm-card tm-settings-section"><h2>${text("settings.advanced")}</h2><label class="tm-check"><input id="tm-debug-fields" type="checkbox"${prefs.debugServerFields ? " checked" : ""}>${text("settings.debugFields")}</label><small class="tm-muted">${text("settings.debugFieldsHint")}</small></section><section class="tm-card tm-settings-section"><h2>${text("settings.versions")}</h2><dl class="tm-versions"><div><dt>${text("app.clientVersion")}</dt><dd><button type="button" class="tm-button" data-action="open-releases" title="${text("app.releasesTap")}"><b>delcc</b> ${esc(manifest.version)}</button></dd></div><div><dt>${text("app.requiredVersion")}</dt><dd>${esc(clientVersion() || "—")}</dd></div><div><dt>${text("app.github")}</dt><dd>${button("app.github", "open-github")}</dd></div></dl><p class="tm-muted">${text("app.independent")}</p></section>
     <section class="tm-card tm-settings-section"><h2>${text("settings.logs")}</h2><pre class="tm-log-view" data-log-view>${esc(formatEntries(logSnapshot()))}</pre><div class="tm-toolbar">${button("settings.logsCopy", "log-copy")}${button("settings.logsClear", "log-clear")}</div><p class="tm-muted">${text("settings.logsHint")}</p></section></div></div>`;
   const initialLocale = prefs.locale;
+  const statementSize = host.querySelector<HTMLInputElement>("#tm-statement-size")!;
+  const editorSize = host.querySelector<HTMLInputElement>("#tm-editor-size")!;
+  const editorPreview = host.querySelector<HTMLElement>(".tm-preview pre")!;
   host.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input,select").forEach(control => {
     if (control.id.startsWith("tm-tc-")) return; // toolchain overrides wire separately
     control.onchange = () => {
@@ -56,8 +59,11 @@ export function renderSettings(host: HTMLElement, prefs: Preferences, onChange: 
       prefs.theme = val("tm-theme") as Preferences["theme"];
       prefs.locale = val("tm-locale") as Preferences["locale"];
       prefs.statementFont = val("tm-statement-font"); prefs.editorFont = val("tm-editor-font");
-      prefs.statementSize = Math.max(12, Math.min(28, Number(val("tm-statement-size")) || 16));
-      prefs.editorSize = Math.max(10, Math.min(28, Number(val("tm-editor-size")) || 14));
+      prefs.statementSize = clamp(statementSize.valueAsNumber, 12, 28, 16);
+      prefs.editorSize = clamp(editorSize.valueAsNumber, 10, 28, 14);
+      statementSize.value = String(prefs.statementSize);
+      editorSize.value = String(prefs.editorSize);
+      editorPreview.style.fontSize = `${prefs.editorSize}px`;
       prefs.wordWrap = (host.querySelector("#tm-wrap") as HTMLInputElement).checked;
       prefs.minimap = (host.querySelector("#tm-minimap") as HTMLInputElement).checked;
       prefs.debugServerFields = (host.querySelector("#tm-debug-fields") as HTMLInputElement).checked;
@@ -104,45 +110,65 @@ export function renderSettings(host: HTMLElement, prefs: Preferences, onChange: 
     rebuild("tm-statement-font", STATEMENT_FONTS, host.querySelector<HTMLSelectElement>("#tm-statement-font")?.value ?? "");
     rebuild("tm-editor-font", EDITOR_FONTS, host.querySelector<HTMLSelectElement>("#tm-editor-font")?.value ?? "");
   })();
-  // toolchain overrides (audit #48): saved on change, no full re-render; the state
-  // line names the actual binary in auto mode — "<path> [auto-detected]" (pass #54)
-  for (const l of CPH_LANGS) {
-    if (!cphSupported(l.key)) continue;
-    const input = host.querySelector<HTMLInputElement>(`#tm-tc-${l.key}`)!;
-    input.value = toolchainOverride(l.key);
-    const state = host.querySelector<HTMLElement>(`[data-tc-state="${l.key}"]`);
-    let detected: CphToolchain | undefined;
-    const paint = () => {
-      if (toolchainOverride(l.key)) { if (state) state.textContent = t("settings.tcManual"); return; }
-      if (detected) {
-        if (state) state.textContent = t("settings.tcAutoDetected", { path: detected.binary });
-        input.placeholder = detected.binary;
-      } else if (state) state.textContent = t("settings.tcNoneDetected");
+  const toolRows = CPH_LANGS.filter(l => cphSupported(l.key)).map(({ key }) => ({
+    key,
+    input: host.querySelector<HTMLInputElement>(`#tm-tc-${key}`)!,
+    state: host.querySelector<HTMLElement>(`[data-tc-state="${key}"]`)!,
+  }));
+  let toolchains: CphToolchain[] = [];
+  let toolState: "loading" | "ready" | "error" = "loading";
+  const paintTool = ({ key, input, state }: typeof toolRows[number]) => {
+    const manual = toolchainOverride(key);
+    const detected = toolState === "ready" ? toolchains.find(tc => tc.lang_key === key) : undefined;
+    input.placeholder = detected?.binary ?? t("settings.tcAuto");
+    state.textContent = manual ? t("settings.tcManual")
+      : detected ? t("settings.tcAutoDetected", { path: detected.binary })
+      : t(toolState === "loading" ? "common.loading" : toolState === "error" ? "common.error" : "settings.tcNoneDetected");
+  };
+  for (const row of toolRows) {
+    const { key, input } = row;
+    input.value = toolchainOverride(key);
+    input.onchange = () => {
+      setToolchainOverride(key, input.value);
+      input.value = toolchainOverride(key);
+      paintTool(row);
     };
-    paint();
-    input.onchange = () => { setToolchainOverride(l.key, input.value); paint(); };
-    void detectOnce().then(tcs => {
-      if (disposed) return;
-      detected = tcs.find(t => t.lang_key === l.key);
-      paint();
-    }).catch(() => { /* detection unavailable — the [None detected] line stays */ });
   }
   // pass #103 (Official parity): the Settings-level default submission language —
   // applied by the solve view to problems with no language stored in the draft, when
   // the problem allows it. Blank = no default (the last-used follow stands alone).
   const defaultLang = host.querySelector<HTMLSelectElement>("#tm-default-lang");
   if (defaultLang) defaultLang.onchange = () => write("delcc-tmath-default-lang", defaultLang.value);
-  // pass #103 (He's honesty): the auto-detect answer renders WITHOUT waiting for the
-  // button — the exact binaries when found, [None detected] when the probe answers
-  // empty. The button stays as the manual re-run.
-  {
-    const out = host.querySelector<HTMLElement>("#tm-tools");
-    if (out) out.textContent = t("common.loading");
-    void detectOnce().then(tcs => {
-      if (disposed) return;
-      if (out) out.innerHTML = tcs.length ? tcs.map(tool => `<p><b>${esc(tool.label)}</b> <code>${esc(tool.binary)}</code><br><span class="tm-muted">${esc(tool.version)}</span></p>`).join("") : empty("settings.noTools");
-    }).catch(e => { if (!disposed && out) out.innerHTML = errorBox(e); });
-  }
+  const toolButton = host.querySelector<HTMLButtonElement>('[data-action="tools"]')!;
+  const toolSummary = host.querySelector<HTMLElement>("#tm-tools")!;
+  let toolScan = 0;
+  const scanTools = async (force: boolean) => {
+    const scan = ++toolScan;
+    toolButton.disabled = force;
+    toolSummary.textContent = t("common.loading");
+    toolState = "loading";
+    toolRows.forEach(paintTool);
+    const current = () => !disposed && scan === toolScan;
+    try {
+      // Only explicit rescans bypass the shell and frontend caches.
+      const detected = await (force ? forceRedetect() : detectOnce());
+      if (!current()) return;
+      toolchains = detected;
+      toolState = "ready";
+      toolSummary.innerHTML = detected.length ? detected.map(tool => `<p><b>${esc(tool.label)}</b> <code>${esc(tool.binary)}</code><br><span class="tm-muted">${esc(tool.version)}</span></p>`).join("") : empty("settings.noTools");
+    } catch (e) {
+      if (!current()) return;
+      toolState = "error";
+      toolSummary.innerHTML = errorBox(e);
+    } finally {
+      if (current()) {
+        toolRows.forEach(paintTool);
+        toolButton.disabled = false;
+      }
+    }
+  };
+  toolButton.onclick = () => scanTools(true);
+  void scanTools(false);
   // diagnostics log: live view while Settings is open; copy/clear are manual
   const logView = host.querySelector<HTMLElement>("[data-log-view]")!;
   const unlog = onLog(() => { logView.textContent = formatEntries(logSnapshot()); });
@@ -159,16 +185,19 @@ export function renderSettings(host: HTMLElement, prefs: Preferences, onChange: 
   // pass #106: window identity — live-applied, persisted in its own keys, boot re-applies.
   const winTitle = host.querySelector<HTMLInputElement>("#tm-win-title")!;
   const iconState = host.querySelector<HTMLElement>("[data-icon-state]")!;
-  winTitle.onchange = () => {
-    const clean = winTitle.value.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 120);
-    winTitle.value = clean;
-    write(WINDOW_TITLE_KEY, clean);
-    void (async () => {
-      try {
-        const { applyIdentity } = await import("../lib/transport");
-        await applyIdentity(clean, null, false);
-      } catch { /* plain-browser dev */ }
-    })();
+  let identityAction = 0;
+  const startIdentity = () => {
+    iconState.textContent = t("common.loading");
+    return ++identityAction;
+  };
+  const finishIdentity = (action: number, message: string) => {
+    if (!disposed && action === identityAction) iconState.textContent = message;
+  };
+  winTitle.onchange = async () => {
+    const action = startIdentity();
+    const pending = setWindowTitle(winTitle.value);
+    winTitle.value = read(WINDOW_TITLE_KEY);
+    finishIdentity(action, await pending === "applied" ? "" : t("common.error"));
   };
   // pass #127 (He): the sidebar footnote is user-customizable — empty restores the
   // default line; the change lands in the open shell immediately (same document) —
@@ -189,31 +218,21 @@ export function renderSettings(host: HTMLElement, prefs: Preferences, onChange: 
   winIcon.onchange = async () => {
     const file = winIcon.files?.[0];
     if (!file) return;
-    iconState.textContent = t("common.loading");
+    winIcon.value = "";
+    const action = startIdentity();
     const result = await setWindowIcon(file);
-    iconState.textContent = t(result === "applied" ? "settings.identityApplied"
+    finishIdentity(action, result === "superseded" ? "" : t(result === "applied" ? "settings.identityApplied"
       : result === "tooBig" ? "settings.identityTooBig"
       : result === "storage" ? "settings.identityStorage"
-      : "settings.identityBadIcon");
+      : result === "badIcon" ? "settings.identityBadIcon"
+      : "common.error"));
+  };
+  host.querySelector<HTMLButtonElement>('[data-action="identity-reset"]')!.onclick = async () => {
     winIcon.value = "";
-  };
-  host.querySelector<HTMLButtonElement>('[data-action="identity-reset"]')!.onclick = () => {
-    resetWindowIdentity();
-    winTitle.value = "";
-    iconState.textContent = t("settings.identityCleared");
-  };
-  const btn = host.querySelector<HTMLButtonElement>('[data-action="tools"]')!;
-  btn.onclick = async () => {
-    btn.disabled = true;
-    const out = host.querySelector<HTMLElement>("#tm-tools")!;
-    out.textContent = t("common.loading");
-    try {
-      // pass #129 (attack-surface A5): the button IS the explicit re-scan — force=true
-      // skips the shell's 60 s detection cache and refreshes the frontend cache too.
-      const tools = await forceRedetect(); if (disposed) return;
-      out.innerHTML = tools.length ? tools.map(tool => `<p><b>${esc(tool.label)}</b> <code>${esc(tool.binary)}</code><br><span class="tm-muted">${esc(tool.version)}</span></p>`).join("") : empty("settings.noTools");
-    } catch (e) { if (!disposed) out.innerHTML = errorBox(e); }
-    finally { if (!disposed) btn.disabled = false; }
+    const action = startIdentity();
+    const pending = resetWindowIdentity();
+    winTitle.value = read(WINDOW_TITLE_KEY);
+    finishIdentity(action, t(await pending === "applied" ? "settings.identityCleared" : "common.error"));
   };
   return () => { disposed = true; unlog(); };
 }

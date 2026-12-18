@@ -49,8 +49,10 @@ thành công trên hosted runner cho source commit
 minh đường artifact mặc định. Nhánh provenance tuỳ chọn không được bật; lần chạy
 thật đầu tiên có bật nó và việc verify attestation vẫn chưa được xác minh.
 
-scripts/write-build-evidence.mjs từ chối source tracked/index bẩn hoặc GITHUB_SHA
-không khớp. Nó ghi full commit/tree, hash byte từng file tracked/artifact, các lệnh
+`scripts/write-build-evidence.mjs` yêu cầu thư mục gốc của checkout và danh sách
+file tracked không rỗng. Nó từ chối khi file tracked hoặc index có thay đổi,
+`GITHUB_SHA` không khớp hoặc HEAD thay đổi ở lần kiểm tra cuối. Nó ghi đầy đủ
+commit và tree, hash byte từng file tracked và artifact, các lệnh
 thực sự exit 0 và hash file toolchain. Nó không ghi đè output đã có; chỉ ghi metadata
 CI cho phép, không dump environment, credential hay profile user. Bản ghi chỉ phủ
 file tracked, không phủ file untracked. Dependency npm/Rust gắn với lockfile, không

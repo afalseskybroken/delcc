@@ -44,7 +44,8 @@ CPH runner. API access depends on the server CORS policy.
 
 ```
 cd delcc   # the clone directory is named after the repo
-npm run tauri dev     # dev shell with hot reload
+npm ci
+npm run tauri dev     # dev shell with hot reload. Stop it before building.
 npm run tauri build   # release bundle; targets: "all" (see src-tauri/tauri.conf.json)
 ```
 
@@ -96,8 +97,8 @@ DELCC_LAYOUT=wip npm run tauri dev        # early original-UI iteration
 
 Same for release builds: `DELCC_LAYOUT=tmath npm run tauri build`. Omitting the
 variable builds **baseplate**. PowerShell form: `$env:DELCC_LAYOUT="tmath"` before
-the build. Note the window title also switches with the layout (`tmath` presents
-as "TMATH Code Client", matching the official client's title for seamless use).
+the build. The default `tmath` window title is `delcc`. Other layouts use
+`delcc — custom frontend`. A custom title takes precedence.
 
 ## Test suites
 
@@ -108,12 +109,13 @@ as "TMATH Code Client", matching the official client's title for seamless use).
 | Infrastructure regressions | `node --test scripts/test-audit-infra.mjs` |
 | Shared auth/storage/streams | `node --experimental-vm-modules scripts/test-audit-shared.mjs` |
 | Frontend lifecycle/data | `node --experimental-vm-modules scripts/test-audit-frontend.mjs` |
+| Legacy case ownership and Settings | `node scripts/test-legacy-ui.mjs` and `node scripts/test-settings-ui.mjs` |
+| Workspace, homework and community state (offline browser) | `node scripts/test-audit-workspace.mjs` — extracted production functions, system Chrome |
 | Graph regressions | `node scripts/test-audit-frontend-graph.mjs` |
 | Bundle closure | `node scripts/test-dist-closure.mjs` — after build |
 | i18n key drift (3 locales + Dict interface) | `node scripts/lint-i18n.mjs` |
 | Version consistency (manifests + README release names) | `node scripts/lint-versions.mjs` |
 | Markdown statement rendering | `node --experimental-vm-modules scripts/test-tmath-md.mjs` |
-| Unwrap bundle security | `node scripts/test-unwrap-bundle.mjs` (13) — maintainer-local: imports the gitignored `tools/unwrap-bundle.mjs` |
 | Session integrity | `node --experimental-vm-modules tools/verify-session-integrity.mjs` |
 | Security markup | `node --test scripts/security-markup.test.mjs` |
 | Statement renderer (browser) | `node scripts/test-tmath-statement.mjs` — offline Vite fixture, system Chrome |
@@ -167,8 +169,8 @@ available from the repo root with Python 3.12+:
 the Rust producer/consumer smoke on Windows and Linux; hosted success must be
 checked separately from local Windows results.
 
-`cargo test --locked production_pdb_ -- --ignored --test-threads=1` selects seven
-Python-only wire and production-I/O smokes. Both Windows and Linux CI run this
+`cargo test --locked production_pdb_ -- --ignored --test-threads=1` selects the
+Python-only wire and production-I/O smokes, including exit status and final diagnostics. Both Windows and Linux CI run this
 filter with an absolute Python path and a three-minute outer deadline. Assertions
 cover real progress under wrong-nonce noise, bounded flood output, control-EOF
 cleanup, stolen-command timeout/recovery and partial control-output recovery.
@@ -182,19 +184,19 @@ the Python process.
 
 ## Release ritual
 
-1. Pass entry in `todo.md` (what / why / gates / hashes).
-2. All gates above green; `vite build` output fresh (watch stale-dist).
-3. Version bump per the two-spellings rule: for example, release name
-   `delcc-v0.3.62a-alpha` and machine fields `0.3.62-alpha`: `package.json`, `package-lock.json` (both root
-   version positions), `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` (the app
-   package), `src-tauri/tauri.conf.json`, and both README headings — all seven
-   files must agree.
-4. Stage `../ship-staging/delcc-v<name>/`: binary, README.txt (EN+VI, what's-new,
-   honest network use, limitations), and `hash.txt` (SHA-256 of the executable
-   only). Publish the ZIP checksum separately in release notes or asset metadata.
-5. Zip, record both executable and ZIP hashes in the pass entry. Attach the full source commit,
-   tool versions and build evidence. Follow [release verification](RELEASE-VERIFICATION.md);
-   unsigned evidence does not establish publisher identity or reproducibility.
+1. Update all seven version files **before** running the gates and building.
+   For example, the release tag `v0.3.62a-alpha` corresponds to machine version
+   `0.3.62-alpha` in `package.json`, `package-lock.json` (both root positions),
+   `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` (the app package), and
+   `src-tauri/tauri.conf.json`. Both README headings use the release tag.
+2. Run the gates, build fresh frontend assets before Rust and record the full
+   source commit, toolchain, layout and checks in the maintainer ledger.
+3. Stage `delcc.exe`, a versioned ZIP containing that same executable as its only
+   entry, and `hash.txt` containing `delcc.exe SHA256=<UPPERCASE HEX>`. The ZIP
+   for the example above is `delcc-v0.3.62a-alpha.zip`.
+4. Record the SHA-256 of each final file and publish the ZIP checksum separately
+   in the release notes or asset metadata. Follow [release verification](RELEASE-VERIFICATION.md)
+   for publisher identity and reproducibility limits.
 
 ## CI target and feature coverage
 

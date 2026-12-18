@@ -9,7 +9,7 @@
 // woff/ttf font references (the woff2-only rewrite held) and no Excalidraw locale
 // chunk outside delcc's three languages may exist. Exit 0 = closure holds.
 import { readdirSync, readFileSync, existsSync, statSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
@@ -28,7 +28,18 @@ const files = [];
 })(root);
 
 const rel = new Set(files.map((f) => f.slice(root.length + 1).replace(/\\/g, "/")));
-const referenced = new Set();
+// A pile of orphaned chunks can exceed both size thresholds after the entry
+// page or its module tag disappears. Require the actual Vite startup path.
+const html = rel.has("index.html") ? readFileSync(join(root, "index.html"), "utf8") : "";
+const entries = [...html.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<script\s+([^>]+)>/gi)]
+  .filter(([, attrs]) => /(?:^|\s)type\s*=\s*["']module["']/i.test(attrs))
+  .map(([, attrs]) => /(?:^|\s)src\s*=\s*["'](?:\.?\/)?(assets\/[\w.-]+\.js)["']/i.exec(attrs)?.[1])
+  .filter(Boolean);
+if (!entries.length || entries.some(name => !rel.has(name) || !statSync(join(root, name)).size)) {
+  console.error("dist-closure FAILED: index.html must load an emitted, nonempty module from assets/");
+  process.exit(1);
+}
+const referenced = new Set(entries);
 let checked = 0;
 for (const f of files) {
   if (!/\.(html|js|css)$/.test(f)) continue;
@@ -42,11 +53,11 @@ for (const f of files) {
   // each against the referencing file's directory; a ref escaping dist/ is not
   // a dist-closure concern and is skipped.
   for (const m of text.matchAll(/["'](\.{1,2}\/[A-Za-z0-9._/-]+\.(?:js|css|wasm|json))["']/g)) {
-    const rrp = join(dirname(f), m[1]).slice(root.length + 1).replace(/\\/g, "/");
+    const rrp = relative(root, join(dirname(f), m[1])).replace(/\\/g, "/");
     if (!rrp.startsWith("..")) referenced.add(rrp);
   }
 }
-let missing = [];
+const missing = [];
 let slimDead = 0;
 // pass #176: absence is judged against the slim's own contract, not blanket-failed.
 // (a) Excalidraw's locale map KEYS ("./locales/xx-YY.json" inside percentages-*.js)
@@ -71,21 +82,24 @@ for (const r of referenced) {
   missing.push(r);
 }
 // the slim invariants
-const katexCss = files.filter((f) => /katex.*\.css$/.test(f));
-const badFontRefs = [];
-for (const f of katexCss) {
+// Vite can merge the KaTeX rules into any CSS chunk. Check every stylesheet,
+// including quoted URLs, and catch unreferenced fallback files left on disk.
+const badFontRefs = [...rel].filter(name => /(?:^|\/)KaTeX_[^/]+\.(?:woff|ttf)$/i.test(name));
+for (const f of files.filter(name => name.endsWith(".css"))) {
   const text = readFileSync(f, "utf8");
-  for (const m of text.matchAll(/url\(([^)]*\.(?:woff|ttf))\)/g)) badFontRefs.push(`${f.slice(root.length + 1)}: ${m[1]}`);
+  for (const m of text.matchAll(/url\(\s*["']?([^)'"\s]*KaTeX_[^)'"\s]*\.(?:woff|ttf))(?:[?#][^)'"\s]*)?["']?\s*\)/gi)) {
+    badFontRefs.push(`${f.slice(root.length + 1)}: ${m[1]}`);
+  }
 }
-// F9 (the Gemini audit): the raw paths carry BACKSLASHES on Windows — the
-// forward-slash regexes never matched and the check was always []. The normalized
-// rel set (forward slashes, root-relative) is what the regexes expect.
-const strayLocales = [...rel].filter((f) => /assets\/[a-z]{2,3}(-[A-Z]{2,3})?-[A-Z0-9]{8}-/.test(f) && !/\/(en|vi-VN|zh-CN)-[A-Z0-9]{8}-/.test(f));
+const strayLocales = [...rel].filter(name => {
+  const match = chunkRule.exec(name);
+  return match && !keep.has(match[1]);
+});
 
 if (missing.length || badFontRefs.length || strayLocales.length) {
   console.error("dist-closure FAILED:");
   if (missing.length) console.error("  referenced but absent:", missing.slice(0, 12), missing.length > 12 ? `(+${missing.length - 12} more)` : "");
-  if (badFontRefs.length) console.error("  katex css woff/ttf refs:", badFontRefs.slice(0, 6));
+  if (badFontRefs.length) console.error("  KaTeX woff/ttf files or references:", badFontRefs.slice(0, 6));
   if (strayLocales.length) console.error("  stray locale chunks:", strayLocales.slice(0, 6));
   process.exit(1);
 }

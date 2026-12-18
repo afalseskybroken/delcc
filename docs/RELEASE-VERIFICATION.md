@@ -54,8 +54,10 @@ That run validated the default artifact path only. The optional provenance path
 was not enabled; its first real enabled run and attestation verification remain
 unverified.
 
-scripts/write-build-evidence.mjs refuses a dirty tracked checkout or index and
-mismatched GITHUB_SHA, records the full commit/tree, exact tracked-file byte hashes,
+`scripts/write-build-evidence.mjs` requires the checkout root and a nonempty
+tracked file list. It refuses dirty tracked files or index, a mismatched
+`GITHUB_SHA`, or a changed HEAD at the final check. It records the full
+commit and tree, exact tracked-file byte hashes,
 artifact byte hashes, explicit successful commands and a toolchain-file hash.
 It refuses an existing output file. Only allowlisted CI metadata is included;
 it does not dump environment variables, credentials or user profiles. Its record

@@ -31,17 +31,20 @@ open-source libraries, credited here with their licenses.
   input parsers ride Set membership + in-place pushes instead of O(n²) scans
   (`parseGraphInput.ts`, both parsers, order and dedup semantics unchanged), and
   `animateGraph`/`GraphCanvas` gained a cancellation return so the 90 FPS render
-  loop and its window keydown listener stop on unmount; the patch file
-  (patches/age-c11b36ad.patch) was REGENERATED in passes #144, #145 (the resizeGraph re-clamp) and #152 (the view transform + wheel gestures) to fold these hunks
-  in — it applies to a pristine c11b36ad checkout and reproduces the vendored
-  sources byte-for-byte.
+  loop and its window keydown listener stop on unmount. Later in-tree
+  customizations add graph-size limits, resize re-clamping, view transforms and
+  zoom/pan input, transformed export, and hidden-canvas lifecycle handling.
+  The maintained patch records selected changes, but is not a complete byte-for-byte
+  recipe for every current in-tree modification; treat the vendored source as the
+  authoritative implementation.
 - **[Excalidraw](https://github.com/excalidraw/excalidraw)** (MIT, 0.18.1) — the
   sketch tab (Vẽ nháp), the same library the official client's sketch tool loads.
   Rendered as a React component inside the tools panel (lazy chunk) together
   with its own stylesheet (`@excalidraw/excalidraw/index.css`, pass #113 — the
   component ships its styles, and without the import it renders unstyled),
   fonts served from the bundle — no CDN. The scene persists locally in
-  delcc-sketch-scene (localStorage, elements only, debounced).
+  delcc-sketch-scene in localStorage (elements and their referenced image files,
+  debounced).
 - **The Excalidraw font set** shipped under `public/excalidraw/fonts/` (five
   families: Excalifont, Nunito, Liberation Sans, Cascadia Code, ComicShanns —
   byte-identical to the npm package's own set) carries its own licenses, bundled

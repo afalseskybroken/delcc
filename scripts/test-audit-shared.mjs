@@ -191,5 +191,132 @@ test('A25d: late legacy stream handles close after disposal and late REST result
  const stop=f.get('verdict').watchVerdict({id:1,participationId:2,token:()=> 'fixture',onState(){painted++},onTimeout(){throw Error('unexpected timeout')},onError(){throw Error('unexpected error')}});
  stop();open.resolve({close(){closed++}});detail.resolve({is_terminal:true});await flush();assert.equal(closed,1);assert.equal(painted,0);
 });
+test('Tool detection retries a failed desktop scan and retains the last good result on rescan failure',async()=>{
+ const calls=[];
+ const core={Channel:class{},invoke:async(cmd,{force})=>{
+  assert.equal(cmd,'cph_detect');calls.push(force);
+  if(calls.length!==2)throw Error('detection unavailable');
+  return [{lang_key:'cpp',binary:'cached-compiler'}];
+ }};
+ const f=await fixture(['transport','cph'],{core,globals:{window:{__TAURI_INTERNALS__:{}}}});
+ const c=f.get('cph');
+ await assert.rejects(c.detectOnce(),/detection unavailable/);
+ assert.equal((await c.detectOnce())[0].binary,'cached-compiler');
+ await assert.rejects(c.forceRedetect(),/detection unavailable/);
+ assert.equal((await c.detectOnce())[0].binary,'cached-compiler');
+ assert.deepEqual(calls,[false,false,true]);
+ const browser=await fixture(['transport','cph'],{core,globals:{window:{}}});
+ assert.deepEqual(plain(await browser.get('cph').detectOnce()),[]);
+});
+test('Settings rescan and concurrent reads share the latest toolchain result',async()=>{
+ const initial=defer(),rescan=defer(),calls=[];
+ const core={Channel:class{},invoke:async(cmd,{force})=>{
+  assert.equal(cmd,'cph_detect');calls.push(force);return force?rescan.promise:initial.promise;
+ }};
+ const f=await fixture(['transport','cph'],{core,globals:{window:{__TAURI_INTERNALS__:{}}}});
+ const c=f.get('cph'),first=c.detectOnce(),refresh=c.forceRedetect(),second=c.forceRedetect(),read=c.detectOnce();
+ rescan.resolve([{lang_key:'cpp',binary:'new'}]);await flush();
+ initial.resolve([{lang_key:'cpp',binary:'old'}]);await first;
+ for(const rows of await Promise.all([refresh,second,read,c.detectOnce()]))assert.equal(rows[0].binary,'new');
+ assert.equal(c.toolchainFor('cpp').binary,'new');assert.deepEqual(calls,[false,true]);
+});
+test('Case pool imports never erase unreadable or partly invalid stored data',async()=>{
+ const pool=JSON.stringify({format:'delcc-cases',version:1,cases:[{input:'new'}]});
+ for(const raw of ['bad JSON','{}',JSON.stringify([{id:'valid',input:'old'},null])]){
+  const f=await fixture(['cph'],{storage:new Map([['cph-tc:x',raw]])});
+  assert.throws(()=>f.get('cph').importCasePool('x',pool),/could not be read/);
+  assert.equal(f.storage.get('cph-tc:x'),raw);
+ }
+ let writes=0;
+ const f=await fixture(['cph'],{globals:{localStorage:{getItem(){throw Error('storage offline')},setItem(){writes++}}}});
+ assert.throws(()=>f.get('cph').importCasePool('x',pool),/could not be read/);assert.equal(writes,0);
+});
+test('Duplicate-only case imports leave the original pool untouched even when storage is full',async()=>{
+ const pool=JSON.stringify({format:'delcc-cases',version:1,cases:[{input:'old'}]});let writes=0;
+ const f=await fixture(['cph'],{globals:{localStorage:{getItem:()=>JSON.stringify([{id:'valid',input:'old'}]),setItem(){writes++;throw Error('quota')}}}});
+ assert.deepEqual(plain(f.get('cph').importCasePool('x',pool)),{added:0,skipped:1});assert.equal(writes,0);
+});
+test('Development and malformed manifests cannot consume an installer notice',async()=>{
+ const manifest={required_version:'1.0.1',installer_url:'fixture',release_id:'first',platform:'windows-x64'};
+ let feed=manifest;
+ const f=await fixture(['updater'],{stubs:{'./api':{api:{release:async()=>feed}}}}),check=f.get('updater').checkForUpdate;
+ assert.equal(await check(),null);
+ for(const bad of [{required_version:'1.0.2',development:true},{required_version:'1.0.2'},{...manifest,required_version:123}]){
+  feed=bad;assert.equal(await check(),null);assert.equal(f.storage.get('delcc-last-seen-release'),'1.0.1');
+ }
+ feed={...manifest,required_version:'1.0.2'};
+ const notice=await check();assert.equal(notice.prevVersion,'1.0.1');assert.equal(notice.version,'1.0.2');assert.equal(await check(),null);
+});
+test('Browser streams stop on a terminal event, including events followed by more frames in the same chunk',async()=>{
+ const f=await streamFixture(['event: down\ndata: end\n\nevent: ready\ndata: {}\n\nevent: update\ndata: 1\n\n']);
+ const handle=await f.handle();assert.equal(await f.down,'end');await flush();
+ assert.equal(f.ready.length,0);assert.equal(f.updates.length,0);assert.equal(f.counters().cancels,1);handle.close();
+});
+test('Closing while fetch is opening cancels a late silent stream without calling onDown',async()=>{
+ const response=defer(),events=[];let cancels=0;
+ const f=await fixture(['substream'],{core:{invoke(){},Channel:class{}},globals:{window:{},fetch:()=>response.promise}});
+ const handle=await f.get('substream').openSubmissionStream({type:'public'},'fixture',{onReady:()=>events.push('ready'),onUpdate:()=>events.push('update'),onDown:()=>events.push('down')});
+ handle.close();handle.close();
+ const body=new ReadableStream({cancel(){cancels++}});response.resolve({ok:true,status:200,body});await flush();
+ assert.equal(cancels,1);assert.equal(body.locked,false);assert.deepEqual(events,[]);
+});
+test('Terminal native events before IPC resolves close once, suppress later messages and never enter browser fallback',async()=>{
+ let channel,fetches=0;const stops=[],events=[];
+ const core={Channel:class{},invoke:async(cmd,args)=>{
+  if(cmd==='submission_stream_stop'){stops.push(args.id);return;}
+  channel=args.onEvent;
+  channel.onmessage(JSON.stringify({event:'down',data:'HTTP 503'}));
+  channel.onmessage(JSON.stringify({event:'ready',data:'{}'}));return 42;
+ }};
+ const f=await fixture(['substream'],{core,globals:{window:{__TAURI_INTERNALS__:{}},fetch(){fetches++}}});
+ const handle=await f.get('substream').openSubmissionStream({type:'public'},'fixture',{onReady:()=>events.push('ready'),onUpdate:()=>events.push('update'),onDown:r=>events.push(r)});
+ channel.onmessage(JSON.stringify({event:'closed',data:'EOF'}));
+ assert.deepEqual(stops,[42]);handle.close();handle.close();assert.deepEqual(stops,[42]);assert.deepEqual(events,['HTTP 503']);assert.equal(fetches,0);
+});
+test('Verdict updates during a pending detail request schedule one immediate follow-up and release timers',async()=>{
+ const first=defer(),second=defer(),states=[];let handlers,closed=0,reads=0;
+ const f=await fixture(['verdict'],{stubs:{'./api':{api:{submission:()=>++reads===1?first.promise:second.promise}},'./substream':{openSubmissionStream:async(_kind,_token,h)=>{handlers=h;return {close(){closed++}}}}}});
+ const stop=f.get('verdict').watchVerdict({id:1,participationId:2,token:()=> 'fixture',onState:s=>states.push(s.is_terminal),onTimeout:assert.fail,onError:assert.fail});
+ handlers.onReady({});handlers.onUpdate();handlers.onUpdate();first.resolve({is_terminal:false});await flush();
+ assert.equal(reads,2);assert.deepEqual(states,[false]);second.resolve({is_terminal:true});await flush();
+ stop();assert.deepEqual(states,[false,true]);assert.equal(closed,1);assert.equal(f.timers.size,0);
+});
+test('Verdict deadline covers an unresolved detail and rejects late results, including late stream handles',async()=>{
+ const open=defer(),detail=defer(),events=[];let closed=0;
+ const f=await fixture(['verdict'],{stubs:{'./api':{api:{submission:()=>detail.promise}},'./substream':{openSubmissionStream:()=>open.promise}}});
+ f.get('verdict').watchVerdict({id:1,participationId:2,maxMs:750,token:()=> 'fixture',onState:()=>events.push('state'),onTimeout:last=>events.push(last),onError:assert.fail});
+ const timer=[...f.timers.values()].find(t=>t.ms===750);assert.ok(timer);timer.fn();
+ open.resolve({close(){closed++}});detail.resolve({is_terminal:true});await flush();
+ assert.deepEqual(events,[null]);assert.equal(closed,1);assert.equal(f.timers.size,0);
+});
+test('Verdict watcher stops before a poll if the session vanished',async()=>{
+ let reads=0,active=true;
+ const f=await fixture(['verdict'],{stubs:{'./api':{api:{submission:async()=>{reads++;return {is_terminal:false}}}},'./substream':{openSubmissionStream:assert.fail}}});
+ f.get('verdict').watchVerdict({id:1,token:()=>active?'fixture':null,onState(){},onTimeout:assert.fail,onError:assert.fail});
+ await flush();active=false;const poll=[...f.timers.values()].find(t=>t.ms===2000);assert.ok(poll);poll.fn();await flush();
+ assert.equal(reads,1);assert.equal(f.timers.size,0);
+});
+test('Export and import preserve the expected-output checkbox state',async()=>{
+ const f=await fixture(['cph']),c=f.get('cph');
+ c.saveCases('x',[{id:'one',input:'1',expected:null},{id:'two',input:'2',expected:''}]);
+ c.importCasePool('y',c.exportCasePool('x'));
+ assert.deepEqual(plain(c.loadCases('y').map(row=>row.expected)),[null,'']);
+});
+test('Browser body failures reject successful reads and retain the known HTTP error status',async()=>{
+ let status=200;const f=await fixture(['transport'],{core:{invoke(){}},globals:{window:{},AbortSignal,fetch:async()=>({status,ok:status===200,text:async()=>{throw Error('interrupted')}})}});
+ const t=f.get('transport');
+ await assert.rejects(t.transport('GET','fixture',{}),/interrupted/);
+ await assert.rejects(t.siteGet('/fixture'),/interrupted/);
+ status=503;assert.deepEqual(plain(await t.transport('GET','fixture',{})),{status:503,text:'',json:{}});
+});
+test('Browser asset fetch cancels rejected bodies and releases accepted and oversized readers',async()=>{
+ let response,cancels=0;const f=await fixture(['transport'],{core:{invoke(){}},globals:{window:{},AbortSignal,fetch:async()=>response}});
+ for(const [ok,type,size,expected]of [[false,'image/png',1,null],[true,'text/html',1,null],[true,'image/png',2000001,null],[true,'image/png',1,'data:image/png;base64,AA==']]){
+  const body=new ReadableStream({start(c){c.enqueue(new Uint8Array(size));if(expected)c.close()},cancel(){cancels++;return new Promise(()=>{})}});
+  response={ok,body,headers:{get:()=>type}};
+  assert.equal(await f.get('transport').fetchAsset('fixture'),expected);assert.equal(body.locked,false);
+ }
+ assert.equal(cancels,3);
+});
 let passed=0;for(const[name,run]of tests){let timeout;try{await Promise.race([run(),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error("regression timed out")),5000)})]);clearTimeout(timeout);passed++;console.log('PASS '+name)}catch(e){clearTimeout(timeout);console.error('FAIL '+name);console.error(e);process.exitCode=1;break}}
 console.log(`${passed}/${tests.length} audit shared contracts passed`);

@@ -21,7 +21,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Stdio};
-use crate::process::ManagedChild as Child;
+use crate::process::{decode_output, ManagedChild as Child};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -599,21 +599,18 @@ fn mi_exit(record:&str)->(bool,Option<i32>) {
     }
 }
 
-fn decode_output(bytes:&[u8], truncated:bool)->String {
-    let mut end=bytes.len();
-    if truncated {
-        // Only trim an incomplete final code point; genuine invalid bytes retain
-        // the same lossy decoding policy as program output elsewhere.
-        let start=end.saturating_sub(4);
-        for i in (start..end).rev() {
-            if bytes[i] & 0xc0 != 0x80 {
-                let width=match bytes[i] { 0xc2..=0xdf=>2, 0xe0..=0xef=>3, 0xf0..=0xf4=>4, _=>1 };
-                if end-i<width && bytes[i+1..].iter().all(|b| b & 0xc0==0x80) { end=i; }
-                break;
-            }
-        }
+// Both engines display the first 64 KiB. An extra byte distinguishes exact fit
+// from truncation without a metadata/read race or loading the full output file.
+fn read_debug_output(path: &Path) -> (String, bool) {
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open(path) else { return (String::new(), false); };
+    let mut bytes = Vec::new();
+    if file.take((OUTPUT_SNAPSHOT_CAP + 1) as u64).read_to_end(&mut bytes).is_err() {
+        return (String::new(), false);
     }
-    String::from_utf8_lossy(&bytes[..end]).into_owned()
+    let truncated = bytes.len() > OUTPUT_SNAPSHOT_CAP;
+    bytes.truncate(OUTPUT_SNAPSHOT_CAP);
+    (decode_output(&bytes, truncated), truncated)
 }
 
 impl Session {
@@ -719,40 +716,13 @@ impl Session {
         }
     }
 
-    fn read_output(&self) -> (String, bool) {
-        // pass #123 (attack-surface P2): O(cap) read — a debug session is exactly where
-        // a program prints in a loop, and this used to `std::fs::read` the ENTIRE file
-        // on every step/continue/next before throwing away all but the first cap bytes.
-        // Display semantics preserved exactly: the file's FIRST cap bytes (what the
-        // old code showed after truncation), same UTF-8 boundary handling, same flag.
-        let len = match std::fs::metadata(&self.out_path) {
-            Ok(m) => m.len(),
-            Err(_) => return (String::new(), false), // nothing flushed yet — honest empty
-        };
-        if len == 0 {
-            return (String::new(), false);
-        }
-        let truncated = len > OUTPUT_SNAPSHOT_CAP as u64;
-        let want = if truncated { OUTPUT_SNAPSHOT_CAP } else { len as usize };
-        use std::io::Read;
-        let mut bytes = Vec::with_capacity(want);
-        match std::fs::File::open(&self.out_path) {
-            Ok(f) => {
-                if f.take(want as u64).read_to_end(&mut bytes).is_err() {
-                    return (String::new(), false);
-                }
-            }
-            Err(_) => return (String::new(), false),
-        }
-        let mut s = decode_output(&bytes, truncated);
-        if truncated {
-            s.push_str(OUTPUT_TRUNCATION_MARK);
-        }
-        (s, truncated)
-    }
-
     fn snapshot(&mut self, stop_raw: &str) -> Result<DebugSnapshot, String> {
-        let (output, output_truncated) = self.read_output();
+        let (mut output, mut output_truncated) = read_debug_output(&self.out_path);
+        if output_truncated || output.len() > OUTPUT_SNAPSHOT_CAP {
+            truncate_tail_bytes(&mut output, OUTPUT_SNAPSHOT_CAP - OUTPUT_TRUNCATION_MARK.len());
+            output.push_str(OUTPUT_TRUNCATION_MARK);
+            output_truncated = true;
+        }
         let stopped_v = stop_raw.strip_prefix("*stopped,").unwrap_or("");
         let (exited,exit_code)=mi_exit(stopped_v);
         if exited {
@@ -1086,6 +1056,7 @@ pub struct PdbSession {
     rx: BoundedRecv<String>, // PDB control stdout; debuggee stderr is drained separately
     out_path: PathBuf,
     stderr_tail: std::sync::Arc<Mutex<VecDeque<String>>>, // drained continuously, display-capped
+    stderr_reader: std::thread::JoinHandle<()>,
     protocol_tail: VecDeque<String>,
     locals_nonce: String,
     overflow: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1294,7 +1265,7 @@ fn spawn_pdb_stderr_tail_reader(
     child_stderr: std::process::ChildStderr,
     tail: std::sync::Arc<Mutex<VecDeque<String>>>,
     shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) {
+) -> std::thread::JoinHandle<()> {
     use std::sync::atomic::Ordering;
     std::thread::spawn(move || {
         let mut reader = BufReader::new(child_stderr);
@@ -1309,7 +1280,7 @@ fn spawn_pdb_stderr_tail_reader(
                 Ok(None) | Err(_) => break,
             }
         }
-    });
+    })
 }
 
 fn drain_pdb_stderr_tail(tail: &Mutex<VecDeque<String>>) -> Vec<String> {
@@ -1423,49 +1394,48 @@ impl PdbSession {
         receive_pdb_locals(&self.rx, &self.cancel, &self.locals_nonce, &mut self.protocol_tail, Instant::now() + STEP_TIMEOUT)
     }
 
-    fn read_output(&self) -> (String, bool) {
-        // same O(cap) shape as the gdb lane — the program's stdout file, first cap bytes
-        let len = match std::fs::metadata(&self.out_path) {
-            Ok(m) => m.len(),
-            Err(_) => return (String::new(), false),
-        };
-        if len == 0 {
-            return (String::new(), false);
-        }
-        let truncated = len > OUTPUT_SNAPSHOT_CAP as u64;
-        let want = if truncated { OUTPUT_SNAPSHOT_CAP } else { len as usize };
-        use std::io::Read;
-        let mut bytes = Vec::with_capacity(want);
-        match std::fs::File::open(&self.out_path) {
-            Ok(f) => {
-                if f.take(want as u64).read_to_end(&mut bytes).is_err() {
-                    return (String::new(), false);
-                }
-            }
-            Err(_) => return (String::new(), false),
-        }
-        (String::from_utf8_lossy(&bytes[..bytes.len().min(OUTPUT_SNAPSHOT_CAP)]).into_owned(), truncated)
-    }
-
     fn snapshot(&mut self, line: Option<u32>, function: Option<String>) -> Result<DebugSnapshot, String> {
         let (locals, locals_truncated) = self.query_locals()?;
-        let (mut output, output_truncated) = self.read_output();
+        let (mut output, output_truncated) = read_debug_output(&self.out_path);
         let diagnostics = drain_pdb_stderr_tail(&self.stderr_tail);
         let lines = self.protocol_tail.drain(..).chain(diagnostics).collect::<Vec<_>>();
         let output_truncated = append_pdb_output(&mut output, output_truncated, lines);
         Ok(DebugSnapshot { line, function, locals, locals_truncated, output, output_truncated, exited: false, exit_code: None, overflow: false })
     }
 
-    fn exited_snapshot(&mut self) -> DebugSnapshot {
-        // pass #164 (W11-L06): the overflow verdict rides the snapshot — an exit caused
-        // by the output watcher's cap is flagged, never an anonymous exit_code: None
-        // that the UI would paint as code 0.
-        let (mut output, output_truncated) = self.read_output();
+    // The control pipe and stderr reach EOF independently. Allow the wrapper to
+    // exit and the diagnostic reader to finish its last line, but never block
+    // indefinitely on a closed control stream or an inherited stderr handle.
+    fn finish_protocol(&mut self) -> Result<Option<i32>, String> {
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            if self.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("the step was interrupted by Stop".into());
+            }
+            let expired = Instant::now() >= deadline;
+            if self.stderr_reader.is_finished() || expired {
+                if let Some(status) = self.child.try_wait().map_err(|e| format!("pdb exit: {e}"))? {
+                    // Retire the process group now that the parent was reaped.
+                    // The visible session and build directory still belong to Stop.
+                    self.shutdown()?;
+                    return Ok(status.code());
+                }
+                if expired { return Ok(None); } // EOF alone does not establish an exit code
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn exited_snapshot(&mut self) -> Result<DebugSnapshot, String> {
+        let exit_code = self.finish_protocol()?;
+        // A watcher-initiated shutdown is reported explicitly, independently
+        // of whether the OS supplied a numeric exit status.
+        let (mut output, output_truncated) = read_debug_output(&self.out_path);
         let diagnostics = drain_pdb_stderr_tail(&self.stderr_tail);
         let lines = self.protocol_tail.drain(..).chain(diagnostics).collect::<Vec<_>>();
         let output_truncated = append_pdb_output(&mut output, output_truncated, lines);
         let overflow = self.overflow.load(std::sync::atomic::Ordering::SeqCst);
-        DebugSnapshot { line: None, function: None, locals: Vec::new(), locals_truncated: false, output, output_truncated, exited: true, exit_code: None, overflow }
+        Ok(DebugSnapshot { line: None, function: None, locals: Vec::new(), locals_truncated: false, output, output_truncated, exited: true, exit_code, overflow })
     }
 
     fn step(&mut self, kind: &str) -> Result<DebugSnapshot, String> {
@@ -1478,7 +1448,7 @@ impl PdbSession {
         self.send(cmd)?;
         match self.wait_location(STEP_TIMEOUT)? {
             Some((line, function)) => self.snapshot(Some(line), function),
-            None => Ok(self.exited_snapshot()), // protocol EOF; Stop owns verified child retirement
+            None => self.exited_snapshot(),
         }
     }
 }
@@ -1530,7 +1500,7 @@ fn start_pdb(params: StartParams) -> Result<DebugSnapshot, String> {
     let watcher_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     spawn_line_reader(stdout, tx, pending.clone(), watcher_stop.clone());
     let stderr_tail = std::sync::Arc::new(Mutex::new(VecDeque::new()));
-    spawn_pdb_stderr_tail_reader(stderr, stderr_tail.clone(), watcher_stop.clone());
+    let stderr_reader = spawn_pdb_stderr_tail_reader(stderr, stderr_tail.clone(), watcher_stop.clone());
     let overflow = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let engine_pid=child.id();
     #[cfg(windows)]
@@ -1544,6 +1514,7 @@ fn start_pdb(params: StartParams) -> Result<DebugSnapshot, String> {
         rx: BoundedRecv { rx, pending },
         out_path,
         stderr_tail,
+        stderr_reader,
         protocol_tail: std::collections::VecDeque::new(),
         locals_nonce,
         overflow,
@@ -1585,6 +1556,7 @@ fn start_pdb(params: StartParams) -> Result<DebugSnapshot, String> {
         // pass #126: diagnose-on-fail — the wrapper's stderr (the real traceback) rides
         // in the tail; the error carries it instead of a blind "may fail on import"
         None => {
+            let _ = s.finish_protocol()?;
             let tail: String = drain_pdb_stderr_tail(&s.stderr_tail).into_iter().chain(s.protocol_tail.drain(..)).collect::<Vec<_>>().join("\n");
             Err(if tail.is_empty() {
                 "the wrapper exited before the first stop — the draft may fail on import".into()
@@ -1925,6 +1897,23 @@ for size in [23, cap + 257]:
         push_pdb_tail(&mut tail, "a".into());
         push_pdb_tail(&mut tail, "b".repeat(PDB_TAIL_BYTES - 2));
         assert_eq!(tail.len(), 2, "joined lines fit the budget exactly");
+    }
+
+    #[test]
+    fn debugger_output_distinguishes_full_and_split_unicode_at_the_cap() {
+        let path = std::env::temp_dir().join(format!("delcc-debug-prefix-{}", std::process::id()));
+        let text = format!("{}界", "x".repeat(OUTPUT_SNAPSHOT_CAP - 3));
+        let mut file = std::fs::File::create_new(&path).unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+        let exact = read_debug_output(&path);
+        drop(file);
+        std::fs::write(&path, format!("a{text}")).unwrap();
+        let split = read_debug_output(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(exact, (text, false));
+        assert!(split.1);
+        assert_eq!(split.0.len(), OUTPUT_SNAPSHOT_CAP - 2);
+        assert!(!split.0.contains(char::REPLACEMENT_CHARACTER));
     }
 
     #[test]

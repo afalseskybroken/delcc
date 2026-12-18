@@ -16,12 +16,16 @@ export interface UpdateNotice {
 // null = nothing to show (dev channel, or server version unchanged since last boot that showed a banner).
 export async function checkForUpdate(platform = "windows-x64"): Promise<UpdateNotice | null> {
   const m = await api.release(platform); // raw() already retries once on 426 via X-Client-Version bump
-  if (!m?.required_version) return null; // malformed feed — never paint a meaningless banner
+  // Only remember installable releases. The development feed can carry the
+  // same version as a later installer and must not consume its notification.
+  if (!m || typeof m !== "object" || ("development" in m && m.development) || !("installer_url" in m)) return null;
+  if (![m.required_version, m.installer_url, m.release_id, m.platform].every(
+    field => typeof field === "string" && field.trim().length > 0,
+  )) return null;
   const prev = (() => { try { return localStorage.getItem(LS); } catch { return null; } })();
   if (prev === m.required_version) return null; // already told the user about this exact version
   try { localStorage.setItem(LS, m.required_version); } catch { /* private mode — reshow next boot, fine */ }
   if (prev === null) return null; // first run on this profile: nothing to compare against yet, stay quiet
-  if ("development" in m && m.development) return null; // dev channel manifest carries no installer
   return { version: m.required_version, prevVersion: prev, manifest: m };
 }
 

@@ -32,4 +32,38 @@ const settle=()=>new Promise(resolve=>setImmediate(resolve));
 await test('A16b tools graph import and delayed resize are disposed with the owning panel',async()=>{let resolve;const promise=new Promise(r=>resolve=r);let mounts=0,updates=0,events=0;const cleanups=[],timers=[];const fields={};const root={isConnected:true,querySelector(selector){return fields[selector]??=(selector.includes('edges')||selector.includes('roots')?{value:''}:selector.includes('relabel')?{value:'0'}:{hidden:true,checked:false,textContent:''});}};const mod={mountAge(){mounts++;return{nodes:0,edges:0};},updateAge(){updates++;return{nodes:0,edges:0};}};const run=vm.runInNewContext(compile(fn('src/tmath/tools.ts','wireGraph')+'\nwireGraph;'),{require:()=>promise,panelResizeCleanups:cleanups,t:(_k,v)=>JSON.stringify(v),logError(){},document:{documentElement:{classList:{contains:()=>false}}},window:{dispatchEvent(){events++;}},Event:class{},setTimeout:f=>(timers.push(f),timers.length),clearTimeout(){}});const push=run(root);push();cleanups.forEach(f=>f());root.isConnected=false;resolve(mod);await settle();assert.equal(mounts,0);assert.equal(events,0);
 const cleanups2=[];const run2=vm.runInNewContext(compile(fn('src/tmath/tools.ts','wireGraph')+'\nwireGraph;'),{require:()=>mod,panelResizeCleanups:cleanups2,t:(_k,v)=>JSON.stringify(v),logError(){},document:{documentElement:{classList:{contains:()=>false}}},window:{dispatchEvent(){events++;}},Event:class{},setTimeout:f=>(timers.push(f),timers.length),clearTimeout(){}});root.isConnected=true;run2(root)();await settle();assert.equal(mounts,1);cleanups2.forEach(f=>f());for(const f of timers)f();await settle();assert.equal(updates,0);});
 await test('A21b undo ignores hidden graph and editable or unrelated focus',()=>{const{node,sf}=nodeFor('src/vendor/age/components/animateGraph.ts','keydownHandler');const arrow=node.initializer.getText(sf);class Element{constructor(edit=false){this.edit=edit;}closest(){return this.edit?this:null;}}const pane={hidden:true};const canvas=new Element();canvas.isConnected=true;canvas.closest=selector=>selector === "[data-pane]" ? pane : null;canvas.getClientRects=()=>[{}];canvas.contains=x=>x===canvas;const annotation=new Element();annotation.contains=x=>x===annotation;const doc={activeElement:canvas};let undos=0;const factory=vm.runInNewContext(compile(`let undoMS=0;const keydownHandler=${arrow};keydownHandler;`),{Element,document:doc,canvas,canvasAnnotation:annotation,performance:{now:()=>1000},undo:()=>undos++});const event=target=>({target,key:'z',ctrlKey:true,metaKey:false,preventDefault(){}});factory(event(canvas));assert.equal(undos,0);pane.hidden=false;doc.activeElement=new Element(true);factory(event(doc.activeElement));assert.equal(undos,0);doc.activeElement=new Element(false);factory(event(doc.activeElement));assert.equal(undos,0);doc.activeElement=canvas;factory(event(canvas));assert.equal(undos,1);});
+
+await test('Tools grid ticks advance across large offsets and subnormal spans', () => {
+  const ticks = vm.runInNewContext(compile(fn('src/tmath/tools.ts', 'plotTicks') + '\nplotTicks;'));
+  assert.deepEqual(Array.from(ticks(-10, 10)), [-10, -8, -6, -4, -2, 0, 2, 4, 6, 8, 10]);
+  for (const [min, max] of [[1e16, 1e16 + 2], [-1e16 - 2, -1e16], [0, Number.MIN_VALUE]]) {
+    const values = Array.from(ticks(min, max));
+    assert.ok(values.length > 0 && values.length <= 16);
+    assert.ok(values.every((v, i) => v >= min && v <= max && (!i || v > values[i - 1])));
+  }
+});
+
+await test('Calculator respects bitwise precedence, arity and numeric return values', () => {
+  const tools = loader({ '../i18n': {}, './ui': {}, '../lib/applog': {} })('src/tmath/tools.ts');
+  assert.equal(tools.evalExpr('1 | 1 xor 1', false), 1);
+  assert.equal(tools.evalExpr('2 ^ 3 ^ 2', false), 512);
+  assert.equal(tools.evalExpr('gcd(18, 27)', false), 9);
+  assert.equal(tools.evalExpr('min(3, 2, 1)', false), 1);
+  assert.equal(tools.evalExpr('atan2(1, 1)', true), 45);
+  for (const expr of ['min()', 'gcd(8)', 'sin(0, 1)', 'constructor', 'toString()']) {
+    assert.throws(() => tools.evalExpr(expr, true));
+  }
+});
+
+await test('Graph updates and draws without access to persistent storage', () => {
+  const unavailable = () => { throw new Error('storage unavailable'); };
+  const engine = loader({}, { localStorage: { getItem: unavailable, setItem: unavailable } })(base + 'animateGraph.ts');
+  const graph = parse.parseGraphInputEdges('', 'a b 3', '', 1).graph;
+  engine.resizeGraph(600, 400);
+  engine.updateGraph(new Map([[1, { graphEdges: graph, graphParChild: utils.getDefaultGraph(), inputFormat: 'edges' }]]));
+  const labels = [];
+  const renderer = new Proxy({ fillText: value => labels.push(value) }, { get: (target, key) => target[key] ?? (() => {}) });
+  engine.renderGraphToRenderer(renderer);
+  assert.deepEqual(labels.sort(), ['3', 'a', 'b']);
+});
 console.log(`frontend graph: ${count} checks passed`);

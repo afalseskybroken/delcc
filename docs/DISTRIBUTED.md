@@ -51,15 +51,21 @@ maintainer                worker operator (you)           GitHub
    ```
    Requirements: Node 22 LTS ≥ 22.13.0 or Node ≥ 24.0.0 for the repository toolchain, and your own toolchain (`g++` on PATH for cpp jobs,
    `python` for python jobs; override with `CXX` / `PYTHON` env vars).
-3. Commit `results-<yourname>.json` on the job branch and open a PR titled
-   `results: <job name> — <your handle>`. The results file records verdicts,
-   timings, and your toolchain line — nothing else leaves your machine.
+3. Review `results-<yourname>.json` before committing it on the job branch and
+   opening a PR titled `results: <job name> — <your handle>`. The report includes
+   verdicts, timings, the toolchain string, and previews of program output or
+   compiler diagnostics. Those fields can contain local paths or data printed
+   by the job.
 
 Relative paths for the job file, its `source` value and `--out` resolve from
 the directory where you invoke the worker. A job stored in a subdirectory must
 name its source relative to that invocation directory, or use an absolute path.
 Compiler and executed solution processes use the worker's temporary directory
 as their working directory.
+
+Omit `expected` to run a case without judging its answer. A successful unscored
+run is marked `RAN` and is reported separately from accepted answers. A failed
+compile or run still produces a nonzero exit, including for unscored jobs.
 
 ### What the worker enforces (on your behalf, not the requester's)
 

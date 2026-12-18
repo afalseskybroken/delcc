@@ -27,16 +27,20 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { createOutputCapture, outputPreview } from "./worker-output.mjs";
 
-const argFile = process.argv[2];
-const outIndex = process.argv.indexOf("--out");
-const outFile = outIndex > 0 ? process.argv[outIndex + 1] : "results.json";
-if (!argFile) { console.error("usage: node scripts/delcc-worker.mjs <job.json> [--out results.json]"); process.exit(2); }
-
-const job = JSON.parse(fs.readFileSync(argFile, "utf8"));
 const fail = (msg) => { console.error(`worker: ${msg}`); process.exit(2); };
-if (!job || typeof job !== "object") fail("job.json is not an object");
+const [argFile, option, destination, ...extras] = process.argv.slice(2);
+if (!argFile || argFile === "--out" || extras.length || (option !== undefined && (option !== "--out" || !destination))) {
+  fail("usage: node scripts/delcc-worker.mjs <job.json> [--out results.json]");
+}
+const outFile = destination ?? "results.json";
+let job;
+try { job = JSON.parse(fs.readFileSync(argFile, "utf8")); }
+catch (error) { fail(`cannot read job file: ${error.message}`); }
+if (!job || typeof job !== "object" || Array.isArray(job)) fail("job.json is not an object");
 if (job.language !== "cpp" && job.language !== "python") fail("language must be cpp or python (for now)");
 if (!Array.isArray(job.cases) || !job.cases.length) fail("job.cases must be a non-empty array");
+if (job.cases.some(c => !c || typeof c !== "object" || Array.isArray(c))) fail("each case must be an object");
+if (job.compare != null && job.compare !== "exact") fail("only exact comparison is supported");
 const srcFile = path.resolve(typeof job.source === "string" ? job.source : fail("job.source must be a path"));
 if (!fs.existsSync(srcFile)) fail(`source not found: ${srcFile}`);
 const tl = Math.max(100, Math.min(60_000, Number(job.timeLimitMs) || 5000));
@@ -108,10 +112,12 @@ if (job.language === "cpp") {
   }
 }
 
-const scored = results.cases.filter(c => c.verdict !== "compile" && c.verdict !== "RAN");
+const unscored = results.cases.filter(c => c.verdict === "RAN").length;
+const scored = results.cases.length - unscored;
 const passed = results.cases.filter(c => c.verdict === "AC").length;
-results.summary = `${passed}/${scored.length || results.cases.length} passed`;
+results.summary = results.cases[0].verdict === "CE" ? "compilation failed"
+  : [scored && `${passed}/${scored} passed`, unscored && `${unscored} unscored`].filter(Boolean).join(", ");
 fs.writeFileSync(path.resolve(outFile), JSON.stringify(results, null, 2) + "\n");
 fs.rmSync(workDir, { recursive: true, force: true });
 console.log(`worker: ${results.summary} — wrote ${path.resolve(outFile)}`);
-process.exit(passed === scored.length ? 0 : 1);
+process.exit(passed === scored ? 0 : 1);

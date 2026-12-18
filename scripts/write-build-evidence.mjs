@@ -40,15 +40,18 @@ export function validateChecks(value) {
 }
 
 export function writeBuildEvidence(root, output, artifacts, checksFile, toolchainFile) {
-  const git = (...args) => execFileSync("git", ["-c", "safe.directory=" + root, ...args], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const git = (...args) => execFileSync("git", ["-c", "safe.directory=" + root, ...args], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).replace(/\r?\n$/, "");
+  // Git otherwise walks up from an ordinary subdirectory and lists just that subtree.
+  if (git("rev-parse", "--show-prefix")) throw new Error("build evidence requires the checkout root");
   // Inspect tracked worktree and index separately. A fresh CI checkout supplies source;
   // untracked build output is not misrepresented as part of the committed source.
   git("diff", "--exit-code", "--quiet");
   git("diff", "--cached", "--exit-code", "--quiet");
-  const commit = git("rev-parse", "HEAD"), tree = git("rev-parse", "HEAD^{tree}");
+  const commit = git("rev-parse", "HEAD"), tree = git("rev-parse", `${commit}^{tree}`);
   if (!/^[0-9a-f]{40}$/.test(commit) || !/^[0-9a-f]{40}$/.test(tree)) throw new Error("invalid Git object identity");
   if (process.env.GITHUB_SHA && process.env.GITHUB_SHA !== commit) throw new Error("checkout differs from workflow source SHA");
   const files = git("ls-files", "-z").split("\0").filter(Boolean).sort();
+  if (!files.length) throw new Error("build evidence requires tracked files");
   const source = files.map(name => ({ path: name.replaceAll("\\", "/"), ...hashFile(path.join(root, name)) }));
   if (!Array.isArray(artifacts) || artifacts.length === 0) throw new Error("provide at least one built artifact");
   const products = artifacts.map(name => ({ path: path.relative(root, path.resolve(root, name)).replaceAll("\\", "/"), ...hashFile(path.resolve(root, name)) }));
@@ -57,6 +60,7 @@ export function writeBuildEvidence(root, output, artifacts, checksFile, toolchai
   // Recheck tracked source after reads; this is a local build record, not a signed
   // attestation or an assertion that a separately downloaded binary shares source.
   git("diff", "--exit-code", "--quiet"); git("diff", "--cached", "--exit-code", "--quiet");
+  if (git("rev-parse", "HEAD") !== commit) throw new Error("checkout changed while recording evidence");
   const record = {
     schemaVersion: 1, kind: "unsigned-local-build-evidence", createdAt: new Date().toISOString(),
     source: { commit, tree, trackedWorktreeClean: true, trackedFiles: source },

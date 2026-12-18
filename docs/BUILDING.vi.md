@@ -41,7 +41,8 @@ Browser thuần dùng `fetch` và có thể đặt custom header khi server cho 
 
 ```
 cd delcc   # the clone directory is named after the repo
-npm run tauri dev     # shell dev với hot reload
+npm ci
+npm run tauri dev     # shell dev với hot reload. Dừng trước khi build.
 npm run tauri build   # bundle release; targets: "all" (xem src-tauri/tauri.conf.json)
 ```
 
@@ -90,9 +91,9 @@ DELCC_LAYOUT=wip npm run tauri dev        # bản thử nghiệm UI gốc sớm
 ```
 
 Build release cũng vậy: `DELCC_LAYOUT=tmath npm run tauri build`. Bỏ qua biến thì
-ra **baseplate**. PowerShell: `$env:DELCC_LAYOUT="tmath"` trước khi build. Lưu ý
-tiêu đề cửa sổ cũng đổi theo layout (`tmath` hiện as "TMATH Code Client", khớp
-tiêu đề client chính thức để dùng liền mạch).
+ra **baseplate**. PowerShell: `$env:DELCC_LAYOUT="tmath"` trước khi build.
+Tiêu đề mặc định của cửa sổ `tmath` là `delcc`. Các layout khác dùng
+`delcc — custom frontend`. Tiêu đề tùy chỉnh được ưu tiên.
 
 ## Bộ test
 
@@ -103,12 +104,13 @@ tiêu đề client chính thức để dùng liền mạch).
 | Hồi quy hạ tầng | `node --test scripts/test-audit-infra.mjs` |
 | Auth/storage/stream dùng chung | `node --experimental-vm-modules scripts/test-audit-shared.mjs` |
 | Vòng đời/dữ liệu frontend | `node --experimental-vm-modules scripts/test-audit-frontend.mjs` |
+| Quyền sở hữu testcase layout cũ và Settings | `node scripts/test-legacy-ui.mjs` và `node scripts/test-settings-ui.mjs` |
+| Trạng thái workspace, bài tập và cộng đồng (browser offline) | `node scripts/test-audit-workspace.mjs` — hàm production được trích, Chrome hệ thống |
 | Regression graph | `node scripts/test-audit-frontend-graph.mjs` |
 | Bundle closure | `node scripts/test-dist-closure.mjs` — sau build |
 | Lệch khoá i18n (3 locale + interface Dict) | `node scripts/lint-i18n.mjs` |
 | Nhất quán phiên bản (manifests + tên release README) | `node scripts/lint-versions.mjs` |
 | Render markdown của đề bài | `node --experimental-vm-modules scripts/test-tmath-md.mjs` |
-| Bảo mật unwrap bundle | `node scripts/test-unwrap-bundle.mjs` (13) — chỉ ở máy maintainer: import `tools/unwrap-bundle.mjs` bị gitignore |
 | Toàn vẹn phiên đăng nhập | `node --experimental-vm-modules tools/verify-session-integrity.mjs` |
 | Bộ browser (statement) | `node scripts/test-tmath-statement.mjs` — fixture Vite offline, Chrome hệ thống |
 | Gate khởi động CSP (browser) | `node scripts/test-tmath-boot.mjs` |
@@ -159,8 +161,8 @@ Python 3.12+: `python tools/audit-pdb-repros-2026-12-02.py`. CI chạy suite
 producer và smoke Rust producer/consumer trên Windows/Linux; kết quả Windows
 local không thay thế lần chạy hosted.
 
-`cargo test --locked production_pdb_ -- --ignored --test-threads=1` chọn bảy smoke
-chỉ cần Python cho wire và I/O qua đường production. CI Windows và Linux đều
+`cargo test --locked production_pdb_ -- --ignored --test-threads=1` chọn các smoke
+chỉ cần Python cho wire và I/O qua đường production, gồm mã thoát và thông báo lỗi cuối. CI Windows và Linux đều
 chạy filter này với đường dẫn Python tuyệt đối và timeout ngoài ba phút. Các
 assertion kiểm tiến độ thật khi có nhiễu sai nonce, output flood có giới hạn,
 cleanup sau EOF điều khiển, timeout/khôi phục khi lệnh bị đọc mất và khôi phục
@@ -173,17 +175,19 @@ Ký tự phân cách đầu và ghi trọn dòng xử lý lỗi framing có th�
 
 ## Nghi thức phát hành
 
-1. Pass entry vào `todo.md` (what / why / gates / hashes).
-2. Toàn bộ gate trên xanh; output `vite build` mới (co chừng stale-dist).
-3. Bump version theo luật hai cách viết: ví dụ tên release
-   `delcc-v0.3.62a-alpha`, trường máy `0.3.62-alpha`, trong **bảy** file mang phiên bản — để
-   `node scripts/lint-versions.mjs` phân xử (nó đọc cả bảy; trí nhớ bạn thì không).
-4. Stage `../ship-staging/delcc-v<name>/`: binary, README.txt (EN+VI, what's-new,
-   network use trung thực, limitations), và `hash.txt` (SHA-256 chỉ của executable).
-   Đăng checksum ZIP riêng trong release notes hoặc metadata asset.
-5. Zip, ghi hash executable và ZIP vào pass entry. Kèm commit nguồn đầy đủ, phiên bản
-   toolchain và bằng chứng build. Xem [kiểm tra phát hành](RELEASE-VERIFICATION.vi.md);
-   bằng chứng unsigned không xác thực publisher hay tính tái lập byte.
+1. Cập nhật cả bảy file phiên bản **trước khi** chạy gate và build. Ví dụ, tag
+   `v0.3.62a-alpha` tương ứng với phiên bản máy `0.3.62-alpha` trong `package.json`,
+   `package-lock.json` (cả hai vị trí ở gốc), `src-tauri/Cargo.toml`,
+   `src-tauri/Cargo.lock` (package của ứng dụng) và `src-tauri/tauri.conf.json`.
+   Tiêu đề trong cả hai README dùng tag phát hành.
+2. Chạy các gate, build mới frontend trước Rust và ghi đầy đủ commit nguồn,
+   toolchain, layout và kết quả kiểm tra vào sổ theo dõi của maintainer.
+3. Chuẩn bị `delcc.exe`, ZIP có tên kèm phiên bản và chỉ chứa đúng file thực thi
+   này, cùng `hash.txt` ghi `delcc.exe SHA256=<UPPERCASE HEX>`. ZIP trong ví dụ
+   trên có tên `delcc-v0.3.62a-alpha.zip`.
+4. Ghi SHA-256 của từng file cuối cùng và đăng checksum ZIP riêng trong release
+   notes hoặc metadata asset. Xem [kiểm tra phát hành](RELEASE-VERIFICATION.vi.md)
+   về giới hạn xác minh nhà phát hành và khả năng tái lập bản build.
 
 ## CI theo target và feature
 

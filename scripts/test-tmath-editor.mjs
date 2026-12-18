@@ -152,6 +152,16 @@ try {
   assert.equal(await page.evaluate(() => window.editorFixture.getValue()), "n = int(value_input())");
   await page.keyboard.press("Control+z");
   assert.equal(await page.evaluate(() => window.editorFixture.getValue()), "n = int(input())", "font refresh preserves undo history");
+  await page.keyboard.type("name_");
+  await page.evaluate(() => window.editorFixture.setLanguage("CPP20"));
+  assert.equal(await page.evaluate(() => window.editorFixture.getValue()), "n = int(name_input())", "changing syntax keeps the document");
+  await page.evaluate(() => window.editorFixture.runAction("undo"));
+  assert.equal(await page.evaluate(() => window.editorFixture.getValue()), "n = int(input())", "changing syntax preserves undo");
+  await page.evaluate(() => {
+    window.editorFixture.setLanguage("PY3", "new draft");
+    window.editorFixture.runAction("undo");
+  });
+  assert.equal(await page.evaluate(() => window.editorFixture.getValue()), "new draft", "undo never crosses draft boundaries");
 
   const later = await fontGate("LaterEditorFont");
   await page.evaluate(() => window.mountEditorFixture("LaterEditorFont"));

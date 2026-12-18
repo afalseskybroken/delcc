@@ -36,7 +36,7 @@ export const CPH_LANGS: { key: string; label: string }[] = [
 ];
 
 let toolchains: CphToolchain[] | null = null;
-let detectInFlight: Promise<CphToolchain[]> | null = null;
+let detectInFlight: { force: boolean; result: Promise<CphToolchain[]> } | null = null;
 // shared post-detection bookkeeping: log the answered binaries + mirror overrides
 const absorb = async (tcs: CphToolchain[]): Promise<CphToolchain[]> => {
   toolchains = tcs;
@@ -54,24 +54,24 @@ const absorb = async (tcs: CphToolchain[]): Promise<CphToolchain[]> => {
   }));
   return tcs;
 };
-export function detectOnce(): Promise<CphToolchain[]> {
-  if (toolchains) return Promise.resolve(toolchains);
-  // pass #56: dedupe the IN-FLIGHT probe too — Settings calls this once per language
-  // (7 concurrent calls raced the null cache and ran the whole probe set 7×)
-  if (!detectInFlight) {
-    detectInFlight = cphDetect().then(absorb).catch(e => { detectInFlight = null; throw e; });
-  }
-  return detectInFlight;
+// Join concurrent readers, including those arriving during a Settings rescan.
+// Queue one explicit rescan behind an initial probe so the old result can never
+// overwrite it. A rejected scan releases its slot and leaves the last good list.
+function detect(force: boolean): Promise<CphToolchain[]> {
+  const previous = detectInFlight;
+  if (previous && (!force || previous.force)) return previous.result;
+  if (!force && toolchains) return Promise.resolve(toolchains);
+  const result = (async () => {
+    if (previous) await previous.result.catch(() => {});
+    return absorb(await cphDetect(force));
+  })().finally(() => {
+    if (detectInFlight?.result === result) detectInFlight = null;
+  });
+  detectInFlight = { force, result };
+  return result;
 }
-// pass #129 (attack-surface A5): the Settings "Detect tools" button is the change-of-mind
-// path — force=true skips the shell's 60 s TTL cache for a REAL re-scan, and the fresh
-// answer replaces the frontend cache (detectOnce would otherwise keep serving the old
-// list for the rest of the session).
-export async function forceRedetect(): Promise<CphToolchain[]> {
-  const tcs = await absorb(await cphDetect(true));
-  detectInFlight = null;
-  return tcs;
-}
+export function detectOnce(): Promise<CphToolchain[]> { return detect(false); }
+export function forceRedetect(): Promise<CphToolchain[]> { return detect(true); }
 export const toolchainFor = (langKey: string): CphToolchain | undefined => {
   const override = toolchainOverride(langKey);
   if (override) {
@@ -106,12 +106,24 @@ export function sanitizeCases(value: unknown): CphCase[] {
   }
   return out;
 }
-export function loadCases(problemCode: string): CphCase[] {
+function readCases(problemCode: string, forImport = false): CphCase[] {
   try {
     const raw = localStorage.getItem(tcKey(problemCode));
-    if (!raw || raw.length > 50_000_000) return [];
-    return sanitizeCases(JSON.parse(raw));
-  } catch { return []; }
+    if (raw === null) return [];
+    if (raw.length > 50_000_000) throw new Error();
+    const stored: unknown = JSON.parse(raw);
+    const cases = sanitizeCases(stored);
+    // Import appends to the existing pool. A partial recovery is safe for
+    // display, but writing it back would discard the unrecovered rows.
+    if (forImport && (!Array.isArray(stored) || cases.length !== stored.length)) throw new Error();
+    return cases;
+  } catch {
+    if (forImport) throw new Error("existing case pool could not be read in full; previous data was preserved");
+    return [];
+  }
+}
+export function loadCases(problemCode: string): CphCase[] {
+  return readCases(problemCode);
 }
 export function saveCases(problemCode: string, cases: CphCase[]): boolean {
   try { localStorage.setItem(tcKey(problemCode), JSON.stringify(sanitizeCases(cases))); return true; }
@@ -162,7 +174,7 @@ export function exportCasePool(code: string): string {
     exportedAt: new Date().toISOString(),
     // ids, enabled, per-case time/memory overrides are local UI state, not portable data —
     // only input/expected round-trip.
-    cases: cases.map((c) => ({ input: c.input, expected: c.expected ? c.expected : null })),
+    cases: cases.map((c) => ({ input: c.input, expected: c.expected ?? null })),
   });
 }
 
@@ -175,7 +187,7 @@ export function importCasePool(code: string, json: string): { added: number; ski
   if (p.version !== CASE_POOL_VERSION) throw new Error(`unsupported version ${String(p.version)} (expected ${CASE_POOL_VERSION})`);
   if (!Array.isArray(p.cases)) throw new Error("missing cases array");
 
-  const existing = loadCases(code);
+  const existing = readCases(code, true);
   const dedupeKey = (input: string, expected: string) => JSON.stringify([input, expected]);
   const seen = new Set(existing.map((c) => dedupeKey(c.input, c.expected ?? "")));
   let added = 0, skipped = 0;
@@ -183,12 +195,12 @@ export function importCasePool(code: string, json: string): { added: number; ski
     const r = raw as { input?: unknown; expected?: unknown };
     if (existing.length >= MAX_CASES) { skipped++; continue; }
     if (typeof r?.input !== "string" || r.input.length > MAX_FIELD_LEN) { skipped++; continue; }
-    let expected = "";
+    let expected: string | null = null;
     if (r?.expected != null) {
       if (typeof r.expected !== "string" || r.expected.length > MAX_FIELD_LEN) { skipped++; continue; }
       expected = r.expected;
     }
-    const key = dedupeKey(r.input, expected);
+    const key = dedupeKey(r.input, expected ?? "");
     if (seen.has(key)) { skipped++; continue; }
     seen.add(key);
     // imported ids are untrusted (could collide, could be absent, could be anything) — same
@@ -196,7 +208,7 @@ export function importCasePool(code: string, json: string): { added: number; ski
     existing.push({ id: newCase().id, input: r.input, expected });
     added++;
   }
-  if (!saveCases(code, existing)) throw new Error("case pool could not be saved; previous data was preserved");
+  if (added && !saveCases(code, existing)) throw new Error("case pool could not be saved; previous data was preserved");
   return { added, skipped };
 }
 

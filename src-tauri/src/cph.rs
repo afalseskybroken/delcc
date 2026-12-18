@@ -526,9 +526,10 @@ impl CphState {
         eprintln!("cph: the override registry write FAILED — consents may not survive a restart");
     }
 
-    /// Flags the running job; the poll loop in `capture` kills its process tree within ~15 ms.
+    /// An outstanding Run/Compile stop must not cancel a newer debugger session.
+    /// Debugger Stop uses its request ID. App shutdown separately handles both lanes.
     pub fn stop(&self) -> bool {
-        match lock(&self.0.active).as_ref() {
+        match lock(&self.0.active).as_ref().filter(|job| !job.is_debug) {
             Some(j) => { j.cancel.store(true, Ordering::SeqCst); true }
             None => false,
         }
@@ -1030,11 +1031,8 @@ fn detect_all() -> (Vec<Toolchain>, Vec<PlantedCandidate>) {
     // pass #156 (wave-11 W11-04): the toolchain binary is JAVAC — the PATH branch
     // stored the runtime's probe, so the compile passed javac's arguments to `java`
     // and exited 1 (reproduced by the wave-11 auditor on an ordinary PATH JDK). The
-    // run path derives the sibling java.exe from the binary's directory (pass #123's
-    // sibling rule) or falls back to bare `java` — the runtime needs no field.
-    if probe_one(&["javac"], &["-version"]).is_some() {
-        push(&mut out, "java", "Java", probe_one(&["javac"], &["-version"]));
-    }
+    // run path derives the sibling runtime or falls back to PATH.
+    push(&mut out, "java", "Java", probe_one(&["javac"], &["-version"]));
     let local = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
     let profile = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from);
     let pf = |p: std::path::PathBuf| -> Vec<std::path::PathBuf> { vec![p] };
@@ -1687,7 +1685,7 @@ pub struct CphRunResponse {
     // restricted-token launcher with its session temp corner LOW-labeled. The run is
     // FAIL-CLOSED — a self-restriction failure refuses the run; there is NO plain-spawn
     // fallback. The compile step is never wrapped (trusted toolchains). Carried for
-    // diagnostics; the current UI does not surface it.
+    // diagnostics on the solve pane. No executed cases means false.
     #[serde(default)]
     sandboxed: bool,
 }
@@ -1719,7 +1717,7 @@ struct Captured {
 
 
 fn clip(bytes: &[u8]) -> String {
-    let mut s = String::from_utf8_lossy(&bytes[..bytes.len().min(LOG_CAP)]).to_string();
+    let mut s = crate::process::decode_output(&bytes[..bytes.len().min(LOG_CAP)], bytes.len() > LOG_CAP);
     if bytes.len() > LOG_CAP { s.push_str("\n…(truncated)"); }
     s
 }
@@ -2115,9 +2113,10 @@ fn run_command(lang_key: &str, binary: &str, tmp: &Path) -> Result<Command, Stri
         "java" => {
             // pass #123 (attack-surface A4): the allowlist validates a specific javac
             // path — run ITS SIBLING java so the runtime is the same JDK the detector
-            // answered with and Settings displays. Bare "javac" has no sibling dir to
-            // speak of → honest PATH fallback, exactly the pre-#123 behavior.
-            let sibling = Path::new(binary).parent().map(|d| d.join("java.exe")).filter(|p| p.is_file());
+            // answered with and Settings displays. Use PATH only if the pinned JDK
+            // does not have its own runtime beside javac.
+            let runtime = if cfg!(windows) { "java.exe" } else { "java" };
+            let sibling = Path::new(binary).parent().map(|d| d.join(runtime)).filter(|p| p.is_file());
             let mut c = match sibling {
                 Some(j) => new_cmd(j.to_string_lossy().as_ref()),
                 None => new_cmd(&pinned_binary("java")?), // pass #163 (W12-04): PATH-pin the bare fallback too
@@ -2285,6 +2284,18 @@ fn compile_blocking(inner: Arc<Inner>, req: CphCompileRequest) -> Result<CphComp
     })
 }
 
+// Windows jobs track peak usage even when their memory limit is disabled.
+// A large peak alone cannot turn a normal runtime error into a limit failure.
+fn failure_verdict(peak_bytes: Option<u64>, limit_mb: u64) -> &'static str {
+    if cfg!(all(windows, feature = "job-mem-cap"))
+        && peak_bytes.is_some_and(|peak| peak >= limit_mb.saturating_mul(1024 * 1024))
+    {
+        "MLE"
+    } else {
+        "RE"
+    }
+}
+
 fn run_blocking(inner: Arc<Inner>, req: CphRunRequest) -> Result<CphRunResponse, String> {
     // pass #158 (wave-c C8): the request is bounded Rust-side — the frontend clamps
     // are UI politeness, not a boundary. The pool's real bound (40 cases x 100k chars)
@@ -2360,12 +2371,7 @@ fn run_blocking(inner: Arc<Inner>, req: CphRunRequest) -> Result<CphRunResponse,
         } else if out.output_limited || out.capture_failed {
             "RE"
         } else if out.exit_code != Some(0) {
-            // peak_bytes is only ever Some(_) with `job-mem-cap` on Windows; everywhere
-            // else this is always a plain RE, same as before lane 1 existed.
-            match out.peak_bytes {
-                Some(peak) if peak >= case_mem_mb.saturating_mul(1024 * 1024) => "MLE",
-                _ => "RE",
-            }
+            failure_verdict(out.peak_bytes, case_mem_mb)
         } else {
             match case.expected.as_deref() {
                 None => "RAN",
@@ -2379,6 +2385,8 @@ fn run_blocking(inner: Arc<Inner>, req: CphRunRequest) -> Result<CphRunResponse,
         });
         if was_cancelled { cancelled = true; break; }
     }
+    // Cancellation before the first case (or an empty case list) ran no program.
+    sandboxed &= !results.is_empty();
     Ok(CphRunResponse { compile_ok: true, compile_log, results, cancelled, sandboxed })
 }
 
@@ -2654,9 +2662,32 @@ mod tests {
         assert!(started.elapsed()<Duration::from_secs(15),"all real locals queries must remain prompt");
         let exited=crate::debug::step("continue",1,Some("pdb-smoke")).expect("production PDB continue");
         assert!(exited.exited);assert!(exited.output.contains("owned-pdb-smoke 7"));
+        assert_eq!(exited.exit_code, Some(0));
         cleanup.0.stop_debug(Some("pdb-smoke")).unwrap();
         assert!(crate::debug::stop_session(Some("pdb-smoke")).unwrap());
         assert!(lock(&cleanup.0.0.active).is_none());
+    }
+
+    #[test]
+    #[ignore = "opt-in production PDB terminal status smoke: set DELCC_TEST_PYTHON; run serially with an outer timeout"]
+    fn production_pdb_terminal_status_and_diagnostics_smoke() {
+        let binary = std::env::var("DELCC_TEST_PYTHON").expect("set DELCC_TEST_PYTHON");
+        let id = "pdb-terminal-status";
+        let source = "import sys\nsys.stderr.write('last diagnostic without newline')\nraise SystemExit(7)\n";
+        let (cleanup, first) = smoke_start("python", binary.clone(), source, id);
+        assert!(!first.exited);
+        let terminal = crate::debug::step("continue", 1, Some(id)).expect("continue to SystemExit");
+        assert!(terminal.exited);
+        assert_eq!(terminal.exit_code, Some(7));
+        assert!(terminal.output.contains("last diagnostic without newline"), "{}", terminal.output);
+        stop_pdb_smoke(&cleanup, id);
+
+        let error = debug_start_blocking(cleanup.0.0.clone(), DebugStartRequest {
+            request_id: Some("pdb-startup-error".into()), lang_key: "python".into(), binary,
+            source: "def broken(:\n".into(), stdin_text: String::new(), std: None,
+        }).err().expect("a syntax error precedes the first stop");
+        assert!(error.contains("SyntaxError"), "{error}");
+        assert!(lock(&cleanup.0.0.active).is_none(), "startup failure releases its job");
     }
 
     fn stop_pdb_smoke(cleanup: &DebugSmokeCleanup, id: &str) {
@@ -2778,11 +2809,10 @@ legitimate += 1
     #[ignore = "opt-in asserted PDB control-EOF cleanup smoke: set DELCC_TEST_PYTHON; run serially with an outer timeout"]
     fn production_pdb_closed_control_is_reaped_smoke() {
         let binary = std::env::var("DELCC_TEST_PYTHON").expect("set DELCC_TEST_PYTHON");
-        // Both closes and the sentinel are on one physical line, so PDB cannot
-        // attempt its next stop-frame write between them. The fixture-only delay
-        // deliberately exposes EOF before sentinel readiness on every platform;
-        // the condition-based waiter below, not a cleanup delay, handles that gap.
-        let source = "import os, json, time\nprint(json.dumps([os.getpid(), os.getcwd()]), flush=True)\nos.close(1); os.close(2); time.sleep(0.05); open('both-fds-closed', 'w').write('closed')\nvalue = 7\n";
+        // Both closes, the sentinel and a long pause share one physical line.
+        // The wrapper must still be running after the bounded EOF grace period,
+        // so no terminal status can be asserted until Stop retires the child.
+        let source = "import os, json, time\nprint(json.dumps([os.getpid(), os.getcwd()]), flush=True)\nos.close(1); os.close(2); open('both-fds-closed', 'w').write('closed'); time.sleep(30)\nvalue = 7\n";
         let id = "pdb-closed-control";
         let (cleanup, first) = smoke_start("python", binary, source, id);
         assert!(!first.exited);
@@ -2800,6 +2830,9 @@ legitimate += 1
         let started = Instant::now();
         let snapshot = crate::debug::step("over", 1, Some(id)).expect("control EOF must return a terminal snapshot");
         assert!(snapshot.exited, "EOF ends the protocol session");
+        assert_eq!(snapshot.exit_code, None, "early EOF is not a successful exit");
+        #[cfg(windows)]
+        assert!(!process.exited(), "the wrapper is still alive before Stop");
         assert!(started.elapsed() < Duration::from_secs(10), "EOF does not consume a step timeout");
         // EOF becomes observable as soon as fd 1 closes, before the rest of
         // that physical source line has necessarily written its sentinel.
@@ -2853,7 +2886,12 @@ legitimate += 1
         let cancelled=first.cancellation();
         state.stop_debug(Some("old")).unwrap(); assert!(cancelled.load(Ordering::SeqCst));
         drop(first);
+        let run = JobGuard::begin(&state.0).unwrap();
+        assert!(state.stop());
+        assert!(run.cancellation().load(Ordering::SeqCst));
+        drop(run);
         let next=JobGuard::begin_debug(&state.0,Some("new".into())).unwrap();
+        assert!(!state.stop(), "a delayed Run stop cannot cancel a debugger");
         state.stop_debug(Some("old")).unwrap();
         assert!(!next.cancellation().load(Ordering::SeqCst));
         assert!(next.matches_request(Some("new"))); assert!(!next.matches_request(Some("old")));
@@ -2876,6 +2914,51 @@ legitimate += 1
             assert!(found.0.ends_with(alternate));
         }
     }
+    #[test]
+    fn log_clip_distinguishes_a_split_character_from_invalid_output() {
+        let text = format!("{}界", "x".repeat(LOG_CAP - 1));
+        let clipped = clip(text.as_bytes());
+        assert!(clipped.ends_with("…(truncated)"));
+        assert!(!clipped.contains(char::REPLACEMENT_CHARACTER));
+        assert!(clip(&[0xff]).contains(char::REPLACEMENT_CHARACTER));
+    }
+
+    #[test]
+    fn java_uses_the_selected_jdks_sibling_runtime() {
+        let dir = std::env::temp_dir().join(format!("delcc-jdk-test-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let compiler = dir.join(if cfg!(windows) { "javac.exe" } else { "javac" });
+        let runtime = dir.join(if cfg!(windows) { "java.exe" } else { "java" });
+        fs::write(&runtime, []).unwrap();
+        let cmd = run_command("java", compiler.to_str().unwrap(), &dir);
+        fs::remove_file(&runtime).unwrap();
+        fs::remove_dir(&dir).unwrap();
+        assert_eq!(cmd.unwrap().get_program(), runtime.as_os_str());
+    }
+
+    #[test]
+    fn disabled_memory_limits_do_not_classify_a_crash_as_mle() {
+        assert_eq!(failure_verdict(None, 1), "RE");
+        assert_eq!(failure_verdict(Some(1024), 1), "RE");
+        let expected = if cfg!(all(windows, feature = "job-mem-cap")) { "MLE" } else { "RE" };
+        assert_eq!(failure_verdict(Some(2 * 1024 * 1024), 1), expected);
+    }
+
+    #[test]
+    fn empty_case_list_does_not_report_an_executed_run() {
+        let state = CphState::default();
+        let binary = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        lock(&state.0.allowed).overrides.insert("python".into(), binary.clone());
+        let result = run_blocking(state.0.clone(), CphRunRequest {
+            lang_key: "python".into(), binary, source: "pass".into(), cases: vec![],
+            time_limit_ms: 1000, memory_limit_mb: None, std: None,
+        });
+        state.cleanup();
+        let response = result.unwrap();
+        assert!(response.results.is_empty());
+        assert!(!response.sandboxed);
+    }
+
     #[test]
     fn go_debug_flags_follow_the_build_subcommand() {
         let cmd=go_build_command("go",Path::new("."),Path::new("out"),Path::new("main.go"),true);

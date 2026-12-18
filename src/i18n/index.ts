@@ -169,6 +169,7 @@ export interface Dict {
     "contests.workspaceEyebrow": string;
     "auth.passwordPlaceholder": string;
     "auth.usernamePlaceholder": string;
+    "cph.casesUnsaved": string;
     "cph.importFailed": string;
     "cph.importResult": string;
     "cph.importCases": string;
@@ -441,6 +442,7 @@ export interface Dict {
   "rankings.contestRank": string;
   "rankings.participant": string;
   "rankings.region": string;
+  "rankings.sortUnavailable": string;
   "rankings.incomplete": string;
   "rankings.loading": string;
   "rankings.updating": string;

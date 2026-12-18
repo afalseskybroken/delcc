@@ -35,7 +35,9 @@ export function streamPath(kind: StreamKind): string {
 
 interface Frame { event: string; data: string }
 
-function dispatchFrame(raw: string, h: SubStreamHandlers): void {
+// A terminal reason belongs to the transport. It must stop the reader or
+// native pump before notifying the consumer and never dispatch another frame.
+function dispatchFrame(raw: string, h: SubStreamHandlers): string | undefined {
   let f: Frame;
   try {
     const parsed = JSON.parse(raw) as { event?: unknown; data?: unknown };
@@ -49,14 +51,11 @@ function dispatchFrame(raw: string, h: SubStreamHandlers): void {
       h.onReady(info);
       return;
     }
-    case "down":
-      h.onDown(f.data);
-      return;
-    case "closed":
-      h.onDown(f.data || "stream closed");
-      return;
+    case "down": return f.data;
+    case "closed": return f.data || "stream closed";
     default:
       h.onUpdate();
+      return;
   }
 }
 
@@ -70,23 +69,26 @@ async function tauriStream(kind: StreamKind, token: string, h: SubStreamHandlers
   if (!(typeof m.invoke === "function" && (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)) return null;
   let closed = false;
   let id: number | null = null;
+  const close = () => {
+    closed = true;
+    if (id == null) return;
+    void m.invoke("submission_stream_stop", { id }).catch(() => { /* already gone */ });
+    id = null;
+  };
   const chan = new m.Channel<string>();
   chan.onmessage = (msg: string) => {
     if (closed) return;
-    dispatchFrame(msg, h);
+    const reason = dispatchFrame(msg, h);
+    if (reason != null) { close(); h.onDown(reason); }
   };
   try {
     id = await m.invoke<number>("submission_stream_start", { path: streamPath(kind), token, onEvent: chan });
   } catch (e) {
     throw e instanceof Error ? e : new Error(String(e));
   }
-  if (closed) { void m.invoke("submission_stream_stop", { id }); return null; }
-  return {
-    close(): void {
-      closed = true;
-      void m.invoke("submission_stream_stop", { id }).catch(() => { /* already gone */ });
-    },
-  };
+  // The shell can report an HTTP refusal on the channel before returning its id.
+  if (closed) close();
+  return { close };
 }
 
 // Bounds count wire bytes, before decoding or dispatch, including complete frames.
@@ -108,6 +110,7 @@ function browserStream(kind: StreamKind, token: string, h: SubStreamHandlers): S
         headers: { Authorization: `Bearer ${token}`, Accept: "text/event-stream" }, signal: ctrl.signal,
       });
       if (r.body) reader = r.body.getReader();
+      if (stopped) return; // late response after close: cancel it in finally before reading
       if (!r.ok || !reader) throw new Error(`HTTP ${r.status}`);
       const dec = new TextDecoder();
       let line: number[] = [], frameBytes = 0, event = "", data: string[] = [];
@@ -125,7 +128,10 @@ function browserStream(kind: StreamKind, token: string, h: SubStreamHandlers): S
           const text = dec.decode(new Uint8Array(line)).replace(/\r$/, "");
           line = [];
           if (!text) {
-            if (!stopped && (event || data.length)) dispatchFrame(JSON.stringify({ event: event || "message", data: data.join("\n") }), h);
+            if (event || data.length) {
+              const terminal = dispatchFrame(JSON.stringify({ event: event || "message", data: data.join("\n") }), h);
+              if (terminal != null) { reason = terminal; return; }
+            }
             frameBytes = 0; event = ""; data = [];
           } else if (text.startsWith("event:")) event = text.slice(6).trim();
           else if (text.startsWith("data:")) {

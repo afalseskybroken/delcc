@@ -7,6 +7,26 @@ use std::sync::{mpsc, OnceLock};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+/// Decode a bounded process-output prefix without inventing a replacement
+/// character when the display limit splits a valid UTF-8 character.
+pub(crate) fn decode_output(bytes:&[u8], truncated:bool)->String {
+    let mut end=bytes.len();
+    if truncated {
+        // Only trim an incomplete final code point; genuine invalid bytes retain
+        // the same lossy decoding policy as program output elsewhere.
+        let start=end.saturating_sub(4);
+        for i in (start..end).rev() {
+            if bytes[i] & 0xc0 != 0x80 {
+                // The remaining prefix must be incomplete, rather than invalid
+                // (for example an overlong E0 80 sequence), to omit it.
+                if std::str::from_utf8(&bytes[i..]).err().is_some_and(|error| error.error_len().is_none()) { end=i; }
+                break;
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
+}
+
 const MAX_CHILDREN: usize = 64;
 const REAP_LIMIT: Duration = Duration::from_secs(2);
 static OWNED: AtomicUsize = AtomicUsize::new(0);
@@ -129,6 +149,17 @@ pub(crate) fn status(command: &mut Command, budget: Duration) -> io::Result<Exit
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn truncated_output_omits_only_a_valid_incomplete_utf8_suffix() {
+        assert_eq!(decode_output(b"ok\xe7\x95", true), "ok");
+        assert_eq!(decode_output(b"ok\xe7\x95", false), "ok\u{fffd}");
+        for bytes in [b"\xe0\x80".as_slice(), b"\xed\xa0", b"\xf0\x80", b"\xf4\x90", b"\xff"] {
+            assert_eq!(decode_output(bytes, true), String::from_utf8_lossy(bytes));
+        }
+        assert_eq!(decode_output(b"\xff\xe7\x95", true), "\u{fffd}");
+        assert_eq!(decode_output("complete界".as_bytes(), true), "complete界");
+    }
+
     #[test]
     fn a_refused_kill_has_a_bounded_poll_and_explicit_error() {
         let start=Instant::now();let mut kills=0;let mut polls=0;

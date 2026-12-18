@@ -360,6 +360,7 @@ export class TmathApp {
     // so a direct start() can never read a store the probe hasn't settled.
     await auth.initAuthStore();
     await initProfiles();
+    if (this.stopped) return;
     const profile = loadProfiles().find(p => p.id === activeId());
     // pass #63: boot trace — every resume decision lands in the Settings log, so a
     // failed auto-login is REPORTABLE instead of a mystery (He's regression reports).
@@ -428,8 +429,10 @@ export class TmathApp {
       // may still be live, so identify() gets the final say on this boot.
       try { await auth.silentRefresh(); logInfo("boot: session refresh ok"); }
       catch (e) { logError(`boot: session refresh failed — credentials retained (${e instanceof Error ? e.message : String(e)})`); }
+      if (this.stopped) return;
       if (auth.accessToken()) { try { await this.identify(); logInfo(`boot: identity=${String(this.user?.username ?? "unknown")}`); } catch { /* Render a recoverable error on the first authenticated read. */ } }
     }
+    if (this.stopped) return;
     // F12 reworked (pass #63): the tmath shell has no profile switcher — the active
     // unlocked slot IS the live session. A mismatched identity is a REBIND (canonical
     // username + token + flag cleared, slot made active), never a punishment: the old
@@ -461,6 +464,7 @@ export class TmathApp {
     }
     this.sessionReady = true;
     await this.render();
+    if (this.stopped) return;
     // pass #63 (Official behavior, He): a live participation lands back in Contest View.
     void this.syncContestState();
     // pass #134 (He): the footnote update dot — one boot-time check, the shell is up.
@@ -487,7 +491,10 @@ export class TmathApp {
     try {
       const token = auth.accessToken();
       if (!token) return;
+      const session = auth.sessionVersion();
+      const previous = this.contest;
       const cur = await api.currentContest(token);
+      if (this.stopped || session !== auth.sessionVersion() || this.contest !== previous) return;
       const c = cur && typeof cur === "object" && !Array.isArray(cur) ? cur as { key?: unknown; participation_id?: unknown } : null;
       const key = typeof c?.key === "string" && c.key ? c.key : "";
       if (!key) { logInfo("boot: contest state → none"); return; }
@@ -944,7 +951,7 @@ export class TmathApp {
             return;
           }
         }
-        this.contest = c; this.go("workspace", {contest:c.key});
+        this.contest = c; this.part = null; this.go("workspace", {contest:c.key});
       } catch(e) { if (alive()) { host.querySelector("#tm-contest-message")!.innerHTML = errorBox(e); b.disabled = false; } }
     });
     host.querySelectorAll<HTMLButtonElement>("[data-ended-rankings]").forEach(b => b.onclick = () => {
@@ -963,6 +970,7 @@ export class TmathApp {
   // run client-side over the full set. Memory only — nothing is persisted.
   private problemsIndex: { complete: boolean; items: any[]; solved: Set<string>; attempted: Set<string> } | null = null;
   private problemsSweep: Promise<void> | null = null;
+  private problemsScan: symbol | null = null;
   private problemsAttempts = 0;
   private problemsIndexTotal = 0;
   private problemsProgress: (() => void)[] = [];
@@ -979,6 +987,8 @@ export class TmathApp {
   // the progress total all belong to the (account, launch) pair, so they go together.
   private dropProblemsIndex(): void {
     this.problemsIndex = null;
+    this.problemsScan = null;
+    this.problemsProgress = [];
     this.problemsSweep = null;
     this.problemsAttempts = 0;
     this.problemsIndexTotal = 0;
@@ -990,10 +1000,11 @@ export class TmathApp {
   // pass #56, reworked in #57: every page fetch rides the shared pacer (acquire before
   // dispatch, release with the 429 verdict after), and 429/5xx retry with backoff so
   // the sweeps never silently skip pages — the rate limiter throttles instead.
-  private async sweepPage(path: string, token: string, tries = 4): Promise<any> {
+  private async sweepPage(path: string, token: string, current: () => boolean, tries = 4): Promise<any> {
     let lastErr: unknown = null;
     for (let attempt = 0; attempt < tries; attempt++) {
       await this.pacer.acquire();
+      if (!current()) { this.pacer.release(false); return []; }
       try {
         const res = await raw(path, { token });
         this.pacer.release(false);
@@ -1015,19 +1026,23 @@ export class TmathApp {
   // A 404 on a page past the list end is an end marker, not a failure (DRF invalid page);
   // a 404 on page 1 is a real error and counts as a failure like any other.
   private async sweepWalk(cap: number, pathFor: (page: number) => string, token: string,
-      onPage: (batch: any[]) => void, ps = 100): Promise<{ failures: number; stopped: boolean }> {
+      onPage: (batch: any[]) => void, ps = 100, current = () => !this.stopped): Promise<{ failures: number; stopped: boolean }> {
     let next = 1, failures = 0, stopped = false;
     const worker = async (): Promise<void> => {
-      while (!stopped) {
+      while (!stopped && current()) {
         const page = next++;
         if (page > cap) return;
         try {
-          const batch = list(await this.sweepPage(pathFor(page), token));
+          const batch = list(await this.sweepPage(pathFor(page), token, current));
+          if (!current()) return;
           onPage(batch);
           if (batch.length < ps) { stopped = true; return; }
         } catch (e) {
           if (page > 1 && e instanceof ApiError && e.status === 404) { stopped = true; return; }
+          // Stop scheduling work after an unrecovered error. A gap already makes
+          // the index unusable and an offline server can otherwise cost 500 calls.
           failures++;
+          stopped = true;
         }
       }
     };
@@ -1046,6 +1061,8 @@ export class TmathApp {
     const token = auth.accessToken();
     if (!token) return Promise.resolve();
     this.problemsAttempts++;
+    const scan = this.problemsScan = Symbol();
+    const current = () => this.problemsScan === scan && !this.stopped;
     this.problemsSweep = (async () => {
       // pass #120: the sample belongs to whoever is signed in when the sweep starts;
       // if the identity changes mid-flight the result is discarded, never attached.
@@ -1057,51 +1074,52 @@ export class TmathApp {
       let failures = 0;
       // pass #55/#57: pacer-gated walk (server caps page_size at 100 — verified live)
       const listWalk = await this.sweepWalk(300, p => `/problems?page=${p}&page_size=${PS}`, token, batch => {
+        if (!current()) return;
         for (const p of batch) {
           if (!p || typeof p.code !== "string" || seen.has(p.code)) continue;
           seen.add(p.code);
           items.push({ code: p.code, name: String(p.name ?? p.title ?? ""), points: p.points ?? null, types: list(p.types), user_count: p.user_count ?? null });
         }
         this.problemsIndexTotal = items.length;
-        for (const cb of this.problemsProgress) cb();
-      });
+        for (const cb of [...this.problemsProgress]) cb();
+      }, PS, current);
+      if (!current()) return;
       failures += listWalk.failures;
       const listComplete = listWalk.stopped && listWalk.failures === 0;
       const solved = new Set<string>();
       const attempted = new Set<string>();
       const me = owner;
       let triedComplete = !me;
-      if (me) {
+      if (me && listComplete) {
         try {
           const meRows = list<string>((await raw(`/users/${encodeURIComponent(me)}`, { token }))?.solved_problems);
           for (const code of meRows) solved.add(String(code));
         } catch { failures++; }
+        if (!current()) return;
         const subsWalk = await this.sweepWalk(50, p => `/submissions?user=${encodeURIComponent(me)}&page=${p}&page_size=100`, token, batch => {
           for (const s of batch) {
             const code = String(s?.problem ?? "");
             if (code) attempted.add(code);
           }
-        });
+        }, PS, current);
         failures += subsWalk.failures;
         triedComplete = subsWalk.stopped;
       }
-      if (this.problemsIndexOwner === owner) {
+      if (current() && this.problemsIndexOwner === owner) {
         this.problemsIndex = { complete: listComplete && triedComplete && failures === 0, items, solved, attempted };
         // a partial scan (some pages failed) must not wedge the sweep promise as
         // resolved forever — clear it so the next visit retries (attempts cap bounds us)
         if (!this.problemsIndex.complete) this.problemsSweep = null;
-        for (const cb of this.problemsProgress) cb();
-        this.problemsProgress = [];
+        for (const cb of this.problemsProgress.splice(0)) cb();
         if (this.problemsIndex.complete && this.generation === listGeneration
           && location.hash === listHash && this.route === "problems"
           && !new URLSearchParams(listHash.split("?")[1] ?? "").has("code")) void this.render();
-      } else {
-        // pass #120: the account changed mid-sweep — this sample is someone else's;
-        // discard it (dropProblemsIndex already ran, so just release the waiters)
-        for (const cb of this.problemsProgress) cb();
-        this.problemsProgress = [];
       }
-    })().catch(() => { this.problemsSweep = null; });
+    })().catch(() => {
+      if (!current()) return;
+      this.problemsSweep = null;
+      for (const cb of this.problemsProgress.splice(0)) cb();
+    });
     return this.problemsSweep;
   }
 
@@ -1133,7 +1151,7 @@ export class TmathApp {
       } catch (e) {
         // fallback: a backend without the progress param must not brick the chips —
         // a complete client index filters exactly as #120 did
-        if (!idx?.complete) throw e;
+        if (!idx?.complete || group || !progress) throw e;
         clientMode = true;
       }
       if (!alive()) return;
@@ -1188,7 +1206,7 @@ export class TmathApp {
     // chipGroupNote ("filters are off while filtering by group") is retired — group +
     // progress compose on the server; only the sweep's indexing note remains.
     const note = !indexReady
-      ? (this.problemsAttempts >= 2 && !this.problemsSweep ? t("problems.indexUnavailable") : t("problems.indexing", { n: this.problemsIndexTotal }))
+      ? (!this.problemsSweep ? t("problems.indexUnavailable") : t("problems.indexing", { n: this.problemsIndexTotal }))
       : "";
     const chipBar = `<div class="tm-chip-row" role="group" aria-label="${text("problems.filterLabel")}">${(["all","todo","none"] as const).map(k => `<button type="button" class="tm-chip${chip === k ? " active" : ""}" data-chip="${k}" aria-pressed="${chip === k}">${chipLabel(k)}</button>`).join("")}${note ? `<span class="tm-chip-note"${indexReady ? "" : " data-index-note"} role="status">${esc(note)}</span>` : ""}</div>`;
     // pass #122: the legend always rides the rows now — dots are server-authoritative
@@ -1222,6 +1240,7 @@ export class TmathApp {
       const noteEl = host.querySelector<HTMLElement>("[data-index-note]");
       if (noteEl) {
         const cb = () => {
+          if (!this.problemsSweep && noteEl.isConnected && alive()) noteEl.textContent = t("problems.indexUnavailable");
           if (!noteEl.isConnected || !alive() || !this.problemsSweep) {
             const i = this.problemsProgress.indexOf(cb);
             if (i >= 0) this.problemsProgress.splice(i, 1);
@@ -1229,7 +1248,8 @@ export class TmathApp {
           }
           if (noteEl.isConnected) noteEl.textContent = t("problems.indexing", { n: this.problemsIndexTotal });
         };
-        this.problemsProgress.push(cb);
+        if (this.problemsSweep && !this.problemsIndex?.complete) this.problemsProgress.push(cb);
+        else if (this.problemsIndex?.complete) noteEl.remove();
       }
     }
     this.pager(host, page, clientMode ? display.length : serverCount, params, PAGE_SIZE, clientMode ? sorted.length : undefined);
@@ -1264,9 +1284,13 @@ export class TmathApp {
     if (!key) { host.innerHTML = empty("contests.joinRequired"); return; }
     const workspace = await api.workspace(auth.accessToken()!, key);
     if (!alive()) return;
-    const contest = workspace?.contest ?? this.contest;
+    const contest = workspace?.contest ?? (this.contest?.key === key ? this.contest : null);
     this.contest = { ...contest, key, name:contest?.name ?? key };
-    this.part = workspace?.participation?.id ?? workspace?.participation_id ?? null;
+    const participation = (ws: typeof workspace): number | null => {
+      const id = Number(ws?.participation?.id ?? ws?.participation_id);
+      return Number.isSafeInteger(id) && id > 0 ? id : null;
+    };
+    this.part = participation(workspace);
     const problems = list(workspace?.problems ?? workspace?.tasks);
     const rows = problems.length ? problems : list(await api.contestProblems(auth.accessToken()!,key));
     if (!alive()) return;
@@ -1306,7 +1330,10 @@ export class TmathApp {
     // pass #60: the countdown runs on the SERVER clock (skew corrected by every poll —
     // live-probed payload carries server_time), and a deadline the server changes is adopted.
     let dl = deadlineAt ? Date.parse(deadlineAt) : NaN;
-    let skew = 0;
+    const initialServerTime = Date.parse(String(workspace?.server_time ?? ""));
+    let skew = Number.isFinite(initialServerTime) ? initialServerTime - Date.now() : 0;
+    let expiry: number | null = null;
+    let polling = false;
     // pass #58 (Official behavior, He): Contest View polls its own state and LEAVES
     // itself — when the timer runs out, or when the participation disappears (left or
     // kicked via another process/window), the workspace exits to the contests list with
@@ -1329,7 +1356,15 @@ export class TmathApp {
       clock.classList.toggle("danger", rem != null && rem <= 300);
       // F41: [data-clock-label] is itself the span — querySelector("span") inside it never matched
       if (label) label.textContent = rem == null ? text("contests.timeUnknown") : rem === 0 ? text("contests.timeExhausted") : text("contests.timeLeft");
-      if (rem === 0 && Number.isFinite(dl)) window.setTimeout(() => leaveContestView("endedAuto"), 1500); // one beat of 00:00:00
+      if (rem === 0 && expiry == null) {
+        expiry = window.setTimeout(() => {
+          expiry = null;
+          if (Date.now() + skew >= dl) leaveContestView("endedAuto");
+        }, 1500);
+      } else if (rem !== 0 && expiry != null) {
+        window.clearTimeout(expiry);
+        expiry = null;
+      }
     };
     tick();
     const timer = window.setInterval(tick, 1000);
@@ -1340,25 +1375,30 @@ export class TmathApp {
     // participation_id) exits Contest View with a one-shot notice.
     const pollState = window.setInterval(() => {
       if (!alive() || leftAuto) { window.clearInterval(pollState); return; }
-      if (document.hidden) return; // minimized: skip the beat — the next visible one re-syncs state + deadline
+      if (document.hidden || polling) return;
+      polling = true;
       void api.workspace(auth.accessToken()!, key).then(ws => {
         if (!alive() || leftAuto) return;
-        if (!ws || ws.participation_id == null) { leaveContestView("leftAuto"); return; }
-        const pid = Number(ws.participation_id);
-        if (Number.isSafeInteger(pid) && pid > 0 && pid !== this.part) this.part = pid; // rejoins rotate the participation
+        const pid = participation(ws);
+        if (pid == null) { leaveContestView("leftAuto"); return; }
+        this.part = pid;
         const st = Date.parse(String(ws.server_time ?? ""));
         if (Number.isFinite(st)) skew = st - Date.now();
         const nextDl = Date.parse(String(ws.deadline_at ?? ""));
         if (Number.isFinite(nextDl) && nextDl !== dl) dl = nextDl;
+        tick();
       }).catch(e => {
         // 403/404 = the server itself says we are not in this contest (network blips retry silently)
         if (alive() && !leftAuto && e instanceof ApiError && (e.status === 403 || e.status === 404)) leaveContestView("leftAuto");
-      });
+      }).finally(() => { polling = false; });
     }, 20_000);
     // F27: enter the countdown into the dispose chain BEFORE solve() chains onto it — covers
     // workspace-without-solve, problem-tab switches, refreshes, navigation and destroy().
     const previous = this.disposeView;
-    this.disposeView = () => { previous?.(); window.clearInterval(timer); window.clearInterval(pollState); };
+    this.disposeView = () => {
+      previous?.(); window.clearInterval(timer); window.clearInterval(pollState);
+      if (expiry != null) window.clearTimeout(expiry);
+    };
     const refresh = host.querySelector<HTMLButtonElement>('[data-action="refresh-problems"]');
     if (refresh) refresh.onclick = () => this.go("workspace", params.get("code") ? { contest: key, code: params.get("code")! } : { contest: key });
     host.querySelectorAll<HTMLButtonElement>("[data-code]").forEach(b => b.onclick = () => this.go("workspace",{contest:key,code:b.dataset.code!}));
@@ -1374,7 +1414,11 @@ export class TmathApp {
 
   private solve(host: HTMLElement, code: string, contestKey: string | null): void {
     const previous = this.disposeView;
-    const dispose = mountSolve(host, {code,contestKey,participationId:this.part,username:this.user?.username ?? "",preferences:this.prefs,
+    const app = this;
+    const dispose = mountSolve(host, {
+      code, contestKey, username: this.user?.username ?? "", preferences: this.prefs,
+      // A rejoin can rotate the participation without replacing the open editor.
+      get participationId() { return contestKey && app.contest?.key === contestKey ? app.part : null; },
       onSubmissions: () => this.go("submissions",{problem:code})});
     // chain: keep any earlier disposal (e.g. the workspace countdown interval) alive
     this.disposeView = () => { previous?.(); dispose(); };
@@ -1408,6 +1452,7 @@ export class TmathApp {
       returnToContest: () => this.go(activeContest ? "workspace" : "contests", activeContest ? { contest: activeContest } : {}),
       mountSolve: (solveHost, args) => mountSolve(solveHost, args),
       detailHtml: s => this.submissionDetailHtml(s),
+      wireCaseToggles: scope => this.wireCaseToggles(scope),
     });
   }
 
@@ -1754,19 +1799,48 @@ export class TmathApp {
     // streams push the update signal; every refresh still rides the documented REST
     // call (the stream is the bell, the GET is the data). The 10 s in-place poll
     // survives as the FALLBACK for stream drops (and for scopes no stream covers).
+    // Serialize reads and coalesce every stream burst into a trailing refresh.
+    // Even fast responses must not turn each stream event into another REST call.
+    let refreshInFlight = false;
+    let refreshAgain = false;
+    let refreshTimer = 0;
+    let lastRefreshStarted = -Infinity;
+    let lastStreamUpdate = 0;
+    const cancelRefreshTimer = (): void => {
+      if (refreshTimer) { window.clearTimeout(refreshTimer); refreshTimer = 0; }
+    };
     const quietRefresh = async (): Promise<void> => {
       if (!alive()) return;
-      if (document.hidden) return; // minimized: skip the beat — rows refresh on return
-      const req = isContestScope
-        ? api.contestSubmissions(auth.accessToken()!, contestKey).then((payload: any) => applyContestFilters(list(payload?.items)))
-        : api.submissions(auth.accessToken()!,{page,page_size:pageSize,scope:serverScope,problem:serverProblem,user:serverUser,result}).then(r => refine(list(r)));
-      void req.then(fresh => {
+      refreshAgain = true;
+      if (document.hidden) { cancelRefreshTimer(); return; }
+      if (refreshInFlight) return;
+      const wait = Math.max(0, 1500 - (Date.now() - lastRefreshStarted));
+      if (wait > 0) {
+        if (!refreshTimer) refreshTimer = window.setTimeout(() => {
+          refreshTimer = 0;
+          void quietRefresh();
+        }, wait);
+        return;
+      }
+      cancelRefreshTimer();
+      refreshAgain = false;
+      refreshInFlight = true;
+      lastRefreshStarted = Date.now();
+      try {
+        const fresh = isContestScope
+          ? applyContestFilters(list((await api.contestSubmissions(auth.accessToken()!, contestKey))?.items))
+          : await refine(list(await api.submissions(auth.accessToken()!, { page, page_size: pageSize, scope: serverScope, problem: serverProblem, user: serverUser, result })));
         if (!alive()) return;
+        if (document.hidden) { refreshAgain = true; return; }
         rows = fresh;
         if (isContestScope) page = Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize)));
         paintRows();
         this.pager(host, page, pageView().length, params, pageSize, isContestScope ? rows.length : undefined);
-      }).catch(() => { /* transient — next beat retries */ });
+      } catch { /* transient — only another signal or the fallback poll retries */ }
+      finally {
+        refreshInFlight = false;
+        if (refreshAgain && alive() && !document.hidden) void quietRefresh();
+      }
     };
     let pollTimer = 0;
     const startPoll = (): void => { if (!pollTimer) pollTimer = window.setInterval(() => { if (!alive()) { stopPoll(); return; } void quietRefresh(); }, 10_000); };
@@ -1778,7 +1852,6 @@ export class TmathApp {
       isContestScope
         ? (scopeRaw === `contest:${this.contest?.key}` && this.part ? [{ type: "participation", id: this.part }] : [])
         : (scopeRaw === "global" && this.part ? [{ type: "public" }, { type: "participation", id: this.part }] : [{ type: "public" }]);
-    let lastStreamUpdate = 0;
     const streams: import("../lib/substream").SubStreamHandle[] = [];
     const streamHealth = streamKinds.map(() => false);
     const syncPolling = (): void => {
@@ -1790,9 +1863,7 @@ export class TmathApp {
         onReady: () => { streamHealth[streamIndex] = true; syncPolling(); }, // push is live — the poll sleeps
         onUpdate: () => {
           if (!alive()) return;
-          const now = Date.now();
-          if (now - lastStreamUpdate < 1500) return; // bursts coalesce into one refresh
-          lastStreamUpdate = now;
+          lastStreamUpdate = Date.now();
           void quietRefresh();
         },
         onDown: () => { streamHealth[streamIndex] = false; syncPolling(); }, // fallback transport takes over
@@ -1805,8 +1876,15 @@ export class TmathApp {
       });
     }
     syncPolling();
+    const visibilityChanged = (): void => {
+      if (document.hidden) { cancelRefreshTimer(); return; }
+      if (refreshAgain || lastStreamUpdate > 0) void quietRefresh();
+    };
+    document.addEventListener("visibilitychange", visibilityChanged);
     const previousSubsDispose = this.disposeView;
     this.disposeView = () => {
+      document.removeEventListener("visibilitychange", visibilityChanged);
+      cancelRefreshTimer();
       previousSubsDispose?.();
       stopPoll();
       for (const h of streams) h.close();
@@ -1854,12 +1932,13 @@ export class TmathApp {
         const batch = typeof c.batch_id === "number" ? c.batch_id : null;
         const leaf = batch == null;
         const panelHtml = panels(c);
-        const testCell = leaf
-          ? (panelHtml ? `<button type="button" class="tm-case-toggle" data-case-toggle aria-expanded="false"><span>#${esc(c.case_id ?? "—")}</span>${caseChevronSvg}</button>` : `#${esc(c.case_id ?? "—")}`)
-          : "—";
-        const groupCell = leaf ? (group == null ? "—" : text("subs.groupN", { n: group })) : text("subs.groupN", { n: batch! });
+        const label = leaf ? `#${esc(c.case_id ?? "—")}` : text("subs.groupN", { n: batch! });
+        const testCell = panelHtml
+          ? `<button type="button" class="tm-case-toggle" data-case-toggle aria-expanded="false"><span>${label}</span>${caseChevronSvg}</button>`
+          : leaf ? label : "—";
+        const groupCell = leaf ? (group == null ? "—" : text("subs.groupN", { n: group })) : label;
         caseLeaves.push(c);
-        return `<tr data-case-idx="${caseLeaves.length - 1}"><th scope="row" class="tm-case-cell">${testCell}</th><td>${esc(groupCell)}</td><td>${leaf ? pill(c.status) : "—"}</td><td class="tm-case-number">${esc(fmtT(c.time))}</td><td class="tm-case-number">${esc(fmtM(c.memory))}</td><td>${esc(c.points ?? "—")} / ${esc(c.total ?? "—")}</td></tr>${panelHtml ? `<tr class="tm-case-panel-row" hidden><td colspan="6">${panelHtml}</td></tr>` : ""}${Array.isArray(c.cases) && c.cases.length ? caseRows(c.cases, batch, depth + 1) : ""}`;
+        return `<tr data-case-idx="${caseLeaves.length - 1}"><th scope="row" class="tm-case-cell">${testCell}</th><td>${groupCell}</td><td>${leaf ? pill(c.status) : "—"}</td><td class="tm-case-number">${esc(fmtT(c.time))}</td><td class="tm-case-number">${esc(fmtM(c.memory))}</td><td>${esc(c.points ?? "—")} / ${esc(c.total ?? "—")}</td></tr>${panelHtml ? `<tr class="tm-case-panel-row" hidden><td colspan="6">${panelHtml}</td></tr>` : ""}${Array.isArray(c.cases) && c.cases.length ? caseRows(c.cases, batch, depth + 1) : ""}`;
       }).join("");
     };
     const casesHtml = Array.isArray(s.cases) && s.cases.length
@@ -1946,6 +2025,7 @@ export class TmathApp {
   // pages client-side. A complete sweep also lands in localStorage (15-minute TTL),
   // so the next open paints instantly like the web OJ's first page.
   private rankingsAll: any[] | null = null;
+  private rankingsCachedAt = 0;
   // one sweep at a time (audit D1): a render that joins mid-sweep attaches to it —
   // navigating away and back must never launch a second 206-request walk
   private rankingsSweep: Promise<any[]> | null = null;
@@ -1958,8 +2038,8 @@ export class TmathApp {
         const PS = 100; // server caps /users page_size at 100 (422 above) — verified live
         const out: any[] = [];
         const seen = new Set<string>();
-        let complete = false;
-        let failures = 0;
+        const session = auth.sessionVersion();
+        const current = () => !this.stopped && session === auth.sessionVersion();
         // pass #65: shape each row ONCE at sweep time — pinning raw /users objects kept
         // every server field resident for the app's lifetime; rankings reads only these
         const trim = (r: any) => ({ username: String(r.username), display_name: typeof r.display_name === "string" ? r.display_name : "",
@@ -1975,12 +2055,12 @@ export class TmathApp {
             seen.add(u.username); out.push(trim(u));
           }
           for (const cb of this.rankingsProgress) cb(out);
-        });
-        failures += walk.failures;
-        complete = walk.stopped && failures === 0;
-        // pass #56: only a failure-free sweep may pin — 429-gapped pages would sort wrong
-        if (failures === 0) this.rankingsAll = out;
-        else logInfo(`rankings sweep incomplete: ${failures} pages failed — resweeping on next visit`);
+        }, PS, current);
+        const complete = current() && walk.stopped && walk.failures === 0;
+        if (complete) {
+          this.rankingsAll = out;
+          this.rankingsCachedAt = Date.now();
+        }
         logInfo(`rankings sweep ${complete ? "complete" : "partial"}: ${out.length} users`);
         // only a complete sweep is worth caching — a truncated list would sort wrong until refetch
         if (complete && out.length) {
@@ -1989,20 +2069,32 @@ export class TmathApp {
         return out;
       })();
       this.rankingsSweep = run;
-      void run.finally(() => { this.rankingsProgress = []; if (this.rankingsSweep === run) this.rankingsSweep = null; });
+      const finish = () => {
+        if (this.rankingsSweep !== run) return;
+        this.rankingsProgress = [];
+        this.rankingsSweep = null;
+      };
+      void run.then(finish, finish);
     }
     return this.rankingsSweep;
   }
   // paint from a recent cached sweep instead of re-fetching; stale/malformed entries
   // are ignored and untrusted rows are re-shaped before they reach the table
   private hydrateRankingsCache(): boolean {
-    if (this.rankingsAll) return true;
+    const now = Date.now();
+    const fresh = (stamp: unknown): stamp is number =>
+      typeof stamp === "number" && stamp <= now && now - stamp <= 15 * 60_000;
+    if (this.rankingsAll && fresh(this.rankingsCachedAt)) return true;
+    this.rankingsAll = null;
     try {
       const parsed = JSON.parse(read("delcc-rankings-cache")) as { t?: unknown; rows?: unknown };
-      if (typeof parsed?.t !== "number" || Date.now() - parsed.t > 15 * 60_000 || !Array.isArray(parsed.rows)) return false;
-      const rows = (parsed.rows as any[]).filter(r => r && typeof r.username === "string");
-      if (!rows.length) return false;
-      this.rankingsAll = rows;
+      if (!fresh(parsed?.t) || !Array.isArray(parsed.rows) || !parsed.rows.length || parsed.rows.length > 50_000) return false;
+      // Skipping a malformed row silently shifts every subsequent position.
+      if (!parsed.rows.every(r => r && typeof r.username === "string" && r.username
+        && typeof r.display_name === "string" && (r.rating == null || Number.isFinite(r.rating))
+        && Number.isFinite(r.points) && Number.isFinite(r.problem_count))) return false;
+      this.rankingsAll = parsed.rows;
+      this.rankingsCachedAt = parsed.t;
       return true;
     } catch { return false; }
   }
@@ -2082,7 +2174,7 @@ export class TmathApp {
     let loadingAll = false;
     if (sortKey && !search) {
       if (this.hydrateRankingsCache()) display = sortedPage(this.rankingsAll!);
-      else { display = sortedPage(rows); loadingAll = true; }
+      else loadingAll = true;
     }
     const rowHtml = (r: any, index: number): string => `<tr data-profile="${esc(r.username)}"><td>${search ? "—" : number((page - 1) * PAGE_SIZE + index + 1)}</td><td><a href="#/account?user=${encodeURIComponent(r.username)}">${esc(r.display_name || r.username)}</a><br><small class="tm-muted">@${esc(r.username)}</small></td><td>${esc(r.organization?.name || r.organization?.short_name || "—")}</td><td${ratingStyle(r.rating)}>${r.rating == null ? "—" : esc(fmtRateCol(r.rating))}</td><td>${number(r.points)}</td><td>${number(r.problem_count)}</td></tr>`;
     const arrow = (k: string) => sortKey === k ? (sortDir === "asc" ? " ↑" : " ↓") : "";
@@ -2093,6 +2185,7 @@ export class TmathApp {
       <p class="tm-card-body tm-muted" id="tm-rankings-search-hint">${text("rankings.searchHint")}</p>${loadingAll ? `<p class="tm-card-body tm-muted" data-rankings-busy role="status">${text("rankings.sortGlobalProgress",{n:String(rows.length)})}</p>` : ""}
       <div class="tm-table-wrap"><table class="tm-table"><thead><tr>${["rankings.rank","rankings.user","rankings.school"].map(k=>`<th scope="col"${k === "rankings.rank" ? ` title="${text("rankings.position")}"` : ""}>${text(k as DictKey)}</th>`).join("")}${[["rating","rankings.rating"],["points","rankings.points"],["solved","rankings.solved"]].map(([k, key]) => `<th scope="col"><button type="button" class="tm-sort-h" data-rsort="${k}" title="${text("rankings.sortGlobal")}">${text(key as DictKey)}${arrow(k)}</button></th>`).join("")}</tr></thead><tbody>${display.map((r,index)=>rowHtml(r,index)).join("")}</tbody></table>${rows.length ? "" : empty("rankings.empty")}</div>
     </section>`;
+    const globalScope: Record<string, string> = this.contest ? { scope: "global" } : {};
     host.querySelectorAll<HTMLButtonElement>("[data-rsort]").forEach(btn => btn.onclick = () => {
       const k = btn.dataset.rsort!;
       const next = sortKey === k && sortDir === "asc" ? `${k}:desc` : sortKey === k && sortDir === "desc" ? "" : `${k}:asc`;
@@ -2101,10 +2194,10 @@ export class TmathApp {
     });
     host.querySelector<HTMLFormElement>("form")!.onsubmit = e => {
       e.preventDefault(); if (!alive()) return;
-      this.go("rankings",{search:String(new FormData(e.currentTarget as HTMLFormElement).get("search") ?? "").trim().slice(0,200)});
+      this.go("rankings",{...globalScope, search:String(new FormData(e.currentTarget as HTMLFormElement).get("search") ?? "").trim().slice(0,200)});
     };
     const all = host.querySelector<HTMLButtonElement>('[data-action="rankings-all"]');
-    if (all) all.onclick = () => { if (alive()) this.go("rankings"); };
+    if (all) all.onclick = () => { if (alive()) this.go("rankings", globalScope); };
     const wireRows = (scope: ParentNode): void => {
       scope.querySelectorAll<HTMLElement>("[data-profile]").forEach(row => row.onclick = e => {
         if (!alive() || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey
@@ -2113,6 +2206,8 @@ export class TmathApp {
       });
     };
     wireRows(host);
+    const lbBack = host.querySelector<HTMLButtonElement>('[data-lb-contest]');
+    if (lbBack) lbBack.onclick = () => this.go("rankings", {});
     if (loadingAll) {
       // surgical repaints per landed batch: tbody + busy counter + pager, never the
       // whole card (the sort buttons the user may be pressing stay wired)
@@ -2120,17 +2215,20 @@ export class TmathApp {
       const busy = host.querySelector<HTMLElement>("[data-rankings-busy]");
       const repaint = (data: any[]): void => {
         if (!alive() || !tbody.isConnected) return;
-        tbody.innerHTML = sortedPage(data).map((r, index) => rowHtml(r, index)).join("");
+        const pageRows = sortedPage(data);
+        if (!pageRows.length && !this.rankingsAll) return;
+        tbody.innerHTML = pageRows.map((r, index) => rowHtml(r, index)).join("");
         wireRows(tbody);
         this.pager(host, visiblePage, search ? 0 : data.length, params);
       };
+      let lastPaint = 0, pending: any[] | null = null, timer = 0;
       try {
         // pass #57: coalesce the per-batch repaints — the pacer lands pages continuously
         // and each repaint re-sorts the whole accumulated list, so a 250 ms trailing
         // throttle keeps the table live at a fraction of the cost (the final paint
         // below is unconditional, nothing can strand stale)
-        let lastPaint = 0, pending: any[] | null = null, timer = 0;
         await this.fetchAllUsers(soFar => {
+          if (!alive()) return;
           if (busy) busy.textContent = t("rankings.sortGlobalProgress", { n: String(soFar.length) });
           pending = soFar;
           const now = Date.now();
@@ -2140,18 +2238,22 @@ export class TmathApp {
             if (pending) repaint(pending);
           }, 250 - (now - lastPaint));
         });
-        if (timer) window.clearTimeout(timer);
-      } catch { /* keep the fetched page and the busy line as-is */ }
+      } catch { /* restore the server page with the same warning as a partial walk */ }
+      finally { if (timer) window.clearTimeout(timer); }
       if (!alive()) return;
-      repaint(this.rankingsAll?.length ? this.rankingsAll : rows);
-      if (busy) busy.remove();
+      if (this.rankingsAll) {
+        repaint(this.rankingsAll);
+        busy?.remove();
+      } else {
+        tbody.innerHTML = rows.map(rowHtml).join("");
+        wireRows(tbody);
+        if (busy) busy.textContent = t("rankings.sortUnavailable");
+      }
     }
     const total = search ? 0 : sortKey && this.rankingsAll ? this.rankingsAll.length : rows.length;
     // F6 (the Gemini audit): the client-side sort total rides the 6th arg — the old
     // call left total undefined and Next stayed enabled past the last page.
     this.pager(host, visiblePage, total, params, PAGE_SIZE, search ? undefined : (sortKey && this.rankingsAll ? this.rankingsAll.length : undefined));
-    const lbBack = host.querySelector<HTMLButtonElement>('[data-lb-contest]');
-    if (lbBack) lbBack.onclick = () => this.go("rankings", {});
   }
 
   // pass #59 — contest-scoped standings (Official "Kết quả cuộc thi", He's screenshots).

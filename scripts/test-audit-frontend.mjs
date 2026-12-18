@@ -41,7 +41,145 @@ await test('A07 recovery wins on remount and stale panes cannot delete newer rec
 await test('A15 source size boundary is enforced before save without discarding existing oversized work',()=>{for(const length of[262143,262144,262145]){const h=draftHarness();h.allow();h.persisted.set('drafts',draftRaw('x'.repeat(length)));const a=h.mount();a.load();assert.equal(a.store.drafts[0].source.length,length);assert.equal(a.persist(),length<=262144);const b=h.mount();b.load();assert.equal(b.store.drafts[0].source.length,length);if(length>262144){assert.equal(b.dirty,true);assert.equal(b.put('recovered'),true);assert.equal(JSON.parse(h.persisted.get('drafts')).drafts[0].source,'recovered');}}});
 await test('A15 over-budget stored records are not silently overwritten by an empty default',()=>{const h=draftHarness();h.allow();const raw=' '.repeat(16*1024*1024+1);h.persisted.set('drafts',raw);const a=h.mount();a.load();assert.equal(a.persist(),false);assert.equal(h.persisted.get('drafts'),raw);});
 await test('A15 direct named-draft persistence failure clears stale Saved acknowledgement',()=>{for(const oversized of[false,true]){const h=draftHarness();h.allow();const a=h.mount();a.load();assert.equal(a.put('saved source'),true);const named={id:'named',name:'Named',language:'CPP20',source:oversized?'x'.repeat(262145):'saved source'};a.store.drafts.push(named);a.store.active='named';if(!oversized)h.deny();assert.equal(a.persist(),false);assert.equal(a.dirty,true);assert.equal(h.status.textContent,'problem.unsaved');assert.equal(h.retry.textContent,'problem.retrySave');const b=h.mount();b.load();assert.equal(b.store.active,'named');assert.equal(b.store.drafts[1].source,named.source);}});
-function debugHarness(){const starts=[],steps=[],stops=[];let serial=0,painted=0,session=1;const panel={hidden:true};const host={dataset:{},querySelector:()=>panel};const functions=['cancelStaleDebug','startDebug','stopDebug','debugStep'].map(name=>declaration(SOLVE,name)).join('\n');const sf=ast(SOLVE);const mount=find(SOLVE,'mountSolve').node;const cleanup=mount.body.statements.filter(ts.isReturnStatement).at(-1).expression.getText(sf);const code=`let running=false,debugging=false,debugBusy=false,submitting=false,disposed=false,switchingLanguage=false,debugExited=false,debugRequestId=null,stopInFlight=false;const language='CPP20';const saved=()=>{};const listeners={abort(){}};const statement=null;\n${variables(SOLVE,['solveSession','ownsSession'])}\n${functions}\nconst dispose=${cleanup};\n({startDebug,stopDebug,debugStep,dispose,get state(){return{debugging,debugBusy,debugRequestId,disposed};}});`;const cph={cphLangKey:()=> 'cpp',cphSupported:()=>true,toolchainFor:()=>({}),debugStart:(_l,_s,_i,_std,id)=>{const d=defer();starts.push({id,...d});return d.promise;},debugStop:async id=>{stops.push(id);},debugStep:(kind,count,id)=>{const d=defer();steps.push({kind,count,id,...d});return d.promise;},stopRun:async()=>{}};const api=vm.runInNewContext(compile(code),{cph,auth:{sessionVersion:()=>session},crypto:{randomUUID:()=>`debug-${++serial}`},host,source:()=> 'code',stdFor:()=>'',controls(){},note(){},logError(){},t:k=>k,$:()=>({value:'',textContent:''}),paintDebug:()=>painted++,stepCount:()=>1,editor:{debugLine(){},dispose(){}}});return{api,starts,steps,stops,cph,switchSession:()=>session++,painted:()=>painted};}
+
+function solveDraftHarness(mode) {
+  const store = {active:'main', drafts:[
+    {id:'main', name:'Main', language:'CPP20', source:'original'},
+    {id:'later', name:'Later', language:'PY3', source:'print(42)'},
+  ]};
+  const fallback = {hidden:true, value:'original'};
+  const snapshots = [];
+  const globals = {
+    draftsStore:store, fallback, language:mode==='no-languages'?'':'CPP20',
+    disposed:false, switchingLanguage:false, switchingSource:null, submitting:false,
+    running:false, debugging:false, debugBusy:false, revision:0, draftTimer:null,
+    dirty:true, lastResults:new Map(), lastScore:null, allowed:['CPP20','PY3'],
+    ownsSession:()=>true, localStorage:{setItem(){}}, langKey:'language', draftKey:k=>k,
+    persistDraftsStore:()=>{ snapshots.push(structuredClone(store)); return true; },
+    t:k=>k, $:()=>({}), controls(){}, paintLangMenu(){}, button:()=>'', text:k=>k,
+  };
+  const editor = {
+    getValue:()=> 'unsaved edit', dispose(){},
+    setLanguage(){
+      if (mode==='fallback') throw Error('Monaco failed');
+      if (mode==='dispose') { globals.disposed=true; actions.saved(); }
+    },
+  };
+  globals.editor=editor;
+  const names=['source','activeDraft','saved','loadDraftIntoEditor','switchDraft'];
+  const actions=vm.runInNewContext(compile(variables(SOLVE,names)+'\n({saved,switchDraft,loadDraftIntoEditor});'),globals);
+  return {actions, store, fallback, snapshots, globals};
+}
+await test('Solve draft switch or delete cannot overwrite a survivor during Monaco disposal',()=>{
+  for (const deleting of [false,true]) {
+    const h=solveDraftHarness('dispose');
+    if (deleting) h.actions.loadDraftIntoEditor(h.store.drafts[1],'main');
+    else h.actions.switchDraft('later');
+    assert.ok(h.snapshots.length>0);
+    for (const snapshot of h.snapshots) {
+      assert.equal(snapshot.active,'main');
+      assert.deepEqual(snapshot.drafts.map(d=>d.source),['unsaved edit','print(42)']);
+    }
+  }
+});
+await test('Solve Monaco fallback switches source and language together and saves without allowed languages',()=>{
+  const h=solveDraftHarness('fallback');
+  h.actions.switchDraft('later');
+  assert.equal(h.fallback.hidden,false);
+  assert.equal(h.fallback.value,'print(42)');
+  assert.equal(h.globals.language,'PY3');
+  assert.deepEqual(h.snapshots.at(-1).drafts.map(d=>[d.language,d.source]),[['CPP20','unsaved edit'],['PY3','print(42)']]);
+  const closed=solveDraftHarness('no-languages');
+  closed.actions.saved();
+  assert.equal(closed.snapshots.at(-1).drafts[0].source,'unsaved edit');
+  assert.equal(closed.snapshots.at(-1).drafts[0].language,'CPP20');
+});
+await test('Solve delayed case file reads cannot write into a retired or running pane',async()=>{
+  for (const outcome of ['success','disposed','account','running','error']) {
+    const file=defer(), writes=[], notes=[];
+    const input={files:[{size:20,text:()=>file.promise}],value:'cases.json'};
+    const event={currentTarget:input};
+    const state={disposed:false,running:false,ownsSession:()=>true,args:{code:'A'},
+      unsavedDrafts:new Map(),caseStorageKey:"cph-tc:A",lastScore:{passed:1,total:1},lastResults:new Map([['a',{}]]),runMarks:new Map(),revision:1,cases:[],
+      cph:{importCasePool:(code,text)=>{writes.push([code,text]);return{added:1,skipped:0};},loadCases:()=>[]},
+      paintCases(){},note:key=>notes.push(key),t:key=>key};
+    const read=vm.runInNewContext(compile(expression(SOLVE,'importCases')),state);
+    const pending=read(event);
+    event.currentTarget=null; // DOM dispatch has returned before File.text() settles.
+    if(outcome==='disposed') state.disposed=true;
+    if(outcome==='account') state.ownsSession=()=>false;
+    if(outcome==='running') state.running=true;
+    if(outcome==='error') file.reject(Error('read failed')); else file.resolve('file contents');
+    await pending;
+    assert.equal(input.value,'');
+    assert.deepEqual(writes,outcome==='success'?[['A','file contents']]:[]);
+    if(outcome==='success'){assert.equal(state.lastScore,null);assert.equal(state.lastResults.size,0);}
+    if(outcome==='disposed'||outcome==='account')assert.equal(notes.length,0);
+    if(outcome==='error')assert.deepEqual(notes,['cph.importFailed']);
+  }
+});
+await test('Solve recovery retains edits across navigation, prevents stale imports, and exports the live pool',async()=>{
+  const beforeUnload=new Set(), warning={hidden:true}, key='cph-tc:A';
+  const old=[{id:'old',input:'old',expected:null}], current=[{id:'new',input:'new',expected:'42',timeLimitMs:250},{id:'empty',input:'blank output',expected:''}];
+  const state={args:{code:'A'},caseStorageKey:key,cases:current,disposed:false,running:false,ownsSession:()=>true,
+    window:{addEventListener:(_,fn)=>beforeUnload.add(fn),removeEventListener:(_,fn)=>beforeUnload.delete(fn)},
+    $:()=>warning,note(){},t:k=>k};
+  let stored=old, canSave=false, imports=0;
+  state.cph={saveCases:(_code,cases)=>{if(!canSave)return false;stored=structuredClone(cases);return true;},
+    loadCases:()=>stored,sanitizeCases:cases=>cases,importCasePool:()=>{imports++;},
+    exportCasePool:(_code,cases=stored)=>JSON.stringify({format:'delcc-cases',version:1,source:'A',cases:cases.map(c=>({input:c.input,expected:c.expected??null}))})};
+  const names=['unsavedDrafts','warnUnsaved','keepUnsaved','loadCasePool','saveCasePool','exportCurrentCases','importCases'];
+  const api=vm.runInNewContext(compile(variables(SOLVE,names)+'\n({loadCasePool,saveCasePool,exportCurrentCases,importCases,unsavedDrafts});'),state);
+  assert.equal(api.saveCasePool(),false);
+  assert.equal(warning.hidden,false);
+  assert.equal(beforeUnload.size,1);
+  assert.deepEqual(stored,old);
+  state.cases=api.loadCasePool();
+  assert.deepEqual(JSON.parse(JSON.stringify(state.cases)),current);
+  assert.deepEqual(JSON.parse(api.exportCurrentCases()).cases,[{input:'new',expected:'42'},{input:'blank output',expected:''}]);
+  await api.importCases({currentTarget:{files:[{size:10,text:async()=>''}]}});
+  assert.equal(imports,0);
+  assert.equal(api.unsavedDrafts.has(key),true);
+  canSave=true;
+  assert.equal(api.saveCasePool(),true);
+  assert.equal(api.unsavedDrafts.has(key),false);
+  assert.equal(beforeUnload.size,0);
+  assert.equal(warning.hidden,true);
+  assert.deepEqual(stored,current);
+});
+await test('Solve debugger distinguishes unknown exit status from successful exit',()=>{
+  for(const [exit,expected] of [[null,'—'],[undefined,'—'],[0,0],[4,4]]) {
+    const status={};
+    const paint=method(SOLVE,'paintDebug',{debugExited:false,editor:null,controls(){},
+      $:sel=>sel==='[data-debug-status]'?status:{},t:(key,vars)=>key==='debug.exited'?vars.n:key});
+    paint({exited:true,exit_code:exit,locals:[],output:''});
+    assert.equal(status.textContent,expected);
+  }
+});
+await test('Solve Stop can retry a missed cancellation and holds the job until acknowledgement',async()=>{
+  for(const first of ['false','reject']) {
+    const requests=[];
+    const state={running:true,stopping:null,disposed:false,ownsSession:()=>true,controls(){},
+      cph:{stopRun(){const d=defer();requests.push(d);return d.promise;}}};
+    const actions=vm.runInNewContext(compile(variables(SOLVE,['stopLocal','finishLocal'])+'\n({stopLocal,finishLocal});'),state);
+    const missed=actions.stopLocal();
+    await actions.stopLocal();
+    assert.equal(requests.length,1);
+    if(first==='false')requests[0].resolve(false);else requests[0].reject(Error('IPC failed'));
+    await missed;
+    const retry=actions.stopLocal();
+    assert.equal(requests.length,2);
+    const done=actions.finishLocal();
+    await settle();
+    assert.equal(state.running,true);
+    requests[1].resolve(true);
+    await Promise.all([retry,done]);
+    assert.equal(state.running,false);
+    assert.equal(state.stopping,null);
+  }
+});
+
+function debugHarness(){const starts=[],steps=[],stops=[];let serial=0,painted=0,session=1;const panel={hidden:true};const host={dataset:{},querySelector:()=>panel};const functions=['cancelStaleDebug','startDebug','stopDebug','debugStep'].map(name=>declaration(SOLVE,name)).join('\n');const sf=ast(SOLVE);const mount=find(SOLVE,'mountSolve').node;const cleanup=mount.body.statements.filter(ts.isReturnStatement).at(-1).expression.getText(sf);const code=`let running=false,debugging=false,debugBusy=false,submitting=false,disposed=false,switchingLanguage=false,debugExited=false,debugRequestId=null,stopInFlight=false;const language='CPP20';const canRunHere=()=>true;const saved=()=>{};const listeners={abort(){}};const statement=null;\n${variables(SOLVE,['solveSession','ownsSession'])}\n${functions}\nconst dispose=${cleanup};\n({startDebug,stopDebug,debugStep,dispose,get state(){return{debugging,debugBusy,debugRequestId,disposed};}});`;const cph={cphLangKey:()=> 'cpp',cphSupported:()=>true,toolchainFor:()=>({}),debugStart:(_l,_s,_i,_std,id)=>{const d=defer();starts.push({id,...d});return d.promise;},debugStop:async id=>{stops.push(id);},debugStep:(kind,count,id)=>{const d=defer();steps.push({kind,count,id,...d});return d.promise;},stopRun:async()=>{}};const api=vm.runInNewContext(compile(code),{cph,auth:{sessionVersion:()=>session},crypto:{randomUUID:()=>`debug-${++serial}`},host,source:()=> 'code',stdFor:()=>'',controls(){},note(){},logError(){},t:k=>k,$:()=>({value:'',textContent:''}),paintDebug:()=>painted++,stepCount:()=>1,editor:{debugLine(){},dispose(){}}});return{api,starts,steps,stops,cph,switchSession:()=>session++,painted:()=>painted};}
 await test('A22 Stop cancels pending startup by stable request ID and ignores its late response',async()=>{const h=debugHarness();const p=h.api.startDebug();assert.ok(h.api.state.debugRequestId);await h.api.stopDebug();assert.equal(h.api.state.debugging,false);assert.equal(h.stops[0],h.starts[0].id);h.starts[0].resolve({});await p;assert.equal(h.painted(),0);assert.equal(h.api.state.debugging,false);assert.ok(h.stops.every(id=>typeof id==='string'));});
 await test('A22 disposal cancels preparation before a debug session exists',async()=>{const h=debugHarness();const p=h.api.startDebug();h.api.dispose();assert.equal(h.stops[0],h.starts[0].id);h.starts[0].resolve({});await p;assert.equal(h.painted(),0);assert.equal(h.api.state.debugging,false);});
 await test('A22 a late old step cannot paint into a newer debug owner',async()=>{const h=debugHarness();const first=h.api.startDebug();h.starts[0].resolve({});await first;const step=h.api.debugStep('over');await h.api.stopDebug();const next=h.api.startDebug();h.starts[1].resolve({});await next;const count=h.painted();h.steps[0].resolve({});await step;assert.equal(h.painted(),count);assert.equal(h.api.state.debugRequestId,h.starts[1].id);});
@@ -69,7 +207,7 @@ await test('A20a numeric submission ID bypasses problem-name refinement',async()
 await test('A20a contest numeric ID matching follows normalization and retains result restrictions',()=>{for(const result of['','AC']){const code=variables(APP,['normContest','applyContestFilters'])+'\napplyContestFilters;';const filter=vm.runInNewContext(compile(code),{subId:'1234',result,scopeProblem:'1234'});const rows=filter([{submission_id:1234,problemCode:'unrelated',result:'WA'},{submission_id:1235,problemCode:'1234',result:'AC'}]);assert.equal(rows.length,result?0:1);if(!result)assert.equal(rows[0].id,1234);}});
 await test('A20b contest pager uses explicit total and disables Next on the last slice',()=>{const sf=ast(APP),submissions=find(APP,'submissions').node;let call;function walk(n){if(ts.isCallExpression(n)&&n.expression.getText(sf)==='this.pager'&&n.arguments.length===6)call=n;ts.forEachChild(n,walk);}walk(submissions);assert.ok(call);let args;const invoke=vm.runInNewContext(compile(`(function(){${call.getText(sf)};})`),{host:{},page:3,pageView:()=>Array(5),params:new URLSearchParams(),pageSize:20,isContestScope:true,rows:Array(45)});invoke.call({pager:(...values)=>args=values});assert.equal(args[2],5);assert.equal(args[5],45);const prev={},next={};const host={querySelectorAll:()=>[],insertAdjacentHTML(){},querySelector:selector=>selector.includes('prev')?prev:next};method(APP,'pager',{button:()=>'',text:()=>'',PAGE_SIZE:20}).call({go(){}},host,...args.slice(1));assert.equal(next.disabled,true);});
 await test('A20c public_practice is canonical before UI and request construction',()=>{const code=variables(APP,['requestedScope','scopeRaw'])+'\nscopeRaw;';const normalized=vm.runInNewContext(compile(code),{params:new URLSearchParams('scope=public_practice')});assert.equal(normalized,'public');});
-await test('A23 legacy case attributes remain inert with malformed stored values',()=>{const host={innerHTML:'',querySelectorAll:()=>[]};const render=method(MAIN,'renderCphCases',{cphUi:{cases:[{id:'" onmouseover="x',input:'<input>',expected:'',timeLimitMs:'" autofocus="'}],results:new Map()},$:id=>id==='cphCases'?host:{value:'" bad="'},esc,paintCphIncludedCount(){}});render();assert.ok(host.innerHTML.includes('data-id="&quot; onmouseover=&quot;x"'));assert.ok(host.innerHTML.includes('value="&quot; autofocus=&quot;"'));assert.ok(!host.innerHTML.includes('data-id="" onmouseover="x"'));assert.ok(host.innerHTML.includes('&lt;input&gt;'));});
+await test('A23 legacy case attributes remain inert with malformed stored values',()=>{const host={innerHTML:'',querySelectorAll:()=>[]};const render=method(MAIN,'renderCphCases',{cphUi:{cases:[{id:'" onmouseover="x',input:'<input>',expected:'',timeLimitMs:'" autofocus="'}],results:new Map()},$:id=>id==='cphCases'?host:{value:'" bad="'},esc,CASE_TEXT_LIMIT:100_000,paintCphIncludedCount(){}});render();assert.ok(host.innerHTML.includes('data-id="&quot; onmouseover=&quot;x"'));assert.ok(host.innerHTML.includes('value="&quot; autofocus=&quot;"'));assert.ok(!host.innerHTML.includes('data-id="" onmouseover="x"'));assert.ok(host.innerHTML.includes('&lt;input&gt;'));});
 await test('A25 rejected and partial scope streams retain polling until every scope is ready',async()=>{const sf=ast(APP);let loop;function walk(n){if(ts.isForOfStatement(n)&&n.expression.getText(sf)==='streamKinds.entries()')loop=n;ts.forEachChild(n,walk);}walk(sf);assert.ok(loop);const failures=defer(),callbacks=[],logs=[];let polls=0,stops=0;const code=variables(APP,['lastStreamUpdate','streams','streamHealth','syncPolling'])+'\n'+loop.getText(sf)+'\nsyncPolling();';vm.runInNewContext(compile(code),{streamKinds:[{type:'public'},{type:'participation',id:1}],alive:()=>true,startPoll:()=>polls++,stopPoll:()=>stops++,logError:message=>logs.push(message),auth:{accessToken:()=> 'fixture'},openSubmissionStream:(_kind,_token,cb)=>{callbacks.push(cb);return callbacks.length===1?Promise.resolve({close(){}}):failures.promise;},quietRefresh:async()=>{},Date});callbacks[0].onReady();assert.equal(stops,0);failures.reject(Error('fixture-secret'));await settle();assert.ok(polls>0);assert.equal(stops,0);assert.deepEqual(logs,['submissions: stream unavailable; fallback polling remains active']);callbacks[1].onReady();assert.equal(stops,1);callbacks[1].onDown();assert.ok(polls>1);});
 await test('A25 disposal before rejected stream open suppresses diagnostics and polling changes',async()=>{const sf=ast(APP);let loop;function walk(n){if(ts.isForOfStatement(n)&&n.expression.getText(sf)==='streamKinds.entries()')loop=n;ts.forEachChild(n,walk);}walk(sf);const failure=defer(),logs=[];let live=true,polls=0;const code=variables(APP,['lastStreamUpdate','streams','streamHealth','syncPolling'])+'\n'+loop.getText(sf)+'\nsyncPolling();';vm.runInNewContext(compile(code),{streamKinds:[{type:'public'}],alive:()=>live,startPoll:()=>polls++,stopPoll(){},logError:message=>logs.push(message),auth:{accessToken:()=> 'fixture'},openSubmissionStream:()=>failure.promise,quietRefresh:async()=>{},Date});assert.equal(polls,1);live=false;failure.reject(Error('fixture-secret'));await settle();assert.equal(polls,1);assert.equal(logs.length,0);});
 console.log(`frontend audit: ${checks} checks passed`);
