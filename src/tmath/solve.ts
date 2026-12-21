@@ -813,7 +813,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
         ? newSubmissionIntentKey() : undefined;
       // Read credentials before publishing a recovery record. A logged-out or
       // expired session must not leave a pending item for a request that never ran.
-      const submitToken = token();
+      const submitToken = args.submit ? null : token();
       // Persist the exact retry payload before sending. If durable storage is
       // unavailable or capped, fail closed rather than risk an unrecoverable POST.
       if (intentKey && args.contestKey && args.participationId) {
@@ -829,10 +829,10 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       result = args.submit
         ? await args.submit(language, code)
         : args.contestKey && intentKey && args.participationId
-          ? await api.submitContestRecovering(submitToken,args.contestKey,args.code,language,code,args.participationId,intentKey)
+          ? await api.submitContestRecovering(submitToken!,args.contestKey,args.code,language,code,args.participationId,intentKey)
           : args.contestKey
-            ? await api.submitContest(submitToken,args.contestKey,args.code,language,code,args.participationId)
-            : await api.submitPublic(submitToken,args.code,language,code);
+            ? await api.submitContest(submitToken!,args.contestKey,args.code,language,code,args.participationId)
+            : await api.submitPublic(submitToken!,args.code,language,code);
       if (disposed || !ownsSession()) return;
       if (!Number.isSafeInteger(result.submission_id) || result.submission_id <= 0) throw new Error(t("errors.invalid"));
       if (pendingIntent) {
