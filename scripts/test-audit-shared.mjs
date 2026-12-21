@@ -71,6 +71,15 @@ test('Contest submission receipt recovery reuses the original idempotency key an
  assert.match(readUrl,/contest%2Fa/);assert.match(readUrl,/P%201/);assert.match(readUrl,/participation_id=42/);
  assert.equal(readHeaders['Idempotency-Key'],key);assert.equal(readHeaders['X-Device-Id'],'device-fixture');assert.equal(readHeaders.Authorization,'Bearer fixture-token');
 });
+test('Explicit pending retry reuses the saved payload and key exactly once',async()=>{
+ const calls=[], response={detail:'accepted',submission_id:74,replaced_existing:false};
+ const key='4c0a22df-965e-4a5b-877b-5b8b4e587826';
+ const f=await fixture(['api'],{stubs:{'./device':{deviceId:()=>'device-fixture'},'./server-clock':{observeServerTime(){}},'./transport':{transport:async(...args)=>{calls.push(args);return{status:200,json:response,text:JSON.stringify(response)}}}}});
+ const result=await f.get('api').api.retryContestSubmissionIntent('fixture-token','c','p','PY3','print(1)\n',7,key);
+ assert.equal(result.submission_id,74); assert.equal(calls.length,1);
+ assert.equal(calls[0][0],'POST'); assert.equal(calls[0][2]['Idempotency-Key'],key);
+ assert.equal(JSON.parse(calls[0][3]).source,'print(1)\n');
+});
 test('Ambiguous contest submit recovers a 5xx commit with the identical key and never retries the POST',async()=>{
  const calls=[],key='4c0a22df-965e-4a5b-877b-5b8b4e587822',receipt={detail:'accepted',submission_id:91,replaced_existing:true};
  const f=await fixture(['api'],{stubs:{'./device':{deviceId:()=>'device-fixture'},'./server-clock':{observeServerTime(){}},'./transport':{transport:async(...args)=>{calls.push(args);return calls.length===1?{status:503,json:{detail:'temporary'},text:'temporary'}:{status:200,json:receipt,text:JSON.stringify(receipt)}}}}});
