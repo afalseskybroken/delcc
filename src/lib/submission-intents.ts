@@ -59,15 +59,20 @@ async function readStore(): Promise<Store> {
     try { raw = localStorage.getItem(LOCAL_KEY); } catch { throw new Error("Local recovery storage is unavailable."); }
   }
   let intents: PendingSubmissionIntent[] = [];
+  let rewrite = false;
     if (raw && byteLength(raw) <= MAX_STORE_BYTES) {
     try {
       const parsed = JSON.parse(raw) as Partial<Store>;
       if (parsed?.version === 1 && Array.isArray(parsed.intents)) {
         intents = parsed.intents.slice(0, MAX_INTENTS).filter(validIntent).filter(freshIntent);
+        rewrite = intents.length !== parsed.intents.length;
       }
     } catch { /* corrupt local recovery data is ignored, never executed */ }
   }
   cache = { version: 1, intents };
+  if (rewrite) {
+    try { await persist(cache); } catch { /* retain the filtered view if cleanup is unavailable */ }
+  }
   return cache;
   })();
   const pendingRead = readChain;
