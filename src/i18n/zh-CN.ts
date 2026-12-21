@@ -389,6 +389,7 @@ export const zhCN: Dict = {
   "problem.sample": "样例 {number}",
   "problem.noStatement": "暂无题目描述。",
   "problem.submitting": "正在提交…",
+  "problem.submitUncertain": "提交可能已到达评测服务器，但无法确认回执。再次尝试前请先检查提交记录。",
   "problem.emptySource": "请先输入源代码再提交。",
   "problem.draftSaved": "草稿已保存到本地",
   "problem.run": "本地运行",

@@ -390,6 +390,7 @@ export const enUS: Dict = {
   "problem.sample": "Sample {number}",
   "problem.noStatement": "No statement is available.",
   "problem.submitting": "Submitting…",
+  "problem.submitUncertain": "The submission may have reached the judge, but its receipt could not be confirmed. Check your submissions before trying again.",
   "problem.emptySource": "Enter source code before submitting.",
   "problem.draftSaved": "Draft saved locally",
   "problem.run": "Run locally",

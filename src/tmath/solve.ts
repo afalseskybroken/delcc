@@ -1,4 +1,4 @@
-import { api, type ProblemDetail, type ContestProblemDetail, type SubmitResponse } from "../lib/api";
+import { api, newSubmissionIntentKey, SubmissionOutcomeUncertainError, type ProblemDetail, type ContestProblemDetail, type SubmitResponse } from "../lib/api";
 import * as auth from "../lib/auth";
 import * as cph from "../lib/cph";
 import { LANG_DISPLAY } from "../lib/langmap";
@@ -753,11 +753,16 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     submitting = true; saved(); controls();
     note(t("problem.submitting"));
     try {
-      const result = args.submit
+      const intentKey = !args.submit && args.contestKey && Number.isSafeInteger(args.participationId) && (args.participationId ?? 0) > 0
+        ? newSubmissionIntentKey() : undefined;
+      let result: SubmitResponse;
+      result = args.submit
         ? await args.submit(language, code)
-        : args.contestKey
-          ? await api.submitContest(token(),args.contestKey,args.code,language,code,args.participationId)
-          : await api.submitPublic(token(),args.code,language,code);
+        : args.contestKey && intentKey && args.participationId
+          ? await api.submitContestRecovering(token(),args.contestKey,args.code,language,code,args.participationId,intentKey)
+          : args.contestKey
+            ? await api.submitContest(token(),args.contestKey,args.code,language,code,args.participationId)
+            : await api.submitPublic(token(),args.code,language,code);
       if (disposed || !ownsSession()) return;
       if (!Number.isSafeInteger(result.submission_id) || result.submission_id <= 0) throw new Error(t("errors.invalid"));
       submittedHere++; // official decrements the counter on an accepted submission
@@ -767,7 +772,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       // pass #58 (He: Official jumps to the Submissions tab upon submit) — no local
       // verdict box, no watch loop; the Submissions view is the judging surface
       args.onSubmissions();
-    } catch(e) { if (!disposed && ownsSession()) { const el = $("[data-solve-status]"); el.hidden = false; el.classList.add("tm-error"); el.innerHTML = errorBox(e); } }
+    } catch(e) { if (!disposed && ownsSession()) { if (e instanceof SubmissionOutcomeUncertainError) { note(t("problem.submitUncertain"), "error"); } else { const el = $("[data-solve-status]"); el.hidden = false; el.classList.add("tm-error"); el.innerHTML = errorBox(e); } } }
     finally { submitting = false; if (!disposed) controls(); }
   }
 

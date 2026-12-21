@@ -239,6 +239,11 @@ export interface OrganizationDetail extends OrganizationListItem {
 
 export interface SubmitResponse { detail: string; submission_id: number; replaced_existing: boolean; }
 
+// The documented contest-intent read is the recovery half of the submission
+// idempotency contract. The key stays with the logical submit and is never
+// persisted; callers can only recover an outcome while they still own it.
+export function newSubmissionIntentKey(): string { return newIdempotencyKey(); }
+
 export interface SubmissionCase {
   answer?: string | null; extended_feedback?: string | null;
   feedback?: string | null; input?: string | null; output?: string | null;
@@ -260,6 +265,10 @@ export class ApiError extends Error {
   constructor(status: number, detail: string) { super(detail); this.status = status; }
 }
 
+export class SubmissionOutcomeUncertainError extends Error {
+  constructor() { super("Submission receipt could not be confirmed."); this.name = "SubmissionOutcomeUncertainError"; }
+}
+
 // A request belongs to the session that started it, even when it is replayed.
 export class SessionChangedError extends Error {
   constructor() { super("Session changed; request cancelled."); this.name = "SessionChangedError"; }
@@ -273,7 +282,7 @@ import { observeServerTime } from "./server-clock";
 // workspace, problem, submit, submission, stream-url, join, leave, release, me.
 export async function raw(
   path: string,
-  opt: { method?: string; body?: unknown; token?: string | null; submitHeaders?: boolean } = {},
+  opt: { method?: string; body?: unknown; token?: string | null; submitHeaders?: boolean; idempotencyKey?: string } = {},
 ): Promise<any> {
   const authPath = /^\/auth\//.test(path);
   const guard = opt.token && sessionGuardHook ? sessionGuardHook(opt.token, !authPath) : () => {};
@@ -298,7 +307,7 @@ export async function raw(
     const platform = clientPlatform();
     if (platform) headers["X-Client-Platform"] = platform;
     headers["X-Request-Id"] = newRequestId();
-    if (isSubmit) headers["Idempotency-Key"] = newIdempotencyKey();
+    if (isSubmit || opt.idempotencyKey) headers["Idempotency-Key"] = opt.idempotencyKey ?? newIdempotencyKey();
     // X-API-Scope: deliberately ABSENT — the live probe (2026-11-14) proved the
     // server ignores it on every read surface (16/16 combos 200, byte-identical),
     // and the write-side per-endpoint literal mapping is unverified; a mislabeled
@@ -350,6 +359,22 @@ const boundedInt = (value: unknown, fallback: number, max: number): number => {
   const n = Number(value);
   return Number.isSafeInteger(n) && n >= 1 && n <= max ? n : fallback;
 };
+
+async function submitContestRecovering(t: string, key: string, code: string, language_key: string, source: string, participation_id: number, idempotencyKey: string): Promise<SubmitResponse> {
+  const submitPath = `/contests/${encodeURIComponent(key)}/problems/${encodeURIComponent(code)}/submit`;
+  try {
+    return await raw(submitPath, { method: "POST", token: t, idempotencyKey, body: { language_key, source, participation_id } });
+  } catch (submitError) {
+    // Session cancellation and explicit client errors are not ambiguous. Network
+    // errors and 5xx responses can happen after commit, so ask for the receipt.
+    const ambiguous = !(submitError instanceof SessionChangedError) &&
+      (!(submitError instanceof ApiError) || submitError.status >= 500);
+    if (!ambiguous) throw submitError;
+    try {
+      return await raw(`${submitPath}?participation_id=${encodeURIComponent(String(participation_id))}`, { token: t, submitHeaders: true, idempotencyKey });
+    } catch { throw new SubmissionOutcomeUncertainError(); }
+  }
+}
 
 export const api = {
   login: (u: string, p: string): Promise<TokenPair> =>
@@ -430,9 +455,15 @@ export const api = {
     raw("/problem-topics?scope=public", { token: t }),
   problem: (t: string, code: string, withHeaders = false): Promise<ProblemDetail> =>
     raw(`/problems/${encodeURIComponent(code)}`, { token: t, submitHeaders: withHeaders }),
-  submitContest: (t: string, key: string, code: string, language_key: string, source: string, participation_id?: number | null): Promise<SubmitResponse> =>
+  submitContest: (t: string, key: string, code: string, language_key: string, source: string, participation_id?: number | null, idempotencyKey?: string): Promise<SubmitResponse> =>
     raw(`/contests/${encodeURIComponent(key)}/problems/${encodeURIComponent(code)}/submit`,
-      { method: "POST", token: t, body: { language_key, source, ...(participation_id != null ? { participation_id } : {}) } }),
+      { method: "POST", token: t, body: { language_key, source, ...(participation_id != null ? { participation_id } : {}) }, ...(idempotencyKey ? { idempotencyKey } : {}) }),
+  submitContestRecovering,
+  // The OpenAPI contract requires the same UUID and explicit participation on
+  // this read. It returns SubmitResponse when the original intent has a receipt.
+  contestSubmissionIntent: (t: string, key: string, code: string, participation_id: number, idempotencyKey: string): Promise<SubmitResponse> =>
+    raw(`/contests/${encodeURIComponent(key)}/problems/${encodeURIComponent(code)}/submit?participation_id=${encodeURIComponent(String(participation_id))}`,
+      { token: t, submitHeaders: true, idempotencyKey }),
   submitPublic: (t: string, code: string, language_key: string, source: string): Promise<SubmitResponse> =>
     raw(`/problems/${encodeURIComponent(code)}/submit`,
       { method: "POST", token: t, body: { language_key, source } }),

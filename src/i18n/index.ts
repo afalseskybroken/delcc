@@ -399,6 +399,7 @@ export interface Dict {
   "problem.sample": string;
   "problem.noStatement": string;
   "problem.submitting": string;
+  "problem.submitUncertain": string;
   "problem.emptySource": string;
   "problem.draftSaved": string;
   "problem.run": string;

@@ -389,6 +389,7 @@ export const viVN: Dict = {
   "problem.sample": "Ví dụ {number}",
   "problem.noStatement": "Chưa có đề bài.",
   "problem.submitting": "Đang nộp bài…",
+  "problem.submitUncertain": "Bài nộp có thể đã đến máy chấm nhưng chưa xác nhận được biên nhận. Hãy kiểm tra danh sách bài nộp trước khi thử lại.",
   "problem.emptySource": "Nhập mã nguồn trước khi nộp bài.",
   "problem.draftSaved": "Đã lưu bản nháp trên máy",
   "problem.run": "Chạy trên máy",

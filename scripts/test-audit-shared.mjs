@@ -32,6 +32,33 @@ async function fixture(files,{storage=new Map(),stubs={},globals={},core=null}={
  return {get:n=>modules.get('./'+n).namespace,storage,timers,context};
 }
 const tests=[];const test=(name,run)=>tests.push([name,run]);
+test('Contest submission receipt recovery reuses the original idempotency key and required contract fields',async()=>{
+ const calls=[];const response={detail:'accepted',submission_id:73,replaced_existing:false};
+ const f=await fixture(['api'],{stubs:{'./device':{deviceId:()=>'device-fixture'},'./server-clock':{observeServerTime(){}},'./transport':{transport:async(...args)=>{calls.push(args);return{status:200,json:response,text:JSON.stringify(response)}}}}});
+ const a=f.get('api'),key='9a7b317f-e038-4c76-aed4-72fdd399410a';
+ assert.deepEqual(plain(await a.api.submitContest('fixture-token','contest/a','P 1','PY3','print(1)',42,key)),response);
+ assert.deepEqual(plain(await a.api.contestSubmissionIntent('fixture-token','contest/a','P 1',42,key)),response);
+ assert.equal(calls.length,2);
+ const [method,url,headers,body]=calls[0];assert.equal(method,'POST');assert.match(url,/contests/);assert.match(url,/contest%2Fa/);assert.match(url,/P%201/);
+ assert.equal(headers['Idempotency-Key'],key);assert.equal(headers['X-Device-Id'],'device-fixture');assert.equal(JSON.parse(body).participation_id,42);
+ const [readMethod,readUrl,readHeaders,readBody]=calls[1];assert.equal(readMethod,'GET');assert.equal(readBody,undefined);
+ assert.match(readUrl,/contest%2Fa/);assert.match(readUrl,/P%201/);assert.match(readUrl,/participation_id=42/);
+ assert.equal(readHeaders['Idempotency-Key'],key);assert.equal(readHeaders['X-Device-Id'],'device-fixture');assert.equal(readHeaders.Authorization,'Bearer fixture-token');
+});
+test('Ambiguous contest submit recovers a 5xx commit with the identical key and never retries the POST',async()=>{
+ const calls=[],key='4c0a22df-965e-4a5b-877b-5b8b4e587822',receipt={detail:'accepted',submission_id:91,replaced_existing:true};
+ const f=await fixture(['api'],{stubs:{'./device':{deviceId:()=>'device-fixture'},'./server-clock':{observeServerTime(){}},'./transport':{transport:async(...args)=>{calls.push(args);return calls.length===1?{status:503,json:{detail:'temporary'},text:'temporary'}:{status:200,json:receipt,text:JSON.stringify(receipt)}}}}});
+ assert.deepEqual(plain(await f.get('api').api.submitContestRecovering('fixture-token','c','p','PY3','print(1)',7,key)),receipt);
+ assert.equal(calls.length,2);assert.equal(calls[0][0],'POST');assert.equal(calls[1][0],'GET');
+ assert.equal(calls[0][2]['Idempotency-Key'],key);assert.equal(calls[1][2]['Idempotency-Key'],key);assert.match(calls[1][1],/participation_id=7/);
+});
+test('Unconfirmed receipt is visible and no second submit is sent; unambiguous 4xx does not query receipt',async()=>{
+ for(const statuses of [[502,404],[400]]){const calls=[],key='4c0a22df-965e-4a5b-877b-5b8b4e587823';
+  const f=await fixture(['api'],{stubs:{'./device':{deviceId:()=>'device-fixture'},'./server-clock':{observeServerTime(){}},'./transport':{transport:async(...args)=>{calls.push(args);return{status:statuses[calls.length-1],json:{detail:'failure'},text:'failure'}}}}});
+  await assert.rejects(f.get('api').api.submitContestRecovering('fixture-token','c','p','PY3','print(1)',7,key),e=>e.name==='SubmissionOutcomeUncertainError'||e.status===400);
+  assert.equal(calls.length,statuses.length);assert.equal(calls[0][0],'POST');if(statuses.length===2)assert.equal(calls[1][0],'GET');
+ }
+});
 test('A10: forty valid cases fill forty slots and empty stdin round-trips',async()=>{
  const f=await fixture(['cph']);const c=f.get('cph');
  const pool=JSON.stringify({format:'delcc-cases',version:1,cases:Array.from({length:40},(_,i)=>({input:i===0?'':String(i),expected:'answer'+i}))});
