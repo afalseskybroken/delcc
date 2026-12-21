@@ -2376,7 +2376,7 @@ export class TmathApp {
     // view is alive (a lost race on a closed view must not fire a stray fetch), and
     // the long-poll transport stays uncancellable by IPC — bounded by the shell's
     // own 30 s request cap, disclosed here instead of a new abort command surface.
-    const fetchBoard = async (): Promise<any[] | { rows?: unknown; problems?: unknown; name?: string; canPoll?: boolean }> => {
+    const fetchBoard = async (allowPoll = true): Promise<any[] | { rows?: unknown; problems?: unknown; name?: string; canPoll?: boolean }> => {
       // pass #170: the final board is FROZEN — ?ended=true, no long-poll (nothing
       // can change). The live board keeps the #155 long-poll + the #164 hygiene.
       if (boardMode === "final") {
@@ -2389,7 +2389,7 @@ export class TmathApp {
           throw e;
         }
       }
-      if (!canPoll) return api.leaderboard(auth.accessToken()!, key);
+      if (!canPoll || !allowPoll) return api.leaderboard(auth.accessToken()!, key);
       let timer: number | undefined;
       try {
         return await Promise.race([
@@ -2778,12 +2778,12 @@ export class TmathApp {
         refreshError.replaceChildren();
       }
       try {
-        const lb = await api.leaderboard(auth.accessToken()!, key, false, boardMode === "final", boardMode === "final");
+        const lb = await fetchBoard(false);
         if (!alive()) return;
         if (!permitted()) { this.endedRankingsMessage(host, back!); return; }
         const metadata = lb && !Array.isArray(lb) && typeof lb === "object" ? lb as { rows?: unknown; problems?: unknown } : null;
-      entries = metadata ? list(metadata.rows) : list(lb);
-      if (metadata && Array.isArray(metadata.problems)) problems = list(metadata.problems) as ContestProblem[];
+        entries = metadata ? list(metadata.rows) : list(lb);
+        if (metadata && Array.isArray(metadata.problems)) problems = list(metadata.problems) as ContestProblem[];
         paint();
       } catch (e) {
         if (alive() && manual) refreshError.innerHTML = errorBox(e);

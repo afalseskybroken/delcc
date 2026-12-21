@@ -939,6 +939,16 @@ try {
       { key: endedContest.key, poll: false, ended: true, includeMetadata: false },
     ]);
     assert.deepEqual(await ranking.evaluate(() => window.problemCalls), [endedContest.key], "legacy fallback loads headers after the bare rows");
+    await ranking.evaluate(() => window.boardQueue.push("metadata-unsupported"));
+    await ranking.locator("[data-lb-refresh]").evaluate(button => button.click());
+    await ranking.waitForFunction(() => !document.querySelector("[data-lb-refresh]").disabled);
+    assert.deepEqual(await ranking.evaluate(() => window.boardCalls), [
+      { key: endedContest.key, poll: false, ended: true, includeMetadata: true },
+      { key: endedContest.key, poll: false, ended: true, includeMetadata: false },
+      { key: endedContest.key, poll: false, ended: true, includeMetadata: true },
+      { key: endedContest.key, poll: false, ended: true, includeMetadata: false },
+    ], "manual refresh retries the bare final board when metadata query is unsupported");
+    assert.equal(await ranking.locator("[data-lb-right] > tr").count(), rows.length, "legacy refresh fallback retains the final standings");
     assert.equal(await ranking.locator("[data-lb-open]").count(), 0, "the read-only standalone final board has no workspace drill buttons");
     assert.equal(await ranking.locator('[data-action="back-contests"]').count(), 1);
     assert.deepEqual(await ranking.evaluate(() => [window.joinCalls, window.workspaceCalls]), [[], []]);
@@ -1023,10 +1033,15 @@ try {
       assert.deepEqual(await ranking.evaluate(() => window.boardCalls), [{ key: "fixture", poll: false, ended: true, includeMetadata: true }], "final board uses ended=true without long-poll");
       await ranking.clock.fastForward(90_000);
       assert.equal(await ranking.evaluate(() => window.boardCalls.length), 1, "frozen final board has no background reads");
+      await ranking.evaluate(() => window.boardQueue.push("metadata-unsupported"));
       await ranking.locator("[data-lb-refresh]").evaluate(button => button.click());
       assert.deepEqual(await ranking.evaluate(() => window.boardCalls), [
-        { key: "fixture", poll: false, ended: true, includeMetadata: true }, { key: "fixture", poll: false, ended: true, includeMetadata: true },
-      ], "explicit final refresh preserves ended=true/no poll");
+        { key: "fixture", poll: false, ended: true, includeMetadata: true },
+        { key: "fixture", poll: false, ended: true, includeMetadata: true },
+        { key: "fixture", poll: false, ended: true, includeMetadata: false },
+      ], "explicit final refresh preserves ended=true/no poll and retries without unsupported metadata");
+      await ranking.waitForFunction(() => !document.querySelector("[data-lb-refresh]").disabled);
+      assert.equal(await ranking.locator("[data-lb-right] > tr").count(), rows.length, "legacy refresh fallback retains the final standings");
       await route();
       assert.equal(await ranking.evaluate(() => window.fixturePollIntervals.size), 0, "standalone final does not install a polling interval");
       await ranking.clock.fastForward(90_000);
