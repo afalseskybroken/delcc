@@ -240,8 +240,8 @@ export interface OrganizationDetail extends OrganizationListItem {
 export interface SubmitResponse { detail: string; submission_id: number; replaced_existing: boolean; }
 
 // The documented contest-intent read is the recovery half of the submission
-// idempotency contract. The key stays with the logical submit and is never
-// persisted; callers can only recover an outcome while they still own it.
+// idempotency contract. The key is retained only in the bounded, owner-scoped
+// pending-intent store until the user confirms or acknowledges the outcome.
 export function newSubmissionIntentKey(): string { return newIdempotencyKey(); }
 
 export interface SubmissionCase {
@@ -362,18 +362,32 @@ const boundedInt = (value: unknown, fallback: number, max: number): number => {
 
 async function submitContestRecovering(t: string, key: string, code: string, language_key: string, source: string, participation_id: number, idempotencyKey: string): Promise<SubmitResponse> {
   const submitPath = `/contests/${encodeURIComponent(key)}/problems/${encodeURIComponent(code)}/submit`;
+  const validReceipt = (value: any): value is SubmitResponse =>
+    Number.isSafeInteger(value?.submission_id) && value.submission_id > 0;
+  const readReceipt = async (): Promise<SubmitResponse> => {
+    try {
+      const receipt = await raw(`${submitPath}?participation_id=${encodeURIComponent(String(participation_id))}`, { token: t, submitHeaders: true, idempotencyKey });
+      if (!validReceipt(receipt)) throw new Error("invalid submission receipt");
+      return receipt;
+    } catch {
+      throw new SubmissionOutcomeUncertainError();
+    }
+  };
   try {
-    return await raw(submitPath, { method: "POST", token: t, idempotencyKey, body: { language_key, source, participation_id } });
+    const result = await raw(submitPath, { method: "POST", token: t, idempotencyKey, body: { language_key, source, participation_id } });
+    if (validReceipt(result)) return result;
+    // A malformed 2xx body can follow a committed judge write. Check the
+    // documented receipt before exposing the result as an ordinary failure.
+    return await readReceipt();
   } catch (submitError) {
+    if (submitError instanceof SubmissionOutcomeUncertainError) throw submitError;
     // Session cancellation and explicit client errors are not ambiguous. Network
     // errors, request timeout (408), and 5xx responses can happen after commit,
     // so ask for the receipt before showing an uncertain outcome.
     const ambiguous = !(submitError instanceof SessionChangedError) &&
       (!(submitError instanceof ApiError) || submitError.status === 408 || submitError.status >= 500);
     if (!ambiguous) throw submitError;
-    try {
-      return await raw(`${submitPath}?participation_id=${encodeURIComponent(String(participation_id))}`, { token: t, submitHeaders: true, idempotencyKey });
-    } catch { throw new SubmissionOutcomeUncertainError(); }
+    return await readReceipt();
   }
 }
 
@@ -460,6 +474,9 @@ export const api = {
     raw(`/contests/${encodeURIComponent(key)}/problems/${encodeURIComponent(code)}/submit`,
       { method: "POST", token: t, body: { language_key, source, ...(participation_id != null ? { participation_id } : {}) }, ...(idempotencyKey ? { idempotencyKey } : {}) }),
   submitContestRecovering,
+  // Explicit user-triggered recovery. Retry uses the exact saved payload and key;
+  // lookup is a read-only receipt check. Neither operation is scheduled automatically.
+  retryContestSubmissionIntent: submitContestRecovering,
   // The OpenAPI contract requires the same UUID and explicit participation on
   // this read. It returns SubmitResponse when the original intent has a receipt.
   contestSubmissionIntent: (t: string, key: string, code: string, participation_id: number, idempotencyKey: string): Promise<SubmitResponse> =>

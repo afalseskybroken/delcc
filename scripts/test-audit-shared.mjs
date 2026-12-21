@@ -32,6 +32,32 @@ async function fixture(files,{storage=new Map(),stubs={},globals={},core=null}={
  return {get:n=>modules.get('./'+n).namespace,storage,timers,context};
 }
 const tests=[];const test=(name,run)=>tests.push([name,run]);
+test('Pending contest intents are bounded, owner-scoped, retain exact source, and acknowledge only by owner',async()=>{
+ const storage=new Map(), f=await fixture(['submission-intents'],{storage});
+ const m=f.get('submission-intents'), id='9a7b317f-e038-4c76-aed4-72fdd399410a';
+ const intent={id,owner:'Alice',contestKey:'contest/a',problemCode:'P1',languageKey:'PY3',participationId:42,source:'print(\"x\")\n',createdAt:Date.now()};
+ await m.savePendingSubmissionIntent(intent);
+ assert.deepEqual(plain(await m.listPendingSubmissionIntents('alice')),[intent]);
+ assert.deepEqual(plain(await m.listPendingSubmissionIntents('bob')),[]);
+ await m.acknowledgePendingSubmissionIntent(id,'bob');
+ assert.deepEqual(plain(await m.listPendingSubmissionIntents('alice')),[intent]);
+ await m.acknowledgePendingSubmissionIntent(id,'ALICE');
+ assert.deepEqual(plain(await m.listPendingSubmissionIntents('alice')),[]);
+ const large={...intent,id:'4c0a22df-965e-4a5b-877b-5b8b4e587822',source:'x'.repeat(220_001)};
+ await assert.rejects(m.savePendingSubmissionIntent(large),/invalid/);
+});
+test('Concurrent pending-intent writes serialize and preserve every distinct record',async()=>{
+ const storage=new Map(),f=await fixture(['submission-intents'],{storage}),m=f.get('submission-intents');
+ const mk=(id,owner)=>({id,owner,contestKey:'c',problemCode:'p',languageKey:'PY3',participationId:1,source:'x',createdAt:Date.now()});
+ await Promise.all([m.savePendingSubmissionIntent(mk('9a7b317f-e038-4c76-aed4-72fdd399410a','a')),m.savePendingSubmissionIntent(mk('4c0a22df-965e-4a5b-877b-5b8b4e587822','b'))]);
+ assert.equal((JSON.parse(storage.get('delcc-submission-intents-v1'))).intents.length,2);
+});
+test('Pending-intent cache reload observes a persisted browser record',async()=>{
+ const storage=new Map(),f=await fixture(['submission-intents'],{storage}),m=f.get('submission-intents');
+ const intent={id:'9a7b317f-e038-4c76-aed4-72fdd399410a',owner:'alice',contestKey:'c',problemCode:'p',languageKey:'PY3',participationId:1,source:'print(1)',createdAt:Date.now()};
+ await m.savePendingSubmissionIntent(intent);m.resetPendingSubmissionIntentCacheForTests();
+ assert.deepEqual(plain(await m.listPendingSubmissionIntents('alice')),[intent]);
+});
 test('Contest submission receipt recovery reuses the original idempotency key and required contract fields',async()=>{
  const calls=[];const response={detail:'accepted',submission_id:73,replaced_existing:false};
  const f=await fixture(['api'],{stubs:{'./device':{deviceId:()=>'device-fixture'},'./server-clock':{observeServerTime(){}},'./transport':{transport:async(...args)=>{calls.push(args);return{status:200,json:response,text:JSON.stringify(response)}}}}});
@@ -58,6 +84,20 @@ test('Unconfirmed receipt is visible and no second submit is sent; 408 recovers 
   await assert.rejects(f.get('api').api.submitContestRecovering('fixture-token','c','p','PY3','print(1)',7,key),e=>e.name==='SubmissionOutcomeUncertainError'||e.status===400);
   assert.equal(calls.length,statuses.length);assert.equal(calls[0][0],'POST');if(statuses.length===2)assert.equal(calls[1][0],'GET');
  }
+});
+test('Malformed successful submit response checks one receipt and preserves uncertainty',async()=>{
+ const calls=[], key='4c0a22df-965e-4a5b-877b-5b8b4e587824';
+ const f=await fixture(['api'],{stubs:{'./device':{deviceId:()=>'device-fixture'},'./server-clock':{observeServerTime(){}},'./transport':{transport:async(...args)=>{calls.push(args);return calls.length===1?{status:200,json:{detail:'accepted'},text:'accepted'}:{status:200,json:{detail:'accepted'},text:'accepted'}}}}});
+ await assert.rejects(f.get('api').api.submitContestRecovering('fixture-token','c','p','PY3','print(1)',7,key),e=>e.name==='SubmissionOutcomeUncertainError');
+ assert.deepEqual(calls.map(x=>x[0]),['POST','GET']);
+});
+test('Expired pending intents are excluded before a new record is admitted',async()=>{
+ const storage=new Map(), f=await fixture(['submission-intents'],{storage});
+ const m=f.get('submission-intents'), old={id:'9a7b317f-e038-4c76-aed4-72fdd399410b',owner:'Alice',contestKey:'c',problemCode:'p',languageKey:'PY3',participationId:1,source:'x',createdAt:Date.now()-8*24*60*60*1000};
+ storage.set('delcc-submission-intents-v1',JSON.stringify({version:1,intents:[old]}));
+ assert.deepEqual(plain(await m.listPendingSubmissionIntents('alice')),[]);
+ await m.savePendingSubmissionIntent({...old,id:'4c0a22df-965e-4a5b-877b-5b8b4e587825',createdAt:Date.now()});
+ assert.equal((await m.listPendingSubmissionIntents('alice')).length,1);
 });
 test('A10: forty valid cases fill forty slots and empty stdin round-trips',async()=>{
  const f=await fixture(['cph']);const c=f.get('cph');

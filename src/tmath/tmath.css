@@ -1043,3 +1043,8 @@ body[data-persona="tmath"] .tm-compile-error pre { max-height: 240px; overflow: 
    in place: pointer-events on (the wheel scrolls it), a stronger frame so the
    pinned state reads at a glance. Esc / outside click / re-click unpins. */
 .tm-debug-tip.tm-debug-tip-pinned { pointer-events: auto; max-width: 640px; border-width: 2px; box-shadow: 0 18px 48px rgb(0 0 0 / 65%); }
+
+body[data-persona="tmath"] .tm-pending-intents { margin-bottom:16px; }
+body[data-persona="tmath"] .tm-pending-intent { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 0; border-top:1px solid var(--tmath-border); }
+body[data-persona="tmath"] .tm-pending-intent > p:first-child { flex:1 1 240px; margin:0; overflow-wrap:anywhere; }
+body[data-persona="tmath"] .tm-pending-status { flex:1 1 100%; margin:0; }

@@ -18,6 +18,7 @@ import { renderSettings } from "./settings";
 import { regexMatchInWorker } from "../lib/regex-probe";
 import { wireDebugHover, attachDebug, setDebugGate, releaseDebugPin } from "../lib/debug-tip";
 import { openSubmissionStream, type StreamKind } from "../lib/substream";
+import { acknowledgePendingSubmissionIntent, listPendingSubmissionIntents, type PendingSubmissionIntent } from "../lib/submission-intents";
 import { mountSolve } from "./solve";
 import { mountHomework } from "./homework";
 import { mountCommunity } from "./community";
@@ -1460,6 +1461,12 @@ export class TmathApp {
   }
 
   private async submissions(host: HTMLElement, params: URLSearchParams, alive: () => boolean): Promise<void> {
+    const pendingOwner = String(this.user?.username ?? "");
+    let pendingIntents: PendingSubmissionIntent[] = [];
+    let pendingError = "";
+    try { pendingIntents = await listPendingSubmissionIntents(pendingOwner); }
+    catch (e) { pendingError = e instanceof Error ? e.message : String(e); }
+    if (!alive()) return;
     const requestedPage = Number(params.get("page") ?? "1");
     let page = Number.isSafeInteger(requestedPage) && requestedPage > 0 && requestedPage <= 1_000_000 ? requestedPage : 1;
     let remembered: Partial<SubsFilterPrefs> = {};
@@ -1842,9 +1849,19 @@ export class TmathApp {
       : `<div class="tm-field"><label for="tm-subs-problem">${text("subs.problem")}</label><input id="tm-subs-problem" name="problem" placeholder="${text("subs.problemPlaceholder")}" value="${esc(problem)}"></div>`;
     const userField = isContestScope ? "" : `<div class="tm-field"><label for="tm-subs-user">${text("subs.user")}</label><input id="tm-subs-user" name="user" placeholder="${text("subs.user")}" value="${esc(user)}"></div>`;
     const mineField = isContestScope ? "" : `<label class="tm-check tm-filter-check"><input type="checkbox" name="mine" value="1"${mine ? " checked" : ""}>${text("subs.mine")}</label>`;
+    // Receipt lookup is safe from any submissions view. Official gates resend on
+    // the still-active contest participation; do the same when this app has that
+    // context, and leave the record available for lookup after the deadline.
+    const canRetryIntent = (intent: PendingSubmissionIntent): boolean => {
+      const end = this.contest?.end_time ? Date.parse(this.contest.end_time) : NaN;
+      return !!this.contest && this.contest.key === intent.contestKey
+        && this.part === intent.participationId
+        && Number.isFinite(end) && end > Date.now();
+    };
     // pass #54 (same case as problems): the filter form floats free — the bordered
     // card wraps ONLY the table
-    host.innerHTML = this.pageTitle("subs.eyebrow","subs.title","subs.desc","subs.refresh") + `<form class="tm-filter-form" role="search"><div class="tm-filter-fields"><div class="tm-field"><label for="tm-subs-scope">${text("subs.scopeLabel")}</label><select id="tm-subs-scope" name="scope">${scopeOptions}</select></div>${historyOffered ? `<div class="tm-field"><label for="tm-subs-feed">${text("subs.feedLabel")}</label><select id="tm-subs-feed" name="feed"><option value=""${historyWanted ? "" : " selected"}>${text("subs.feedMine")}</option><option value="history"${historyWanted ? " selected" : ""}>${text("subs.feedHistory")}</option></select></div>` : ""}${userField}${problemField}<div class="tm-field"><label for="tm-subs-result">${text("subs.result")}</label><select id="tm-subs-result" name="result"><option value="">${text("subs.allResults")}</option>${SUBS_RESULTS.map(s=>`<option${result === s ? " selected" : ""}>${s}</option>`).join("")}</select></div><div class="tm-field tm-field-narrow"><label for="tm-subs-size">${text("subs.pageSize")}</label><select id="tm-subs-size" name="pageSize">${sizeOptions.map(n=>`<option value="${n}"${n === pageSize ? " selected" : ""}>${n}</option>`).join("")}</select></div>${mineField}</div><div class="tm-filter-actions"><button class="tm-button primary" type="submit">${text("common.search")}</button>${activeFilter ? `<button class="tm-button ghost" type="button" data-action="clear">${text("contests.clearFilter")}</button>` : ""}</div></form><section class="tm-card"><div class="tm-table-wrap"><table class="tm-table tm-subs-table"><thead><tr>${["subs.id","subs.user","subs.problem","subs.date","subs.language","subs.result","subs.score"].map(k=>`<th>${text(k as DictKey)}</th>`).join("")}<th class="tm-col-eye"><span class="sr-only">${text("subs.details")}</span></th></tr></thead><tbody>${pageView().map(rowHtml).join("")}</tbody></table>${rows.length ? "" : empty()}</div></section>`;
+    const pendingCard = pendingError || pendingIntents.length ? `<section class="tm-card tm-card-body tm-pending-intents" aria-label="${text("subs.pendingTitle")}"><h2>${text("subs.pendingTitle")}</h2>${pendingError ? `<p role="alert">${esc(pendingError)}</p>` : ""}${pendingIntents.map(intent => `<article class="tm-pending-intent" data-pending-intent="${esc(intent.id)}"><p>${esc(intent.contestKey)} · ${esc(intent.problemCode)} · ${esc(intent.languageKey)} · ${esc(date(intent.createdAt))}</p><p class="tm-pending-status" role="status"></p><button class="tm-button" type="button" data-pending-lookup>${text("subs.pendingLookup")}</button><button class="tm-button" type="button" data-pending-retry${canRetryIntent(intent) ? "" : " disabled"}>${text("subs.pendingRetry")}</button><button class="tm-button" type="button" data-pending-discard>${text("subs.pendingDiscard")}</button></article>`).join("")}</section>` : "";
+    host.innerHTML = this.pageTitle("subs.eyebrow","subs.title","subs.desc","subs.refresh") + pendingCard + `<form class="tm-filter-form" role="search"><div class="tm-filter-fields"><div class="tm-field"><label for="tm-subs-scope">${text("subs.scopeLabel")}</label><select id="tm-subs-scope" name="scope">${scopeOptions}</select></div>${historyOffered ? `<div class="tm-field"><label for="tm-subs-feed">${text("subs.feedLabel")}</label><select id="tm-subs-feed" name="feed"><option value=""${historyWanted ? "" : " selected"}>${text("subs.feedMine")}</option><option value="history"${historyWanted ? " selected" : ""}>${text("subs.feedHistory")}</option></select></div>` : ""}${userField}${problemField}<div class="tm-field"><label for="tm-subs-result">${text("subs.result")}</label><select id="tm-subs-result" name="result"><option value="">${text("subs.allResults")}</option>${SUBS_RESULTS.map(s=>`<option${result === s ? " selected" : ""}>${s}</option>`).join("")}</select></div><div class="tm-field tm-field-narrow"><label for="tm-subs-size">${text("subs.pageSize")}</label><select id="tm-subs-size" name="pageSize">${sizeOptions.map(n=>`<option value="${n}"${n === pageSize ? " selected" : ""}>${n}</option>`).join("")}</select></div>${mineField}</div><div class="tm-filter-actions"><button class="tm-button primary" type="submit">${text("common.search")}</button>${activeFilter ? `<button class="tm-button ghost" type="button" data-action="clear">${text("contests.clearFilter")}</button>` : ""}</div></form><section class="tm-card"><div class="tm-table-wrap"><table class="tm-table tm-subs-table"><thead><tr>${["subs.id","subs.user","subs.problem","subs.date","subs.language","subs.result","subs.score"].map(k=>`<th>${text(k as DictKey)}</th>`).join("")}<th class="tm-col-eye"><span class="sr-only">${text("subs.details")}</span></th></tr></thead><tbody>${pageView().map(rowHtml).join("")}</tbody></table>${rows.length ? "" : empty()}</div></section>`;
     // pass #162: the Debug Mode payloads (the raw submission rows)
     zipDebug(host, ".tm-subs-table tbody tr", pageView());
     const clearFilter = host.querySelector<HTMLButtonElement>('[data-action="clear"]');
@@ -1860,6 +1877,39 @@ export class TmathApp {
     const feedSelect = host.querySelector<HTMLSelectElement>("#tm-subs-feed");
     if (feedSelect) feedSelect.onchange = () => { this.go("submissions", { scope: scopeRaw, feed: feedSelect.value, page: "1" }); };
     wireRows();
+    host.querySelectorAll<HTMLElement>("[data-pending-intent]").forEach(card => {
+      const id = card.dataset.pendingIntent ?? "";
+      const intent = pendingIntents.find(x => x.id === id);
+      if (!intent) return;
+      const status = card.querySelector<HTMLElement>(".tm-pending-status")!;
+      const run = async (retry: boolean): Promise<void> => {
+        const buttons = [...card.querySelectorAll<HTMLButtonElement>("button")];
+        buttons.forEach(button => button.disabled = true);
+        try {
+          const result = retry
+            ? await api.retryContestSubmissionIntent(auth.accessToken()!, intent.contestKey, intent.problemCode, intent.languageKey, intent.source, intent.participationId, intent.id)
+            : await api.contestSubmissionIntent(auth.accessToken()!, intent.contestKey, intent.problemCode, intent.participationId, intent.id);
+          if (!Number.isSafeInteger(result?.submission_id) || result.submission_id <= 0) throw new Error(t("errors.invalid"));
+          status.textContent = t("subs.pendingConfirmed", { id: result.submission_id });
+          try { await acknowledgePendingSubmissionIntent(intent.id, pendingOwner); card.remove(); }
+          catch { status.textContent = t("subs.pendingAckFailed", { id: result.submission_id }); }
+        } catch (e) { status.textContent = errorText(e); }
+        finally {
+          buttons.forEach(button => button.disabled = false);
+          const retryButton = card.querySelector<HTMLButtonElement>("[data-pending-retry]");
+          if (retryButton) retryButton.disabled = !canRetryIntent(intent);
+        }
+      };
+      card.querySelector<HTMLButtonElement>("[data-pending-lookup]")!.onclick = () => { void run(false); };
+      card.querySelector<HTMLButtonElement>("[data-pending-retry]")!.onclick = () => {
+        if (window.confirm(t("subs.pendingRetryConfirm"))) void run(true);
+      };
+      card.querySelector<HTMLButtonElement>("[data-pending-discard]")!.onclick = () => {
+        if (window.confirm(t("subs.pendingDiscardConfirm"))) {
+          void acknowledgePendingSubmissionIntent(intent.id, pendingOwner).then(() => card.remove()).catch(e => { status.textContent = errorText(e); });
+        }
+      };
+    });
     // official polls this view — refresh quietly in place (audit: Refresh did nothing)
     const refine = (fresh: any[]): Promise<any[]> =>
       refineRows(fresh).then(view => view.filter(s => !subId || String(s.id) === subId));

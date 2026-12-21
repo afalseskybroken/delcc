@@ -42,7 +42,7 @@ report, và sửa cái sai. Bản gốc tiếng Anh: [SECURITY.md](SECURITY.md).
 | `oj.tmathcoding.vn/api/v3/contests/<contest_key>/submission-history` và `/{submission_id}` và `/{submission_id}/source` (GET) (pass #197, Official 1.1.2) | chỉ khi bạn chuyển khung Bài nộp ở phạm vi cuộc thi sang nguồn lịch sử, và dữ liệu cuộc thi mang `can_view_submission_history` | đọc có xác thực, có phân trang (`page`, `page_size` 1..100, chặn trước khi gửi) lịch sử bài nộp của cuộc thi cho mọi thí sinh, chi tiết chấm của một bài nộp, và mã nguồn của nó khi máy chủ cho phép. Chính cờ `can_view_detail` / `can_view_source` của máy chủ quyết định giao diện; client không bao giờ yêu cầu dòng mà máy chủ đánh dấu ẩn. Không liên hệ bên thứ ba mới. |
 | `oj.tmathcoding.vn/api/v3/contests/<contest_key>/workspace?participation_id=&problem_code=` (GET) (pass #197) | chỉ trong Contest View | các query param tùy chọn đã được tài liệu hóa trên lượt đọc workspace, chỉ gửi khi client đã có giá trị (lượt tham gia của chính cuộc thi đó, bài đang mở). Cùng host, cùng xác thực; lời gọi trần giữ nguyên khi chưa biết giá trị nào. |
 | `oj.tmathcoding.vn/api/v3/contests/<contest_key>/leaderboard?include_metadata=true` (GET) (pass #197) | chỉ cho bảng xếp hạng chốt của cuộc thi đã kết thúc | xin máy chủ trả biến thể `LeaderboardViewSchema` (name, problems, rows, canPoll) thay cho mảng dòng trần, để tiêu đề bài của bảng chốt đến từ máy chủ. Nếu máy chủ lỗi với biến thể metadata, client thử lại một lần bằng dạng trần đã tài liệu hóa. |
-| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/problems/<problem_code>/submit?participation_id=<id>` (GET) (pass #198) | chỉ sau khi POST nộp bài contest thông thường có kết quả không rõ ràng, khi client còn giữ khóa idempotency trong bộ nhớ và participation id rõ ràng của lần nộp đó | đọc biên nhận `SubmitResponseSchema` đã tài liệu hóa bằng cùng `Idempotency-Key` và `X-Device-Id`. Nếu xác nhận được biên nhận thì chuyển tiếp bình thường sang danh sách bài nộp. Nếu không có, bị từ chối hoặc không đọc được biên nhận thì không tự POST lần hai; giao diện yêu cầu người dùng kiểm tra danh sách bài nộp trước khi tự thử lại. Không lưu mã nguồn hay khóa. |
+| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/problems/<problem_code>/submit?participation_id=<id>` (GET) (pass #198) | sau POST nộp bài contest không rõ kết quả, hoặc khi bạn chủ động chọn tra cứu một bài nộp đang chờ đã lưu | đọc biên nhận `SubmitResponseSchema` đã tài liệu hóa bằng cùng `Idempotency-Key` và `X-Device-Id`. Biên nhận xác nhận sẽ ghi nhận và xóa bản ghi chờ cục bộ có giới hạn; biên nhận thiếu, bị từ chối hoặc không đọc được sẽ giữ bản ghi để bạn chủ động xử lý. Mã nguồn, contest và khóa chỉ được giữ trong kho mã hóa theo chủ sở hữu trên bản desktop (localStorage rõ trong môi trường trình duyệt phát triển) cho tới khi ghi nhận. |
 
 Các request tự mang theo gì, công khai: call có xác thực mang `Authorization: Bearer <token>`;
 POST nộp bài và đọc chi tiết bài mang `X-Device-Id` (một UUID v4 ngẫu nhiên mới mỗi lần khởi app — pass #178 đối chiếu dạng id của Official; chỉ nằm trong bộ nhớ, không suy ra từ gì cả — không phải phần cứng,
@@ -57,8 +57,10 @@ quan ngẫu nhiên MỖI request, chỉ trong bộ nhớ, server echo lại tron
 chính thức cache một id mỗi lần chạy; delcc chủ động mint mỗi request — không phân biệt được với
 server khi đã xác thực, và ít liên kết hơn hẳn); `Idempotency-Key` — khóa ngẫu nhiên cho MỖI
 lần submit hợp lệ, mint một lần để các lần replay (bump phiên bản 426, refresh token 401) dùng
-lại (server replay kết quả gốc; thao tác khác tái dùng khóa sẽ nhận `IDEMPOTENCY_CONFLICT`), chỉ
-trong bộ nhớ, không bao giờ lưu đĩa, không bao giờ phủ hai lần submit khác nhau. `X-API-Scope`
+lại (server replay kết quả gốc; thao tác khác tái dùng khóa sẽ nhận `IDEMPOTENCY_CONFLICT`). Với
+submit contest thông thường, bản ghi phục hồi có giới hạn cũng giữ khóa cùng source, contest,
+bài, ngôn ngữ và participation ID trong kho theo chủ sở hữu cho tới khi người dùng chủ động
+tra cứu hoặc retry xác nhận kết quả; xóa sau khi acknowledgement và không bao giờ tự gửi. `X-API-Scope`
 chủ động VẮNG MẶT: probe trực tiếp chứng minh server bỏ qua nó trên mọi bề mặt đọc, và bản đồ
 literal theo từng endpoint phía ghi chưa được kiểm chứng — gửi sai nhãn có thể kích hoạt phán
 xét mà việc vắng header thì không.
@@ -121,7 +123,7 @@ từng trang (năm request song song, nhận biết trang ngắn, có chặn tr�
 trong bộ nhớ, mất khi đóng delcc, và bật bộ lọc khi quét xong; trước đó bộ lọc
 hiện rõ là bị tắt kèm dòng tiến độ. Không ghi key lưu trữ nào.
 
-## Dữ liệu xác thực tại máy — bức tranh trung thực (source 0.3.61-alpha, cập nhật 2026-12-02)
+## Dữ liệu xác thực và phục hồi tại máy — bức tranh trung thực (source 0.3.62-alpha, cập nhật 2026-12-21)
 
 - Refresh token nằm trong **secure store mã hoá DPAPI** (pass #78): shell Rust
   mã hoá bằng `CryptProtectData` và ghi blob vào
@@ -161,6 +163,11 @@ vẫn có thể dùng mạng của host; restricted Run token không phải fire
 - drafts/filters/preferences: khoá `localStorage`, toàn bộ tiền tố `delcc-`
   (drafts, preferences, sidebar, sort orders, subs filters, con trỏ profile
   đang hoạt động)
+- phục hồi bài nộp contest: `submission-intents.bin` trong secure store DPAPI trên desktop;
+  source, khóa idempotency UUID, contest/bài/ngôn ngữ và participation ID được giới hạn
+  bốn bản ghi và bảy ngày, lọc theo username hiện tại, chỉ xóa sau khi người dùng xác nhận biên
+  nhận hoặc chủ động bỏ bản ghi. Trình duyệt phát triển dùng `delcc-submission-intents-v1`
+  trong localStorage. Đây là dữ liệu phục hồi nhạy cảm, không phải token, và không ghi log.
 - token + profile đã lưu: blob mã hoá DPAPI tại
   `%APPDATA%\vn.delcc.app\secure\*.bin` (như trên)
 - build dir CPH: temp dir từng lần chạy (`delcc-cph-*`) và thư mục build cache.

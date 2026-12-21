@@ -1,4 +1,4 @@
-import { api, newSubmissionIntentKey, SubmissionOutcomeUncertainError, type ProblemDetail, type ContestProblemDetail, type SubmitResponse } from "../lib/api";
+import { api, ApiError, newSubmissionIntentKey, SubmissionOutcomeUncertainError, type ProblemDetail, type ContestProblemDetail, type SubmitResponse } from "../lib/api";
 import * as auth from "../lib/auth";
 import * as cph from "../lib/cph";
 import { LANG_DISPLAY } from "../lib/langmap";
@@ -12,6 +12,7 @@ import { openToolsPanel } from "./tools";
 import type { createEditor } from "./editor";
 import "./solve.css";
 import { logError } from "../lib/applog";
+import { acknowledgePendingSubmissionIntent, listPendingSubmissionIntents, savePendingSubmissionIntent, type PendingSubmissionIntent } from "../lib/submission-intents";
 
 export interface SolveArgs {
   code: string;
@@ -101,6 +102,60 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   const note = (msg: string, tone: "muted" | "error" = "muted"): void => {
     const el = $("[data-solve-status]"); if (!el || disposed) return;
     el.hidden = !msg; el.textContent = msg; el.classList.toggle("tm-error", tone === "error");
+  };
+  let pendingBusy = false;
+  let pendingIntent: PendingSubmissionIntent | null = null;
+  const pendingOwner = String(args.username ?? "").trim();
+  const pendingHost = (): HTMLElement | null => host.querySelector<HTMLElement>("[data-pending-intents]");
+  // Official only enables resend while the same participation is still active and
+  // the problem remains submit-eligible. Receipt lookup stays available after the
+  // deadline because it is read-only.
+  const canRetryPending = (row: PendingSubmissionIntent): boolean => {
+    const currentParticipation = args.participationId;
+    const canSubmit = !!problem && (!("can_submit" in problem) || problem.can_submit !== false)
+      && (!("statement_hidden" in problem) || !problem.statement_hidden);
+    return Number.isSafeInteger(currentParticipation) && currentParticipation === row.participationId && canSubmit;
+  };
+  const paintPending = async (): Promise<void> => {
+    const pane = pendingHost();
+    if (!pane || !pendingOwner || !args.contestKey) return;
+    let rows: PendingSubmissionIntent[];
+    try { rows = (await listPendingSubmissionIntents(pendingOwner)).filter(x => x.contestKey === args.contestKey && x.problemCode === args.code); }
+    catch (error) {
+      if (!disposed && pane.isConnected) { pane.hidden = false; pane.textContent = t("problem.pendingNotConfirmed") + " " + (error instanceof Error ? error.message : String(error)); }
+      return;
+    }
+    if (disposed || !pane.isConnected) return;
+    pane.replaceChildren(); pane.hidden = rows.length === 0;
+    if (!rows.length) return;
+    const title = document.createElement("strong"); title.textContent = t("problem.pendingTitle"); pane.append(title);
+    for (const row of rows) {
+      const item = document.createElement("div"); item.className = "tm-pending-intent-row";
+      const label = document.createElement("span"); label.textContent = row.languageKey + " · " + new Date(row.createdAt).toLocaleString();
+      const lookup = document.createElement("button"); lookup.type = "button"; lookup.className = "tm-button"; lookup.textContent = t("problem.pendingLookup");
+      const retry = document.createElement("button"); retry.type = "button"; retry.className = "tm-button"; retry.textContent = t("problem.pendingRetry");
+      retry.disabled = !canRetryPending(row);
+      const act = async (resend: boolean): Promise<void> => {
+        if (pendingBusy || disposed || !ownsSession()) return;
+        if (resend && !window.confirm(t("problem.pendingRetryConfirm"))) return;
+        pendingBusy = true; lookup.disabled = true; retry.disabled = true;
+        try {
+          const result = resend
+            ? await api.retryContestSubmissionIntent(token(), row.contestKey, row.problemCode, row.languageKey, row.source, row.participationId, row.id)
+            : await api.contestSubmissionIntent(token(), row.contestKey, row.problemCode, row.participationId, row.id);
+          if (!Number.isSafeInteger(result?.submission_id) || result.submission_id <= 0) throw new Error(t("errors.invalid"));
+          let removed = true;
+          try { await acknowledgePendingSubmissionIntent(row.id, pendingOwner); } catch { removed = false; }
+          note(t("problem.pendingConfirmed") + " #" + result.submission_id + (removed ? "" : " " + t("problem.pendingNotRemoved")));
+          if (removed) args.onSubmissions(); else await paintPending();
+        } catch (error) {
+          if (error instanceof SubmissionOutcomeUncertainError) note(t("problem.submitUncertain"), "error");
+          else if (!disposed && ownsSession()) note(t("problem.pendingNotConfirmed") + " " + (error instanceof Error ? error.message : String(error)), "error");
+        } finally { pendingBusy = false; if (lookup.isConnected) { lookup.disabled = false; retry.disabled = !canRetryPending(row); } }
+      };
+      lookup.onclick = () => void act(false); retry.onclick = () => void act(true);
+      item.append(label, lookup, retry); pane.append(item);
+    }
   };
   // Monaco emits synchronous callbacks while replacing source/language. Disposal
   // during those callbacks must save the outgoing draft, never a half-switched model.
@@ -753,9 +808,21 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     submitting = true; saved(); controls();
     note(t("problem.submitting"));
     try {
+      let result: SubmitResponse;
       const intentKey = !args.submit && args.contestKey && Number.isSafeInteger(args.participationId) && (args.participationId ?? 0) > 0
         ? newSubmissionIntentKey() : undefined;
-      let result: SubmitResponse;
+      // Persist the exact retry payload before sending. If durable storage is
+      // unavailable or capped, fail closed rather than risk an unrecoverable POST.
+      if (intentKey && args.contestKey && args.participationId) {
+        await savePendingSubmissionIntent({
+          id: intentKey, owner: args.username, contestKey: args.contestKey,
+          problemCode: args.code, languageKey: language, participationId: args.participationId,
+          source: code, createdAt: Date.now(),
+        });
+      }
+      if (intentKey && pendingOwner && args.contestKey && args.participationId) {
+        pendingIntent = { id: intentKey, owner: pendingOwner, contestKey: args.contestKey, problemCode: args.code, participationId: args.participationId, languageKey: language, source: code, createdAt: Date.now() };
+      }
       result = args.submit
         ? await args.submit(language, code)
         : args.contestKey && intentKey && args.participationId
@@ -765,6 +832,12 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
             : await api.submitPublic(token(),args.code,language,code);
       if (disposed || !ownsSession()) return;
       if (!Number.isSafeInteger(result.submission_id) || result.submission_id <= 0) throw new Error(t("errors.invalid"));
+      if (pendingIntent) {
+        // A receipt was returned; local acknowledgement is safe only now. If cleanup
+        // fails, keep the record visible for another receipt read instead of masking success.
+        try { await acknowledgePendingSubmissionIntent(pendingIntent.id, pendingOwner); pendingIntent = null; }
+        catch { note(t("problem.pendingNotRemoved")); }
+      }
       submittedHere++; // official decrements the counter on an accepted submission
       // pass #92: remember the language for the next problem's default (the user's own
       // submission language beats the first-allowed fallback)
@@ -772,7 +845,20 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       // pass #58 (He: Official jumps to the Submissions tab upon submit) — no local
       // verdict box, no watch loop; the Submissions view is the judging surface
       args.onSubmissions();
-    } catch(e) { if (!disposed && ownsSession()) { if (e instanceof SubmissionOutcomeUncertainError) { note(t("problem.submitUncertain"), "error"); } else { const el = $("[data-solve-status]"); el.hidden = false; el.classList.add("tm-error"); el.innerHTML = errorBox(e); } } }
+    } catch(e) {
+      if (e instanceof SubmissionOutcomeUncertainError) {
+        if (!disposed && ownsSession()) { note(t("problem.submitUncertain"), "error"); await paintPending(); }
+      } else {
+        // Only a definite documented client rejection can discard the snapshot.
+        // Session changes, malformed success payloads and transport failures keep
+        // it available because the judge may already have accepted the POST.
+        const definiteFailure = e instanceof ApiError && e.status !== 408 && e.status < 500;
+        if (definiteFailure && pendingIntent) {
+          try { await acknowledgePendingSubmissionIntent(pendingIntent.id, pendingOwner); pendingIntent = null; } catch { /* retain */ }
+        }
+        if (!disposed && ownsSession()) { const el = $("[data-solve-status]"); el.hidden = false; el.classList.add("tm-error"); el.innerHTML = errorBox(e); await paintPending(); }
+      }
+    }
     finally { submitting = false; if (!disposed) controls(); }
   }
 
@@ -957,6 +1043,8 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       // pass #130 (He): the step slider's persisted start value (tolerant read, 1..20).
       const dbgStepsInit = (() => { try { return Math.max(1, Math.min(20, parseInt(localStorage.getItem("delcc-debug-steps") || "1", 10) || 1)); } catch { return 1; } })();
       host.innerHTML = `<section class="tm-solve-view">${titleBlock}<div class="tm-solve" data-split><section class="tm-pane"><header class="tm-pane-header"><span>${text("problem.statement")}</span><details class="tm-menu"><summary aria-label="${text("problem.options")}">${text("problem.options")}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div class="tm-menu-body"><button class="tm-button ghost" type="button" data-math aria-pressed="${!rawMath}">${text(rawMath ? "problem.mathRaw" : "problem.mathRendered")}</button>${button("problem.copy","copy-statement")}${button("problem.saveStatement","save-statement")}${button("subs.title","submissions")}</div></details></header><div class="tm-pane-body"><dl class="tm-problem-limits" aria-label="${text("problem.limitsIo")}"><div class="tm-limit-cell"><dt>${text("problem.timeLimit")}</dt><dd>${limitCell(problem.time_limit, text("problem.seconds"))}</dd></div><div class="tm-limit-cell"><dt>${text("problem.memoryLimit")}</dt><dd>${limitCell(problem.memory_limit, "KB")}</dd></div><div class="tm-limit-cell"><dt>${text("problem.ioInput")}</dt><dd>${ioCell("input")}</dd></div><div class="tm-limit-cell"><dt>${text("problem.ioOutput")}</dt><dd>${ioCell("output")}</dd></div></dl><div class="tm-statement" data-statement></div></div></section><div class="tm-splitter" data-splitter role="separator" tabindex="0" aria-label="${text("problem.resize")}" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-controls="tm-solve-editor"></div><section class="tm-pane" id="tm-solve-editor"><div class="tm-drafts-bar"><select class="tm-drafts-select" data-drafts-select aria-label="${text("drafts.title")}"></select><span class="tm-muted" data-drafts-count></span><button type="button" class="tm-button ghost" data-action="draft-save-as">${text("drafts.saveAs")}</button><button type="button" class="tm-button ghost" data-action="draft-rename">${text("drafts.rename")}</button><button type="button" class="tm-button ghost" data-action="draft-delete">${text("drafts.delete")}</button><span data-draft class="tm-muted" role="status" aria-live="polite"></span></div><header class="tm-pane-header tm-editor-header"><div class="tm-editor-title"><span class="tm-editor-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg></span><span class="tm-editor-filename" data-filename>${esc(fileName(language))}</span>${langMenu}</div><div class="tm-editor-actions"><button type="button" class="tm-button" data-action="open-tools">${text("tools.open")}</button><button type="button" class="tm-icon-button" data-action="editor-undo" aria-label="${text("problem.undo")}" title="${text("problem.undo")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></button><button type="button" class="tm-icon-button" data-action="editor-redo" aria-label="${text("problem.redo")}" title="${text("problem.redo")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button><button type="button" class="tm-icon-button" data-action="editor-find" aria-label="${text("problem.findReplace")}" title="${text("problem.findReplace")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg></button><button type="button" class="tm-icon-button" data-action="editor-save" aria-label="${text("problem.saveSource")}" title="${text("problem.saveSource")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg></button></div></header><div class="tm-editor-container"><div class="tm-editor" data-monaco aria-label="${text("problem.source")}" hidden></div><textarea class="tm-source-fallback" data-source aria-label="${text("problem.source")}" spellcheck="false"></textarea></div><div class="tm-mono-grip" data-mono-grip role="separator" aria-orientation="horizontal" tabindex="0" aria-label="${text("problem.resize")}" aria-valuemin="140" aria-valuemax="900"></div><div data-editor-message></div><div class="tm-mode-strip"><span class="tm-tag tm-mode-label">${modeLabel}</span><span data-draft class="tm-muted" role="status" aria-live="polite"></span><button type="button" class="tm-button ghost" data-action="save-now">${text("problem.saveNow")}</button></div><section class="tm-io-first"><div class="tm-io-head"><div class="tm-case-tabs tm-io-tabs" role="tablist" aria-label="${text("cph.stdinLabel")}"><button type="button" role="tab" aria-selected="true" data-io-tab="input">Input</button><button type="button" role="tab" aria-selected="false" data-io-tab="output">Output</button></div><button type="button" class="tm-button" data-action="toggle-cph-options" aria-expanded="false" aria-controls="tm-cph-options">${text("problem.options")}</button></div>${fileMethodHint}<div data-io-pane="input"><textarea data-manual-stdin spellcheck="false" maxlength="65536" aria-label="${text("cph.stdinLabel")}" placeholder="${text("cph.stdinPlaceholder")}"></textarea></div><div data-io-pane="output" hidden><pre data-manual-stdout class="tm-output-box" role="log" tabindex="0">${text("cph.notRun")}</pre></div><div class="tm-io-strip"><button type="button" class="tm-button" data-action="compile"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg> <span data-compile-label>${text("cph.compile")}</span></button><button type="button" class="tm-button primary" data-run="stdin" title="${text("debug.hintRun")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg> ${text("cph.runStdin")}</button><button type="button" class="tm-button" data-action="stop" disabled><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/></svg> ${text("cph.stop")}</button><button type="button" class="tm-button primary" data-submit>${text("problem.submit")}</button></div><div class="tm-debug" data-debug-panel hidden><div class="tm-debug-head"><span class="tm-tag">${text("debug.title")}</span><span class="tm-muted" data-debug-status role="status" aria-live="polite"></span><label class="tm-debug-steps" title="${esc(t("debug.stepCountHint"))}">${text("debug.stepCount")} <input type="range" min="1" max="20" step="1" data-debug-steps value="${dbgStepsInit}" aria-label="${esc(t("debug.stepCount"))}"><b data-debug-steps-val>×${dbgStepsInit}</b></label></div><div class="tm-io-strip"><button type="button" class="tm-button" data-debug-step="over">${text("debug.stepOver")}</button><button type="button" class="tm-button" data-debug-step="into">${text("debug.stepInto")}</button><button type="button" class="tm-button" data-debug-step="out">${text("debug.stepOut")}</button><button type="button" class="tm-button primary" data-debug-step="continue">${text("debug.continue")}</button><button type="button" class="tm-button" data-action="debug-stop">${text("cph.stop")}</button></div><div class="tm-debug-grid"><div><div class="tm-debug-label">${text("debug.locals")}</div><pre data-debug-locals class="tm-output-box" role="log" tabindex="0"></pre></div><div><div class="tm-debug-label">${text("debug.output")}</div><pre data-debug-output class="tm-output-box" role="log" tabindex="0"></pre></div></div><p class="tm-muted">${text("debug.sessionNote")} ${text("debug.unsandboxed")}</p></div><p class="tm-muted" data-run-hint role="status" hidden></p><p class="tm-muted" data-sandbox-tag role="status" hidden></p><p class="tm-muted" data-solve-status role="status" aria-live="polite" hidden></p><p class="tm-muted" data-submissions-left role="status" hidden></p></section><details class="tm-runner" id="tm-cph-options"><summary><b>${text("cph.title")}</b></summary><div class="tm-toolbar"><button type="button" class="tm-button" data-run="case"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg> ${text("cph.runCase")}</button><button type="button" class="tm-button primary" data-run="all"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg> ${text("cph.runAll")}</button></div><div class="tm-toolbar"><button type="button" class="tm-button" data-import-samples>${text("cph.importSamples")}</button><button type="button" class="tm-button" data-add-case>${text("problem.addTest")}</button><button type="button" class="tm-button" data-remove-case>${text("problem.removeTest")}</button><button type="button" class="tm-button" data-action="export-cases">${text("cph.exportCases")}</button><button type="button" class="tm-button" data-action="import-cases">${text("cph.importCases")}</button><input type="file" accept=".json,application/json" hidden data-pool-file aria-hidden="true" tabindex="-1"></div><div data-cases></div><details class="tm-compile"><summary>${text("cph.compileLog")}</summary><pre data-compile></pre></details></details></section></div></section>`;
+      const pendingPane = document.createElement("div"); pendingPane.dataset.pendingIntents = ""; pendingPane.className = "tm-pending-intents"; pendingPane.hidden = true;
+      host.querySelector(".tm-io-first")?.prepend(pendingPane);
       fallback = $<HTMLTextAreaElement>("[data-source]"); fallback.value = activeDraft().source; fallback.oninput = changed;
       // pass #58: the initial submit-denied / no-languages message lives on the status line
       note(!allowed.length ? text("problem.noLanguages") : !canSubmit ? text("problem.submitDenied") : "", !allowed.length || !canSubmit ? "error" : "muted");
@@ -1130,6 +1218,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       $("[data-case-recovery]").hidden = !unsavedDrafts.has(caseStorageKey);
       $('[data-action="retry-cases"]').onclick = () => { saveCasePool(); };
       paintCases();
+      void paintPending();
       $<HTMLButtonElement>("[data-import-samples]").onclick = addSamples;
       // case-pool round-trip (lane 2 backend by Claude pass #10; UI by Nyx): export writes the
       // canonical {delcc-cases v1} JSON; import validates/dedupes/caps through cph.importCasePool.

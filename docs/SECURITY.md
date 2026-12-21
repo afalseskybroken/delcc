@@ -44,7 +44,7 @@ file it, and fix whichever is wrong.
 | `oj.tmathcoding.vn/api/v3/contests/<contest_key>/submission-history` and `/{submission_id}` and `/{submission_id}/source` (GET) (pass #197, Official 1.1.2) | only when you switch the contest-scope Submissions view to the history feed, and the contest payload carries `can_view_submission_history` | authenticated, paged reads (`page`, `page_size` 1..100, bounded before sending) of the contest's submission history for every participant, one submission's judge detail, and its source when the server allows it. The server's own `can_view_detail` / `can_view_source` flags gate the UI; the client never requests a row the server marks hidden. No new third party is contacted. |
 | `oj.tmathcoding.vn/api/v3/contests/<contest_key>/workspace?participation_id=&problem_code=` (GET) (pass #197) | only in Contest View | the documented optional query params on the workspace read, sent only when the client already holds the value (same contest's participation, the problem being opened). Same host, same auth; the bare call is unchanged when neither is known. |
 | `oj.tmathcoding.vn/api/v3/contests/<contest_key>/leaderboard?include_metadata=true` (GET) (pass #197) | only for an ended contest's frozen final board | asks the judge for the `LeaderboardViewSchema` variant (name, problems, rows, canPoll) instead of the bare row array, so the final board's problem headers come from the server. A server error on the metadata variant retries the documented bare form once. |
-| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/problems/<problem_code>/submit?participation_id=<id>` (GET) (pass #198) | only after an ambiguous regular contest submission POST, when the client still has that submission's in-memory idempotency key and explicit participation id | reads the documented `SubmitResponseSchema` receipt using the same `Idempotency-Key` and `X-Device-Id`. A confirmed receipt completes the normal submissions navigation. An absent, denied or unreadable receipt never triggers an automatic second POST; the UI tells the user to check submissions before manually retrying. No source or key is persisted. |
+| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/problems/<problem_code>/submit?participation_id=<id>` (GET) (pass #198) | after an ambiguous regular contest submission POST, or after you explicitly choose a saved pending submission's receipt lookup | reads the documented `SubmitResponseSchema` receipt using the same `Idempotency-Key` and `X-Device-Id`. A confirmed receipt acknowledges and removes the bounded local pending record; an absent, denied or unreadable receipt leaves it available for an explicit user action. The source, contest identity and key are retained only in the owner-scoped encrypted desktop store (plain localStorage in browser development) until acknowledgement. |
 
 What requests themselves carry, disclosed: authenticated calls bear `Authorization: Bearer
 <token>`; submit POSTs and problem-detail reads bear `X-Device-Id` (a fresh random UUID v4
@@ -62,7 +62,10 @@ envelopes (the official client caches one per launch; delcc deliberately mints p
 indistinguishable to an authenticated server, strictly less linkable); `Idempotency-Key` — a fresh
 random key per logical submit POST, minted once so the version-bump and token-refresh replays
 reuse it (the server replays the original result; a different operation reusing the key gets
-`IDEMPOTENCY_CONFLICT`), memory-only, never persisted, never spanning two logical submits.
+`IDEMPOTENCY_CONFLICT`). For regular contest submissions, the bounded recovery record also
+retains that key with the exact source, contest, problem, language and participation ID in the
+owner-scoped secure store until a user-triggered receipt lookup or retry confirms the result;
+it is removed after acknowledgement and is never sent automatically.
 `X-API-Scope` is deliberately absent: the live probe proved the server ignores it on every read
 surface, and the write-side per-endpoint literal mapping is unverified — sending a mislabeled
 scope could trigger the adjudication the absent header does not.
@@ -194,7 +197,7 @@ solved state — so on first visit delcc reads the public problem list page by p
 dropped when delcc closes, and enables the filters once it completes; until then
 the filters are visibly disabled with a progress line. No storage key is written.
 
-## Authentication data at rest — the honest picture (0.3.61-alpha source, updated 2026-12-02)
+## Authentication and recovery data at rest — the honest picture (0.3.62-alpha source, updated 2026-12-21)
 
 - Refresh tokens live in the **DPAPI-protected secure store** (pass #78): the Rust
   shell encrypts them with `CryptProtectData` and writes the blob to
@@ -230,6 +233,12 @@ stored session (secure-store blob and localStorage keys).
 - drafts/filters/preferences: `localStorage` keys, all prefixed `delcc-`
   (drafts, preferences, sidebar, sort orders, subs filters, the active-profile
   pointer)
+- pending contest recovery: `submission-intents.bin` in the DPAPI store on desktop; the
+  exact source, UUID idempotency key, contest/problem/language and participation ID are
+  bounded to four records and seven days, filtered by the current username, and removed
+  only after explicit receipt acknowledgement or deliberate discard. Plain-browser development
+  uses `delcc-submission-intents-v1` in localStorage. This is recovery data, not a token;
+  it remains sensitive source code and is never logged.
 - tokens + saved profiles: DPAPI-protected blobs at
   `%APPDATA%\vn.delcc.app\secure\*.bin` (see above)
 - CPH build dirs: per-run temp dirs (`delcc-cph-*`) and a cached build directory.
