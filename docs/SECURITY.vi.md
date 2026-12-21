@@ -23,7 +23,7 @@ report, và sửa cái sai. Bản gốc tiếng Anh: [SECURITY.md](SECURITY.md).
   display có kiểu). Cảnh báo trong README vẫn đứng: delcc không dành cho các
   contest có chấm điểm, xếp hạng hay giám sát.
 
-## Bề mặt mạng trong source 0.3.62-alpha (cập nhật 2026-12-10)
+## Bề mặt mạng trong source 0.3.62-alpha (cập nhật 2026-12-21)
 
 | Điểm đến | Khi nào | Vì sao |
 |---|---|---|
@@ -38,6 +38,10 @@ report, và sửa cái sai. Bản gốc tiếng Anh: [SECURITY.md](SECURITY.md).
 | `api.github.com/repos/afalseskybroken/delcc/releases?per_page=1` | một lần mỗi lần khởi động (pass #134, chấm trạng thái update ở footnote) | kiểm tra READ-ONLY xem có bản delcc mới hơn không — chấm màu ở footnote của sidebar (xanh [Đã mới nhất] / đỏ [Có bản cập nhật], bấm mở trang phát hành). Feed client-releases của sàn không thể trả lời câu này (delcc nhận phiên bản client mà feed đó yêu cầu, qua shim ở trên, nên luôn "đồng bộ" với sàn một cách hiển nhiên). Không mang token hay cookie; `Accept: application/vnd.github+json` + user agent delcc; timeout 10 s; cùng giới hạn 8 MiB như mọi đường byte khác; URL được ghim vào đúng một host:path bên trong lệnh `update_check` — nội dung webview không thể nhắm nó đi đâu khác; lỗi thì chấm chuyển xám trung tính (không bằng chứng, không khẳng định) |
 | `www.gravatar.com/avatar/<sha256>` | mỗi khi có hash gravatar: của chính bạn VÀ của người dùng khác — hash lấy từ trang profile công khai qua `site_fetch` và từ các danh sách công khai | ảnh avatar, gợi với `referrerpolicy="no-referrer"`, `d=404` nên không thứ gì khác được fetch |
 | `www.youtube-nocookie.com/embed/<id>` (+ `www.youtube.com/embed/<id>`) | chỉ khi About của một profile nhúng video YouTube (client chính thức render cùng kiểu embed) | iframe sanitizer CHỈ giữ cho hai origin này (kiểm tra scheme+host+path); CSP `frame-src` của app đóng khung đúng hai host đó |
+
+| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/submission-history` và `/{submission_id}` và `/{submission_id}/source` (GET) (pass #197, Official 1.1.2) | chỉ khi bạn chuyển khung Bài nộp ở phạm vi cuộc thi sang nguồn lịch sử, và dữ liệu cuộc thi mang `can_view_submission_history` | đọc có xác thực, có phân trang (`page`, `page_size` 1..100, chặn trước khi gửi) lịch sử bài nộp của cuộc thi cho mọi thí sinh, chi tiết chấm của một bài nộp, và mã nguồn của nó khi máy chủ cho phép. Chính cờ `can_view_detail` / `can_view_source` của máy chủ quyết định giao diện; client không bao giờ yêu cầu dòng mà máy chủ đánh dấu ẩn. Không liên hệ bên thứ ba mới. |
+| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/workspace?participation_id=&problem_code=` (GET) (pass #197) | chỉ trong Contest View | các query param tùy chọn đã được tài liệu hóa trên lượt đọc workspace, chỉ gửi khi client đã có giá trị (lượt tham gia của chính cuộc thi đó, bài đang mở). Cùng host, cùng xác thực; lời gọi trần giữ nguyên khi chưa biết giá trị nào. |
+| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/leaderboard?include_metadata=true` (GET) (pass #197) | chỉ cho bảng xếp hạng chốt của cuộc thi đã kết thúc | xin máy chủ trả biến thể `LeaderboardViewSchema` (name, problems, rows, canPoll) thay cho mảng dòng trần, để tiêu đề bài của bảng chốt đến từ máy chủ. Nếu máy chủ lỗi với biến thể metadata, client thử lại một lần bằng dạng trần đã tài liệu hóa. |
 
 Các request tự mang theo gì, công khai: call có xác thực mang `Authorization: Bearer <token>`;
 POST nộp bài và đọc chi tiết bài mang `X-Device-Id` (một UUID v4 ngẫu nhiên mới mỗi lần khởi app — pass #178 đối chiếu dạng id của Official; chỉ nằm trong bộ nhớ, không suy ra từ gì cả — không phải phần cứng,

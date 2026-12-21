@@ -376,8 +376,16 @@ export const api = {
     raw(`/contests/${encodeURIComponent(key)}/join`, { method: "POST", body: {}, token: t }),
   leave: (t: string, key: string) =>
     raw(`/contests/${encodeURIComponent(key)}/leave`, { method: "POST", body: {}, token: t }),
-  workspace: (t: string, key: string) =>
-    raw(`/contests/${encodeURIComponent(key)}/workspace`, { token: t }),
+  // pass #197 (NEXT-PARITY-112): the live spec added participation_id + problem_code query
+  // params to the workspace read. Passing the values we already hold lets the server skip
+  // re-resolving them; both are optional and the old bare call stays valid.
+  workspace: (t: string, key: string, o: { participation_id?: number | null; problem_code?: string } = {}) => {
+    const q = new URLSearchParams();
+    if (Number.isSafeInteger(o.participation_id) && (o.participation_id as number) > 0) q.set("participation_id", String(o.participation_id));
+    if (o.problem_code) q.set("problem_code", o.problem_code);
+    const qs = q.toString();
+    return raw(`/contests/${encodeURIComponent(key)}/workspace${qs ? `?${qs}` : ""}`, { token: t });
+  },
   contestProblems: (t: string, key: string): Promise<ContestProblem[]> =>
     raw(`/contests/${encodeURIComponent(key)}/problems`, { token: t }),
   // pass #59: contest standings — BARE ARRAY of LeaderboardEntrySchema (rank is a STRING;
@@ -387,14 +395,18 @@ export const api = {
   // board changes; gated by ContestDetailSchema.can_poll_leaderboard). The caller
   // races it against its own timeout and falls back to the plain fetch — a held
   // poll must never read as an error.
-  leaderboard: (t: string, key: string, poll = false, ended = false): Promise<any[]> => {
+  leaderboard: (t: string, key: string, poll = false, ended = false, includeMetadata = false): Promise<any[]> => {
     // pass #170 (He's parity order): ?ended=true = the judge's FROZEN final board for
     // an ended contest (the official API added it with ContestDetail/ListItem's
     // can_view_ended_leaderboard; the server 403s accounts without the flag — the
     // caller gates on that field and falls back to the plain fetch on any error).
+    // pass #197: include_metadata=true returns LeaderboardViewSchema
+    // {name, problems, rows, canPoll} instead of the bare array; only the ended
+    // final-board path opts in (the live/poll paths keep the bare array they parse).
     const q = new URLSearchParams();
     if (poll) q.set("poll", "true");
     if (ended) q.set("ended", "true");
+    if (includeMetadata) q.set("include_metadata", "true");
     const qs = q.toString();
     return raw(`/contests/${encodeURIComponent(key)}/leaderboard${qs ? `?${qs}` : ""}`, { token: t });
   },
@@ -432,6 +444,20 @@ export const api = {
     raw(`/contests/${encodeURIComponent(key)}/submissions`, { token: t }),
   contestSubmissionSource: (t: string, key: string, id: number): Promise<any> =>
     raw(`/contests/${encodeURIComponent(key)}/submissions/${id}/source`, { token: t }),
+  // pass #197 (Official 1.1.2 parity, NEXT-PARITY-112): the contest HISTORY surface the
+  // 1.1.2 client added and the live 2026-12-20 spec documents (3 paths, gated by
+  // ContestDetail/ListItemSchema.can_view_submission_history). It differs from
+  // /contests/{key}/submissions: paged (page, page_size 1..100) and it carries every
+  // participant's rows, not just the caller's participation.
+  contestSubmissionHistory: (t: string, key: string, o: { page?: number; page_size?: number } = {}): Promise<any> => {
+    // the spec's paging bounds are hard: a bad value degrades to the documented default
+    const q = new URLSearchParams({ page: String(boundedInt(o.page, 1, 1_000_000)), page_size: String(boundedInt(o.page_size, 20, 100)) });
+    return raw(`/contests/${encodeURIComponent(key)}/submission-history?${q.toString()}`, { token: t });
+  },
+  contestSubmissionHistoryDetail: (t: string, key: string, id: number): Promise<any> =>
+    raw(`/contests/${encodeURIComponent(key)}/submission-history/${encodeURIComponent(String(id))}`, { token: t }),
+  contestSubmissionHistorySource: (t: string, key: string, id: number): Promise<any> =>
+    raw(`/contests/${encodeURIComponent(key)}/submission-history/${encodeURIComponent(String(id))}/source`, { token: t }),
   submission: (t: string, id: number, scope?: string): Promise<SubmissionDetail> =>
     raw(`/submissions/${id}${scope ? `?scope=${encodeURIComponent(scope)}` : ""}`, { token: t }),
   contestProblemSubmissions: (t: string, key: string, code: string): Promise<any[]> =>

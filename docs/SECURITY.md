@@ -25,7 +25,7 @@ file it, and fix whichever is wrong.
   typed display field). The README's warning stands: delcc is not for graded,
   ranked or proctored contests.
 
-## Network surface in 0.3.62-alpha source (updated 2026-12-10)
+## Network surface in 0.3.62-alpha source (updated 2026-12-21)
 
 | Destination | When | Why |
 |---|---|---|
@@ -40,6 +40,10 @@ file it, and fix whichever is wrong.
 | `api.github.com/repos/afalseskybroken/delcc/releases?per_page=1` | once per boot (pass #134, the footnote update dot) | a READ-ONLY check whether a newer delcc release exists — the dot in the sidebar footnote (green [Up to date] / red [Update available], click opens the releases page). The judge's client-releases feed cannot answer this (delcc adopts whatever client version that feed demands, by the shim above, so it is always "in sync" by construction). Carries no tokens or cookies; `Accept: application/vnd.github+json` + the delcc user agent; 10 s timeout; the same 8 MiB body cap as every other byte path; the URL is pinned to exactly one host:path inside the `update_check` command — webview content cannot aim it elsewhere; a failure leaves a neutral grey dot (no evidence, no claim) |
 | `www.gravatar.com/avatar/<sha256>` | whenever a gravatar hash is in play: your own (the server delivers it on self-view) AND other users' — hashes harvested from their public profile pages via the `site_fetch` row above, and from public list responses | avatar images, requested with `referrerpolicy="no-referrer"`, `d=404` so nothing else is fetched |
 | `www.youtube-nocookie.com/embed/<id>` (+ `www.youtube.com/embed/<id>`) | only when a profile's About markdown embeds a YouTube video (the official client renders the same embeds) | an iframe the sanitizer keeps ONLY for these two origins (scheme+host+path shape-checked); the shipped CSP `frame-src` pins the same two hosts — the page cannot frame anything else |
+
+| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/submission-history` and `/{submission_id}` and `/{submission_id}/source` (GET) (pass #197, Official 1.1.2) | only when you switch the contest-scope Submissions view to the history feed, and the contest payload carries `can_view_submission_history` | authenticated, paged reads (`page`, `page_size` 1..100, bounded before sending) of the contest's submission history for every participant, one submission's judge detail, and its source when the server allows it. The server's own `can_view_detail` / `can_view_source` flags gate the UI; the client never requests a row the server marks hidden. No new third party is contacted. |
+| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/workspace?participation_id=&problem_code=` (GET) (pass #197) | only in Contest View | the documented optional query params on the workspace read, sent only when the client already holds the value (same contest's participation, the problem being opened). Same host, same auth; the bare call is unchanged when neither is known. |
+| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/leaderboard?include_metadata=true` (GET) (pass #197) | only for an ended contest's frozen final board | asks the judge for the `LeaderboardViewSchema` variant (name, problems, rows, canPoll) instead of the bare row array, so the final board's problem headers come from the server. A server error on the metadata variant retries the documented bare form once. |
 
 What requests themselves carry, disclosed: authenticated calls bear `Authorization: Bearer
 <token>`; submit POSTs and problem-detail reads bear `X-Device-Id` (a fresh random UUID v4

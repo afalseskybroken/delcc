@@ -44,6 +44,9 @@ body[data-persona="tmath"] .tm-sample-label { font-weight: 600; margin-bottom: 4
 body[data-persona="tmath"] .tm-sample-box { position: relative; margin-top: 1.25em; }
 body[data-persona="tmath"] .tm-sample-copy { position: absolute; top: 8px; right: 8px; z-index: 10; padding: 6px 12px; font-size: 12px; font-weight: 600; line-height: 16px; border: 1px solid var(--tm-border, #88888838); border-radius: .75rem; background: var(--tm-panel, var(--tm-bg, #fff)); color: var(--tmath-foreground, inherit); cursor: pointer; box-shadow: 0 1px 3px #0000001a, 0 1px 2px -1px #0000001a; }
 body[data-persona="tmath"] .tm-sample-copy:hover { border-color: var(--tm-primary, #2563eb); }
+/* pass #197: the optional one-click run chip sits left of Copy so the two never overlap */
+body[data-persona="tmath"] .tm-sample-run { position: absolute; top: 8px; right: 84px; z-index: 10; padding: 6px 12px; font-size: 12px; font-weight: 600; line-height: 16px; border: 1px solid var(--tm-border, #88888838); border-radius: .75rem; background: var(--tm-panel, var(--tm-bg, #fff)); color: var(--tmath-foreground, inherit); cursor: pointer; box-shadow: 0 1px 3px #0000001a, 0 1px 2px -1px #0000001a; }
+body[data-persona="tmath"] .tm-sample-run:hover { border-color: var(--tm-primary, #2563eb); }
 body[data-persona="tmath"] .tm-sample-pre { margin: 0; border: 1px solid var(--tm-border, #88888838); border-radius: 8px; padding: 1rem; font-family: var(--tmath-font-mono, monospace); font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
 body[data-persona="tmath"] .tm-statement-table { overflow: auto; margin: 1em 0; }
 body[data-persona="tmath"] .tm-statement table { border-collapse: collapse; min-width: 50%; }

@@ -316,7 +316,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       const c = cases.find(c=>c.id===activeCaseId)!;
       return `<div class="tm-case-tabs" role="tablist"><button type="button" role="tab" aria-selected="${caseTab === "input"}" data-case-tab="input">Input</button><button type="button" role="tab" aria-selected="${caseTab === "output"}" data-case-tab="output">${text("cph.tabOutput")}</button><button type="button" role="tab" aria-selected="${caseTab === "options"}" data-case-tab="options">${text("problem.options")}</button></div><div data-case-pane="input"${caseTab === "input" ? "" : " hidden"}><label class="tm-field">Input<textarea data-input spellcheck="false" maxlength="${MAX_CASE_TEXT}">${esc(c.input)}</textarea></label></div><div data-case-pane="output"${caseTab === "output" ? "" : " hidden"}><label class="tm-field"><span class="tm-field-head"><span>${text("problem.expected")}</span><label class="tm-check"><input type="checkbox" data-score${c.expected != null ? " checked" : ""}>${text("cph.check")}</label></span><textarea data-expected spellcheck="false" maxlength="${MAX_CASE_TEXT}"${c.expected == null ? " disabled" : ""}>${esc(c.expected ?? "")}</textarea></label>${(() => {
         const last = lastResults.get(c.id);
-        return last ? `<div class="tm-case-actual"><b>${text("problem.actual")}</b> <span class="tm-muted">${[`${last.time_ms} ms`, exitLine(last.exit_code)].filter(Boolean).join(" · ")}</span><pre class="tm-output-box">${esc(last.stdout)}</pre>${last.stderr ? `<pre class="tm-output-box">${esc(last.stderr)}</pre>` : ""}</div>` : "";
+        return last ? `<div class="tm-case-actual"><b>${text("problem.actual")}</b> <span class="tm-muted">${[`${last.time_ms} ms`, exitLine(last.exit_code)].filter(Boolean).join(" · ")}</span><pre class="tm-output-box">${markedOutput(last.stdout, c.expected)}</pre>${last.stderr ? `<pre class="tm-output-box">${esc(last.stderr)}</pre>` : ""}</div>` : "";
       })()}</div><div data-case-pane="options"${caseTab === "options" ? "" : " hidden"}><div class="tm-case-opts"><label class="tm-field">${text("cph.limit")}<input type="number" data-case-tl min="100" max="10000" step="100" value="${c.timeLimitMs ?? ""}" placeholder="${defaultTl}"></label><label class="tm-field">${text("cph.memLimit")}<input type="number" data-case-ml min="16" max="4096" step="16" value="${c.memoryLimitMb ?? ""}" placeholder="${defaultMl}"></label></div></div>`;
     })() : `<p class="tm-muted">${text("cph.noCases")}</p>`}<p class="tm-muted">${text("cph.blankExpected")}</p>`;
     $("[data-case-count]").textContent = `${lastScore ? `${lastScore.passed}/${lastScore.total} · ` : ""}${cases.length} / ${MAX_CASES}`;
@@ -377,6 +377,26 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   };
   const showOutput = () => setIoTab("output");
   const exitLine = (code: number | null | undefined) => code == null ? "" : t("cph.exitCode", { n: code });
+  // pass #197 (Official 1.1.2 parity): the first line that differs from the expected
+  // output is marked in red. Same judge-style normalization as the native runner
+  // (cph.rs normalize: CRLF -> LF, trailing whitespace per line, trailing blank lines),
+  // so the mark agrees with the verdict instead of flagging a difference the judge
+  // would ignore.
+  const normLine = (s: string): string[] => s.replace(/\r\n/g, "\n").split("\n").map(l => l.trimEnd());
+  const firstDiffLine = (actual: string, expected: string): number => {
+    const a = normLine(actual), e = normLine(expected);
+    while (a.length && a[a.length - 1] === "") a.pop();
+    while (e.length && e[e.length - 1] === "") e.pop();
+    const n = Math.min(a.length, e.length);
+    for (let i = 0; i < n; i++) if (a[i] !== e[i]) return i;
+    return a.length === e.length ? -1 : n;
+  };
+  const markedOutput = (stdout: string, expected: string | null | undefined): string => {
+    const diff = expected == null || expected.trim() === "" ? -1 : firstDiffLine(stdout, expected);
+    return stdout.split("\n").map((line, i) => i === diff
+      ? `<span class="tm-diff-line" role="mark">${esc(line)}</span>`
+      : esc(line) + (i < stdout.split("\n").length - 1 ? "\n" : "")).join("");
+  };
   // audit #35: the Output tab is the ONE run console — every mode (Compile, Run,
   // Run current/all TCs) writes stdout/stderr + a single "N ms · Exit code: X" tail
   const fmtResult = (r: { verdict: string; stdout: string; stderr: string; time_ms: number; exit_code?: number | null }): string =>
@@ -694,6 +714,33 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     finally { await finishLocal(); }
   }
 
+  // pass #197 (Official 1.1.2 parity): one-click run of a statement sample. It is a
+  // one-off case (never added to the pool), scored against the sample's own expected
+  // output, and its console shows the first differing line marked.
+  async function runSample(sample: { input: string; output: string }): Promise<void> {
+    if (running || debugging || debugBusy || disposed || !ownsSession() || switchingLanguage || !canRunHere()) return;
+    if (!source().trim()) { note(t("problem.emptySource"), "error"); return; }
+    const lang = cph.cphLangKey(language);
+    if (!cph.cphSupported(lang) || !cph.toolchainFor(lang)) { note(t("problem.runUnavailable"), "error"); return; }
+    const one = { ...cph.newCase(), id: "tm-sample-run", input: sample.input, expected: sample.output, enabled: true };
+    running = true; controls(); paintSandboxTag();
+    showOutput();
+    const out = $("[data-manual-stdout]");
+    out.innerHTML = `<span class="tm-run-dot"></span>${esc(t("cph.busy"))}`;
+    try {
+      const result = await cph.runAll(lang, source(), [one], problemTlMs(), problemMemMb(), stdFor(language));
+      if (disposed || !ownsSession()) return;
+      paintSandboxTag(result.sandboxed);
+      const r = result.results.find(x => x.id === "tm-sample-run");
+      if (!result.compile_ok) out.textContent = result.compile_log.trim() || "CE";
+      else if (result.cancelled) out.textContent = t("cph.cancelled");
+      else if (!r) out.textContent = "";
+      else out.innerHTML = `${r.verdict === "AC" ? `<span class="tm-result-pill ok">AC</span>` : `<span class="tm-result-pill bad">${esc(r.verdict)}</span>`}\n<pre class="tm-output-box">${markedOutput(r.stdout, sample.output)}</pre>${r.stderr ? `<pre class="tm-output-box">${esc(r.stderr)}</pre>` : ""}<span class="tm-muted">${r.time_ms} ms · ${t("problem.expected")}: ${esc(sample.output.split("\n")[0] ?? "")}</span>`;
+    } catch (e) {
+      if (!disposed && ownsSession()) { const m = e instanceof Error ? e.message : String(e); logError(`cph sample run: ${m}`); out.textContent = m; }
+    } finally { await finishLocal(); }
+  }
+
   async function submit(): Promise<void> {
     if (submitting || debugging || debugBusy || disposed || !ownsSession() || switchingLanguage || !language) return;
     const code = source();
@@ -904,7 +951,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       fallback = $<HTMLTextAreaElement>("[data-source]"); fallback.value = activeDraft().source; fallback.oninput = changed;
       // pass #58: the initial submit-denied / no-languages message lives on the status line
       note(!allowed.length ? text("problem.noLanguages") : !canSubmit ? text("problem.submitDenied") : "", !allowed.length || !canSubmit ? "error" : "muted");
-      const render = () => { statement?.dispose(); statement = renderStatement($("[data-statement]"), statementSource, {rawMath}); };
+      const render = () => { statement?.dispose(); statement = renderStatement($("[data-statement]"), statementSource, {rawMath, onRunSample: sample => void runSample(sample)}); };
       render();
       const menu = $<HTMLDetailsElement>("details.tm-menu");
       menu.querySelectorAll("button").forEach(b => b.addEventListener("click", () => { menu.open = false; }));

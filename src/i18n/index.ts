@@ -108,6 +108,7 @@ export interface Dict {
   "auth.error.empty": string;
   "problem.statement": string;
   "problem.samples": string;
+  "problem.runSample": string;
   "problem.submit": string;
   "problem.editor": string;
   "problem.timeLimit": string;
@@ -447,6 +448,9 @@ export interface Dict {
   "rankings.loading": string;
   "rankings.updating": string;
   "subs.mine": string;
+  "subs.feedLabel": string;
+  "subs.feedMine": string;
+  "subs.feedHistory": string;
   "subs.scopeLabel": string;
   "subs.scopeGlobal": string;
   "subs.scopePublic": string;

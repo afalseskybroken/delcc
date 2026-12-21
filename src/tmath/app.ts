@@ -155,7 +155,7 @@ const routes = Object.keys(titles) as Route[];
 const PAGE_SIZE = 20;
 const SUBS_FILTERS_KEY = "delcc-subs-filters";
 const SUBS_RESULTS = ["QU","W","P","G","J","AC","WA","TLE","MLE","OLE","RTE","CE","IR","IE","AB","PD","SC","D"];
-interface SubsFilterPrefs { scope: string; mine: string; user: string; problem: string; result: string; pageSize: string; contestScopes?: Record<string, string> }
+interface SubsFilterPrefs { scope: string; mine: string; user: string; problem: string; result: string; pageSize: string; contestScopes?: Record<string, string>; feed?: string }
 const brand = () => `<div class="tm-wordmark">TMATH<span>STUDENT</span></div>`;
 
 // official rating tier table (carve Zg/Qg + carved css --color-*-500 values, pass #19):
@@ -1282,7 +1282,10 @@ export class TmathApp {
   private async workspace(host: HTMLElement, params: URLSearchParams, alive: () => boolean): Promise<void> {
     const key = params.get("contest") ?? this.contest?.key;
     if (!key) { host.innerHTML = empty("contests.joinRequired"); return; }
-    const workspace = await api.workspace(auth.accessToken()!, key);
+    // pass #197: the workspace read accepts the participation we already hold (same
+    // contest) and the problem being opened, so the server need not resolve them again.
+    const knownPart = this.contest?.key === key ? this.part : null;
+    const workspace = await api.workspace(auth.accessToken()!, key, { participation_id: knownPart, problem_code: params.get("code") ?? undefined });
     if (!alive()) return;
     const contest = workspace?.contest ?? (this.contest?.key === key ? this.contest : null);
     this.contest = { ...contest, key, name:contest?.name ?? key };
@@ -1377,7 +1380,7 @@ export class TmathApp {
       if (!alive() || leftAuto) { window.clearInterval(pollState); return; }
       if (document.hidden || polling) return;
       polling = true;
-      void api.workspace(auth.accessToken()!, key).then(ws => {
+      void api.workspace(auth.accessToken()!, key, { participation_id: this.part }).then(ws => {
         if (!alive() || leftAuto) return;
         const pid = participation(ws);
         if (pid == null) { leaveContestView("leftAuto"); return; }
@@ -1503,6 +1506,15 @@ export class TmathApp {
     const scopeRaw = requestedScope === "public_practice" ? "public" : requestedScope;
     const contestKey = scopeRaw.startsWith("contest:") ? scopeRaw.slice(8) : "";
     const isContestScope = !!contestKey;
+    // pass #197 (Official 1.1.2 parity, NEXT-PARITY-112): a contest scope can ride the
+    // contest HISTORY feed (paged, every participant's rows) instead of the caller's own
+    // participation feed. Only offered when the contest's detail/list payload carries
+    // can_view_submission_history; the explicit URL param wins, else the remembered pick.
+    const scopeContest = isContestScope
+      ? (this.contest?.key === contestKey ? this.contest : list(await api.contests(auth.accessToken()!, { page_size: 50 })).find(c => c.key === contestKey))
+      : null;
+    const historyOffered = !!scopeContest && (scopeContest as { can_view_submission_history?: unknown }).can_view_submission_history === true;
+    const historyWanted = historyOffered && (params.has("feed") ? params.get("feed") === "history" : remembered.feed === "history");
     // F5 (the Gemini audit): public_practice normalizes through to the server — the
     // old map dropped it to "" and the profile links fetched the UNSCOPED global for
     // other users. The own-profile empty scope STAYS empty (unscoped = ALL of your
@@ -1581,7 +1593,7 @@ export class TmathApp {
     };
     const serverProblem = isContestScope ? "" : (subId || SMART.test(problemQ) ? "" : problemQ);
     const serverUser = isContestScope ? "" : (SMART.test(userFilter) ? "" : userFilter);
-    const filters: SubsFilterPrefs = {scope:scopeRaw,mine:mine ? "1" : "",user:userFilter,problem,result,pageSize:String(pageSize)};
+    const filters: SubsFilterPrefs = {scope:scopeRaw,mine:mine ? "1" : "",user:userFilter,problem,result,pageSize:String(pageSize),feed:historyWanted ? "history" : ""};
     // pass #134: the scope choice is remembered PER CONTEST (the global `scope` field
     // keeps its old meaning — the last scope used outside contest memory — so the
     // non-contest behavior is byte-identical).
@@ -1610,7 +1622,7 @@ export class TmathApp {
     // filter memory resolves so Back restores the exact filtered list
     const sourceParam = params.get("source");
     if (sourceParam && /^\d+$/.test(sourceParam)) {
-      await this.submissionSource(host, params, Number(sourceParam), detailScope, alive);
+      await this.submissionSource(host, params, Number(sourceParam), detailScope, alive, historyWanted);
       return;
     }
     // contest rows normalize onto the shared row shape (ContestSubmissionItemSchema:
@@ -1631,17 +1643,52 @@ export class TmathApp {
       is_terminal: !!s?.is_graded, current_testcase: s?.current_testcase ?? null,
       can_view_detail: !!s?.is_graded, can_view_source: true, version: s?.version_update ?? 0,
     });
+    // pass #197: ContestHistoryItemSchema rows carry the same field names but already
+    // ship can_view_* flags and the participant's own identity (user, user_display_name,
+    // user_rating, problem_name, problem_label) — honor the server's flags instead of
+    // assuming the caller's participation, and keep problem_label for the problem cell.
+    const normHistory = (s: any): any => ({
+      ...normContest(s),
+      problem_label: s?.problem_label == null ? null : String(s.problem_label),
+      user: String(s?.user ?? ""), user_display_name: String(s?.user_display_name ?? s?.user ?? ""),
+      user_rating: typeof s?.user_rating === "number" ? s.user_rating : null,
+      problem_name: String(s?.problem_name ?? ""),
+      is_terminal: !!s?.is_terminal,
+      can_view_detail: s?.can_view_detail === true,
+      can_view_source: s?.can_view_source !== false,
+      version: typeof s?.version === "number" ? s.version : 0,
+    });
     let contestProblems: { code: string; name: string; display_index?: number }[] = [];
     let scopeProblem = "";
-    const applyContestFilters = (fresh: any[]): any[] => {
-      let out = fresh.map(normContest).sort((a: any, b: any) => Number(b.id) - Number(a.id));
+    const applyContestFilters = (fresh: any[], normalize: (s: any) => any = normContest): any[] => {
+      let out = fresh.map(normalize).sort((a: any, b: any) => Number(b.id) - Number(a.id));
       if (result) out = out.filter(s => String(s.result ?? s.status) === result);
       if (subId) out = out.filter(s => String(s.id) === subId);
       else if (scopeProblem) out = out.filter(s => !s.problem || String(s.problem) === scopeProblem);
       return out;
     };
     let rows: any[];
-    if (isContestScope) {
+    // pass #197: the contest history feed is server-paged (the response carries page,
+    // page_size, has_more and server_time) and its rows are normalized by the same
+    // normContest mapping (same field names per ContestHistoryItemSchema).
+    let historyHasMore = false;
+    if (isContestScope && historyWanted) {
+      try {
+        const payload = await api.contestSubmissionHistory(auth.accessToken()!, contestKey, { page, page_size: pageSize });
+        if (!alive()) return;
+        historyHasMore = payload?.has_more === true;
+        contestProblems = list(await api.contestProblems(auth.accessToken()!, contestKey))
+          .map((p: any) => ({ code: String(p?.code ?? ""), name: String(p?.name ?? ""), display_index: typeof p?.display_index === "number" ? p.display_index : undefined })).filter(p => p.code);
+        if (!alive()) return;
+        scopeProblem = contestProblems.some(p => p.code === problem) ? problem : "";
+        rows = applyContestFilters(list(payload?.items), normHistory);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) {
+          try { localStorage.removeItem(SUBS_FILTERS_KEY); } catch { /* unavailable storage */ }
+        }
+        throw e;
+      }
+    } else if (isContestScope) {
       try {
         const payload = await api.contestSubmissions(auth.accessToken()!, contestKey);
         if (!alive()) return;
@@ -1679,7 +1726,7 @@ export class TmathApp {
       rows = (await refineRows(rows)).filter(s => !subId || String(s.id) === subId);
     }
     if (!alive()) return;
-    if (isContestScope) page = Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize)));
+    if (isContestScope && !historyWanted) page = Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize)));
     write(SUBS_FILTERS_KEY,JSON.stringify(filters));
     const activeFilter = Boolean(user || problem || result || mine);
     // pass #52 — official row anatomy (carve S_/public table): the ID is a
@@ -1687,12 +1734,18 @@ export class TmathApp {
     // when can_view_source is false), and the detail toggle is disabled while
     // !(is_terminal && can_view_detail) with the official reasons.
     const detailEnabled = (s: any): boolean => !!(s.is_terminal && s.can_view_detail);
+    // pass #197: history rows carry the participant's problem_label ("A", "1", …) when the
+    // server has one; the problem cell shows it ahead of the name like Official's table.
+    const problemCell = (s: any): string => {
+      const label = s.problem_label ? esc(String(s.problem_label)) + " · " : "";
+      return `<a href="#/problems?code=${encodeURIComponent(String(s.problem ?? ""))}">${label}${esc(s.problem_name ?? s.problem ?? "—")}</a>`;
+    };
     // pass #66 (outdo Official): hover any row's Submitted-at for the ABSOLUTE timestamp
     const dateTip = (s: any): string => {
       const abs = date(s.rawDate ?? s.date);
       return abs !== "—" ? abs : String(s.rawDate ?? s.date ?? "");
     };
-    const rowHtml = (s: any): string => `<tr><td><button type="button" class="tm-sub-id" data-source="${esc(s.id)}"${s.can_view_source ? "" : " disabled"} title="${text(s.can_view_source ? "subs.viewSource" : "subs.noSourcePermission")}" aria-label="${text("subs.viewSource")} #${esc(s.id)}">#${esc(s.id)}</button></td><td><a href="#/account?user=${encodeURIComponent(String(s.user ?? ""))}"${ratingStyle(s.user_rating)} title="${esc(String(s.user_display_name ?? s.user ?? "—"))} (@${esc(String(s.user ?? ""))})">${esc(s.user_display_name ?? s.user ?? "—")}</a></td><td><a href="#/problems?code=${encodeURIComponent(String(s.problem ?? ""))}">${esc(s.problem_name ?? s.problem ?? "—")}</a></td><td title="${esc(dateTip(s))}">${esc(ago(s.date))}</td><td>${esc(langName(s.language))}</td><td><span class="tm-result-pill${s.result === "AC" ? " ok" : !s.is_terminal ? " pending" : " bad"}">${esc(s.result ?? s.status ?? "—")}${!s.is_terminal && s.current_testcase ? ` · #${esc(s.current_testcase)}` : ""}</span></td><td><strong>${esc(s.points ?? "—")}</strong></td><td class="tm-col-eye"><button class="tm-icon-button" data-sub="${esc(s.id)}" aria-expanded="false"${detailEnabled(s) ? "" : " disabled"} title="${detailEnabled(s) ? text("subs.details") : text(s.can_view_detail ? "subs.waitGrading" : "subs.noDetailPermission")}" aria-label="${text("subs.showDetails", { n: String(s.id) })}">${eyeSvg}</button></td></tr>`;
+    const rowHtml = (s: any): string => `<tr><td><button type="button" class="tm-sub-id" data-source="${esc(s.id)}"${s.can_view_source ? "" : " disabled"} title="${text(s.can_view_source ? "subs.viewSource" : "subs.noSourcePermission")}" aria-label="${text("subs.viewSource")} #${esc(s.id)}">#${esc(s.id)}</button></td><td><a href="#/account?user=${encodeURIComponent(String(s.user ?? ""))}"${ratingStyle(s.user_rating)} title="${esc(String(s.user_display_name ?? s.user ?? "—"))} (@${esc(String(s.user ?? ""))})">${esc(s.user_display_name ?? s.user ?? "—")}</a></td><td>${problemCell(s)}</td><td title="${esc(dateTip(s))}">${esc(ago(s.date))}</td><td>${esc(langName(s.language))}</td><td><span class="tm-result-pill${s.result === "AC" ? " ok" : !s.is_terminal ? " pending" : " bad"}">${esc(s.result ?? s.status ?? "—")}${!s.is_terminal && s.current_testcase ? ` · #${esc(s.current_testcase)}` : ""}</span></td><td><strong>${esc(s.points ?? "—")}</strong></td><td class="tm-col-eye"><button class="tm-icon-button" data-sub="${esc(s.id)}" aria-expanded="false"${detailEnabled(s) ? "" : " disabled"} title="${detailEnabled(s) ? text("subs.details") : text(s.can_view_detail ? "subs.waitGrading" : "subs.noDetailPermission")}" aria-label="${text("subs.showDetails", { n: String(s.id) })}">${eyeSvg}</button></td></tr>`;
     // expanded details survive the 10s poll repaint (audit): the detail row element
     // is kept per submission id and re-inserted after its (repainted) summary row
     const openDetails = new Map<string, { row: HTMLTableRowElement; btn: HTMLButtonElement }>();
@@ -1718,7 +1771,9 @@ export class TmathApp {
         // carries "contest:<key>"; global/public keep the /submissions detail shape)
         const detailScopeKey = detailScope.startsWith("contest:") ? detailScope.slice(8) : "";
         const s = detailScopeKey
-          ? await api.submissionContest(auth.accessToken()!, detailScopeKey, Number(b.dataset.sub))
+          ? historyWanted
+            ? await api.contestSubmissionHistoryDetail(auth.accessToken()!, detailScopeKey, Number(b.dataset.sub))
+            : await api.submissionContest(auth.accessToken()!, detailScopeKey, Number(b.dataset.sub))
           : await api.submission(auth.accessToken()!,Number(b.dataset.sub),detailScope || undefined);
         if (!alive() || !row.isConnected) return;
         cell.innerHTML = this.submissionDetailHtml(s);
@@ -1733,8 +1788,9 @@ export class TmathApp {
     });
     };
     // pass #58: contest scope pages CLIENT-SIDE (the contest endpoint takes no page
-    // params) — the table paints the current slice, the pager counts the full set
-    const pageView = (): any[] => isContestScope ? rows.slice((page - 1) * pageSize, page * pageSize) : rows;
+    // params) — the table paints the current slice, the pager counts the full set.
+    // pass #197: the history feed IS server-paged, so it paints the server page as-is.
+    const pageView = (): any[] => isContestScope && !historyWanted ? rows.slice((page - 1) * pageSize, page * pageSize) : rows;
     const paintRows = (): void => {
       const tbody = host.querySelector("tbody");
       if (tbody) tbody.innerHTML = pageView().map(rowHtml).join("");
@@ -1778,7 +1834,7 @@ export class TmathApp {
     const mineField = isContestScope ? "" : `<label class="tm-check tm-filter-check"><input type="checkbox" name="mine" value="1"${mine ? " checked" : ""}>${text("subs.mine")}</label>`;
     // pass #54 (same case as problems): the filter form floats free — the bordered
     // card wraps ONLY the table
-    host.innerHTML = this.pageTitle("subs.eyebrow","subs.title","subs.desc","subs.refresh") + `<form class="tm-filter-form" role="search"><div class="tm-filter-fields"><div class="tm-field"><label for="tm-subs-scope">${text("subs.scopeLabel")}</label><select id="tm-subs-scope" name="scope">${scopeOptions}</select></div>${userField}${problemField}<div class="tm-field"><label for="tm-subs-result">${text("subs.result")}</label><select id="tm-subs-result" name="result"><option value="">${text("subs.allResults")}</option>${SUBS_RESULTS.map(s=>`<option${result === s ? " selected" : ""}>${s}</option>`).join("")}</select></div><div class="tm-field tm-field-narrow"><label for="tm-subs-size">${text("subs.pageSize")}</label><select id="tm-subs-size" name="pageSize">${sizeOptions.map(n=>`<option value="${n}"${n === pageSize ? " selected" : ""}>${n}</option>`).join("")}</select></div>${mineField}</div><div class="tm-filter-actions"><button class="tm-button primary" type="submit">${text("common.search")}</button>${activeFilter ? `<button class="tm-button ghost" type="button" data-action="clear">${text("contests.clearFilter")}</button>` : ""}</div></form><section class="tm-card"><div class="tm-table-wrap"><table class="tm-table tm-subs-table"><thead><tr>${["subs.id","subs.user","subs.problem","subs.date","subs.language","subs.result","subs.score"].map(k=>`<th>${text(k as DictKey)}</th>`).join("")}<th class="tm-col-eye"><span class="sr-only">${text("subs.details")}</span></th></tr></thead><tbody>${pageView().map(rowHtml).join("")}</tbody></table>${rows.length ? "" : empty()}</div></section>`;
+    host.innerHTML = this.pageTitle("subs.eyebrow","subs.title","subs.desc","subs.refresh") + `<form class="tm-filter-form" role="search"><div class="tm-filter-fields"><div class="tm-field"><label for="tm-subs-scope">${text("subs.scopeLabel")}</label><select id="tm-subs-scope" name="scope">${scopeOptions}</select></div>${historyOffered ? `<div class="tm-field"><label for="tm-subs-feed">${text("subs.feedLabel")}</label><select id="tm-subs-feed" name="feed"><option value=""${historyWanted ? "" : " selected"}>${text("subs.feedMine")}</option><option value="history"${historyWanted ? " selected" : ""}>${text("subs.feedHistory")}</option></select></div>` : ""}${userField}${problemField}<div class="tm-field"><label for="tm-subs-result">${text("subs.result")}</label><select id="tm-subs-result" name="result"><option value="">${text("subs.allResults")}</option>${SUBS_RESULTS.map(s=>`<option${result === s ? " selected" : ""}>${s}</option>`).join("")}</select></div><div class="tm-field tm-field-narrow"><label for="tm-subs-size">${text("subs.pageSize")}</label><select id="tm-subs-size" name="pageSize">${sizeOptions.map(n=>`<option value="${n}"${n === pageSize ? " selected" : ""}>${n}</option>`).join("")}</select></div>${mineField}</div><div class="tm-filter-actions"><button class="tm-button primary" type="submit">${text("common.search")}</button>${activeFilter ? `<button class="tm-button ghost" type="button" data-action="clear">${text("contests.clearFilter")}</button>` : ""}</div></form><section class="tm-card"><div class="tm-table-wrap"><table class="tm-table tm-subs-table"><thead><tr>${["subs.id","subs.user","subs.problem","subs.date","subs.language","subs.result","subs.score"].map(k=>`<th>${text(k as DictKey)}</th>`).join("")}<th class="tm-col-eye"><span class="sr-only">${text("subs.details")}</span></th></tr></thead><tbody>${pageView().map(rowHtml).join("")}</tbody></table>${rows.length ? "" : empty()}</div></section>`;
     // pass #162: the Debug Mode payloads (the raw submission rows)
     zipDebug(host, ".tm-subs-table tbody tr", pageView());
     const clearFilter = host.querySelector<HTMLButtonElement>('[data-action="clear"]');
@@ -1791,6 +1847,8 @@ export class TmathApp {
     // subsequent Search submit.
     const scopeSelect = host.querySelector<HTMLSelectElement>("#tm-subs-scope");
     if (scopeSelect) scopeSelect.onchange = () => { this.go("submissions", { scope: scopeSelect.value }); };
+    const feedSelect = host.querySelector<HTMLSelectElement>("#tm-subs-feed");
+    if (feedSelect) feedSelect.onchange = () => { this.go("submissions", { scope: scopeRaw, feed: feedSelect.value, page: "1" }); };
     wireRows();
     // official polls this view — refresh quietly in place (audit: Refresh did nothing)
     const refine = (fresh: any[]): Promise<any[]> =>
@@ -1827,15 +1885,19 @@ export class TmathApp {
       refreshInFlight = true;
       lastRefreshStarted = Date.now();
       try {
-        const fresh = isContestScope
-          ? applyContestFilters(list((await api.contestSubmissions(auth.accessToken()!, contestKey))?.items))
-          : await refine(list(await api.submissions(auth.accessToken()!, { page, page_size: pageSize, scope: serverScope, problem: serverProblem, user: serverUser, result })));
+        // every branch assigns rows exactly ONCE (a single assignment per branch keeps
+        // the view's row storage owned by this scope)
+        if (isContestScope) {
+          if (historyWanted) { historyHasMore = false; rows = applyContestFilters(list((await api.contestSubmissionHistory(auth.accessToken()!, contestKey, { page, page_size: pageSize }))?.items), normHistory); }
+          else rows = applyContestFilters(list((await api.contestSubmissions(auth.accessToken()!, contestKey))?.items));
+        } else {
+          rows = await refine(list(await api.submissions(auth.accessToken()!, { page, page_size: pageSize, scope: serverScope, problem: serverProblem, user: serverUser, result })));
+        }
         if (!alive()) return;
         if (document.hidden) { refreshAgain = true; return; }
-        rows = fresh;
-        if (isContestScope) page = Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize)));
+        if (isContestScope && !historyWanted) page = Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize)));
         paintRows();
-        this.pager(host, page, pageView().length, params, pageSize, isContestScope ? rows.length : undefined);
+        this.pager(host, page, pageView().length, params, pageSize, isContestScope ? (!historyWanted ? rows.length : historyHasMore ? page * pageSize + 1 : undefined) : undefined);
       } catch { /* transient — only another signal or the fallback poll retries */ }
       finally {
         refreshInFlight = false;
@@ -1889,7 +1951,7 @@ export class TmathApp {
       stopPoll();
       for (const h of streams) h.close();
     };
-    this.pager(host,page,pageView().length,params,pageSize,isContestScope ? rows.length : undefined);
+    this.pager(host,page,pageView().length,params,pageSize,isContestScope && !historyWanted ? rows.length : historyWanted && historyHasMore ? page * pageSize + 1 : undefined);
   }
 
   // pass #52 — official x_/b_ detail anatomy (carve @456099, live server case schema
@@ -1983,7 +2045,7 @@ export class TmathApp {
   // "Source Code" title with the #id · language subtitle, line-number gutter, and C++
   // token highlighting for CPP* languages. The old in-detail [Source code] button is
   // gone — the #ID click IS the jump to source.
-  private async submissionSource(host: HTMLElement, params: URLSearchParams, id: number, scope: string, alive: () => boolean): Promise<void> {
+  private async submissionSource(host: HTMLElement, params: URLSearchParams, id: number, scope: string, alive: () => boolean, history = false): Promise<void> {
     host.innerHTML = `<section class="tm-source-page"><div class="tm-source-actions"><button type="button" class="tm-button" data-action="back-subs">${text("subs.backToSubs")}</button></div><div class="tm-page-title tm-source-title"><div><h1>${text("subs.sourceTitle")}</h1><p class="tm-muted" data-source-sub>#${id}</p></div></div><div data-source-body role="status"><p class="tm-muted">${text("subs.loadingSource")}</p></div></section>`;
     host.querySelector<HTMLButtonElement>('[data-action="back-subs"]')!.onclick = () => {
       const next = { ...Object.fromEntries(params) };
@@ -1995,7 +2057,9 @@ export class TmathApp {
       // pass #58: contest-scope source rides the scoped endpoint (detailScope "contest:<key>")
       const contestKey = scope.startsWith("contest:") ? scope.slice(8) : "";
       const data = contestKey
-        ? await api.contestSubmissionSource(auth.accessToken()!, contestKey, id)
+        ? history
+          ? await api.contestSubmissionHistorySource(auth.accessToken()!, contestKey, id)
+          : await api.contestSubmissionSource(auth.accessToken()!, contestKey, id)
         : await raw(`/submissions/${id}/source${scope ? `?scope=${encodeURIComponent(scope)}` : ""}`, { token: auth.accessToken() });
       if (!alive()) return;
       const sourceCode = typeof data?.source === "string" ? data.source : "";
@@ -2016,7 +2080,7 @@ export class TmathApp {
     } catch (e) {
       if (!alive()) return;
       body.innerHTML = errorBox(e) + button("common.retry", "source-retry");
-      host.querySelector<HTMLButtonElement>('[data-action="source-retry"]')!.onclick = () => void this.submissionSource(host, params, id, scope, alive);
+      host.querySelector<HTMLButtonElement>('[data-action="source-retry"]')!.onclick = () => void this.submissionSource(host, params, id, scope, alive, history);
     }
   }
 
@@ -2298,7 +2362,7 @@ export class TmathApp {
     const fetchBoard = async (): Promise<any[]> => {
       // pass #170: the final board is FROZEN — ?ended=true, no long-poll (nothing
       // can change). The live board keeps the #155 long-poll + the #164 hygiene.
-      if (boardMode === "final") return api.leaderboard(auth.accessToken()!, key, false, true);
+      if (boardMode === "final") return api.leaderboard(auth.accessToken()!, key, false, true, true);
       if (!canPoll) return api.leaderboard(auth.accessToken()!, key);
       let timer: number | undefined;
       try {
@@ -2324,7 +2388,11 @@ export class TmathApp {
       ]);
       entries = list(lb); problems = ps;
     } catch (e) {
-      if (e instanceof ApiError && (e.status === 403 || e.status === 404)) denied = true;
+      // pass #197: include_metadata changes the final board's response to
+      // LeaderboardViewSchema. If the server answers with an error for the
+      // metadata variant, retry the documented bare form once before giving up.
+      if (e instanceof ApiError && boardMode === "final") entries = list(await api.leaderboard(auth.accessToken()!, key, false, true));
+      else if (e instanceof ApiError && (e.status === 403 || e.status === 404)) denied = true;
       else throw e;
     }
     if (!alive()) return;

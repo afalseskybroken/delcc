@@ -9,7 +9,7 @@ import { t } from "../i18n";
 import "./statement.css";
 
 export interface StatementSample { input: string; output: string }
-export interface StatementOptions { rawMath?: boolean }
+export interface StatementOptions { rawMath?: boolean; onRunSample?: (sample: StatementSample) => void }
 export interface StatementResult { samples: StatementSample[]; dispose: () => void }
 
 interface Formula { raw: string; tex: string; display: boolean }
@@ -186,6 +186,17 @@ export function renderStatement(host: HTMLElement, rawSource: string, options: S
         label.textContent = t(cellIndex === 0 ? "problem.input" : "problem.output");
         const box = document.createElement("div");
         box.className = "tm-sample-box";
+        // pass #197 (Official 1.1.2 parity): the optional run hook turns each sample into a
+        // one-click local run. The sample data is the same strict v1 parse the CPH import
+        // already trusts; the callback decides what running means.
+        if (cellIndex === 0 && options.onRunSample) {
+          const runBtn = document.createElement("button");
+          runBtn.type = "button";
+          runBtn.className = "tm-sample-run";
+          runBtn.textContent = t("problem.runSample");
+          runBtn.addEventListener("click", () => options.onRunSample!(s));
+          box.append(runBtn);
+        }
         const copy = document.createElement("button");
         copy.type = "button";
         copy.className = "tm-sample-copy";

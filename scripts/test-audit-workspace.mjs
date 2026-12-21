@@ -308,6 +308,7 @@ try {
     const result = await page.evaluate(async () => {
       const pending = [], paints = [], streams = []; let alive = true, closes = 0;
       const env = { alive: () => alive, isContestScope: false, contestKey: '', scopeRaw: 'global', page: 1, pageSize: 20, serverScope: '', serverProblem: '', serverUser: '', result: '',
+        historyWanted: false, historyHasMore: false, normHistory: value => value,
         host: h.host, params: new URLSearchParams(), applyContestFilters: value => value, refine: async value => value,
         api: { submissions() { const d = h.defer(); pending.push(d); return d.promise; } },
         openSubmissionStream: async (_kind, _token, handlers) => { streams.push(handlers); return { close() { closes++; } }; } };
@@ -336,6 +337,7 @@ try {
     const result = await page.evaluate(async () => {
       const origin = h.now, starts = [], paints = [], streams = []; let live = true, current = 0;
       const env = { alive: () => live, isContestScope: false, contestKey: '', scopeRaw: 'public', page: 1, pageSize: 20, serverScope: '', serverProblem: '', serverUser: '', result: '',
+        historyWanted: false, historyHasMore: false, normHistory: value => value,
         host: h.host, params: new URLSearchParams(), applyContestFilters: value => value, refine: async value => value,
         api: { submissions() { starts.push(h.now - origin); return Promise.resolve([{ id: current }]); } },
         openSubmissionStream: async (_kind, _token, handlers) => { streams.push(handlers); return { close() {} }; } };
@@ -370,6 +372,7 @@ try {
     const result = await page.evaluate(async () => {
       const pending = [], streams = []; let live = true;
       const env = { alive: () => live, isContestScope: false, contestKey: '', scopeRaw: 'public', page: 1, pageSize: 20, serverScope: '', serverProblem: '', serverUser: '', result: '',
+        historyWanted: false, historyHasMore: false, normHistory: value => value,
         host: h.host, params: new URLSearchParams(), applyContestFilters: value => value, refine: async value => value,
         api: { submissions() { const held = h.defer(); pending.push(held); return held.promise; } },
         openSubmissionStream: async (_kind, _token, handlers) => { streams.push(handlers); return { close() {} }; } };
