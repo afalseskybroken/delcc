@@ -1460,7 +1460,8 @@ export class TmathApp {
   }
 
   private async submissions(host: HTMLElement, params: URLSearchParams, alive: () => boolean): Promise<void> {
-    let page = Math.max(1, Math.floor(Number(params.get("page"))) || 1);
+    const requestedPage = Number(params.get("page") ?? "1");
+    let page = Number.isSafeInteger(requestedPage) && requestedPage > 0 && requestedPage <= 1_000_000 ? requestedPage : 1;
     let remembered: Partial<SubsFilterPrefs> = {};
     try { remembered = JSON.parse(read(SUBS_FILTERS_KEY,"{}")) ?? {}; } catch { /* defaults */ }
     const value = (key: keyof SubsFilterPrefs, fallback = "") => params.has(key) ? params.get(key)! : typeof remembered[key] === "string" ? remembered[key]! : fallback;
@@ -1506,12 +1507,19 @@ export class TmathApp {
     const scopeRaw = requestedScope === "public_practice" ? "public" : requestedScope;
     const contestKey = scopeRaw.startsWith("contest:") ? scopeRaw.slice(8) : "";
     const isContestScope = !!contestKey;
+    let joinedContestList: ContestListItem[] | null = null;
+    const loadJoinedContestList = async (): Promise<ContestListItem[]> => {
+      if (joinedContestList) return joinedContestList;
+      try { joinedContestList = list(await api.contests(auth.accessToken()!, { page_size: 50 })); }
+      catch { joinedContestList = []; }
+      return joinedContestList;
+    };
     // pass #197 (Official 1.1.2 parity, NEXT-PARITY-112): a contest scope can ride the
     // contest HISTORY feed (paged, every participant's rows) instead of the caller's own
     // participation feed. Only offered when the contest's detail/list payload carries
     // can_view_submission_history; the explicit URL param wins, else the remembered pick.
     const scopeContest = isContestScope
-      ? (this.contest?.key === contestKey ? this.contest : list(await api.contests(auth.accessToken()!, { page_size: 50 })).find(c => c.key === contestKey))
+      ? (this.contest?.key === contestKey ? this.contest : (await loadJoinedContestList()).find(c => c.key === contestKey))
       : null;
     const historyOffered = !!scopeContest && (scopeContest as { can_view_submission_history?: unknown }).can_view_submission_history === true;
     const historyWanted = historyOffered && (params.has("feed") ? params.get("feed") === "history" : remembered.feed === "history");
@@ -1536,7 +1544,7 @@ export class TmathApp {
       : value("problem");
     const user = value("user");
     const result = SUBS_RESULTS.includes(value("result")) ? value("result") : "";
-    const size = value("pageSize","100"), pageSize = [10,20,50,100].includes(Number(size)) ? Number(size) : 100;
+    const size = value("pageSize", historyWanted ? "20" : "100"), pageSize = [10,20,50,100].includes(Number(size)) ? Number(size) : 100;
     const sizeOptions = [10,20,50,100];
     const scalar = (v: unknown) => Array.isArray(v) ? v[0] : v;
     // pass #64 (He: "813 h ago is diabolical"): never fabricate an age from a value we
@@ -1649,13 +1657,18 @@ export class TmathApp {
     // assuming the caller's participation, and keep problem_label for the problem cell.
     const normHistory = (s: any): any => ({
       ...normContest(s),
+      // History schema rows use id/date; participation rows use submission_id/submitted_at.
+      id: s?.id ?? s?.submission_id,
+      date: s?.date ?? s?.submitted_at,
+      rawDate: s?.date ?? s?.submitted_at,
       problem_label: s?.problem_label == null ? null : String(s.problem_label),
       user: String(s?.user ?? ""), user_display_name: String(s?.user_display_name ?? s?.user ?? ""),
       user_rating: typeof s?.user_rating === "number" ? s.user_rating : null,
+      language: s?.language ?? s?.language_key,
       problem_name: String(s?.problem_name ?? ""),
       is_terminal: !!s?.is_terminal,
       can_view_detail: s?.can_view_detail === true,
-      can_view_source: s?.can_view_source !== false,
+      can_view_source: s?.can_view_source === true,
       version: typeof s?.version === "number" ? s.version : 0,
     });
     let contestProblems: { code: string; name: string; display_index?: number }[] = [];
@@ -1733,7 +1746,7 @@ export class TmathApp {
     // submission-problem-link BUTTON that opens the source page (disabled + greyed
     // when can_view_source is false), and the detail toggle is disabled while
     // !(is_terminal && can_view_detail) with the official reasons.
-    const detailEnabled = (s: any): boolean => !!(s.is_terminal && s.can_view_detail);
+    const detailEnabled = (s: any): boolean => !!(s.is_terminal && s.can_view_detail === true);
     // pass #197: history rows carry the participant's problem_label ("A", "1", …) when the
     // server has one; the problem cell shows it ahead of the name like Official's table.
     const problemCell = (s: any): string => {
@@ -1806,12 +1819,9 @@ export class TmathApp {
     // scope select options: Global, Public Problems, the current contest, then past
     // joined ones from the joined-only /contests feed (newest end first); feed failure
     // degrades to the first options only
-    let pastJoined: ContestListItem[] = [];
-    try {
-      pastJoined = list(await api.contests(auth.accessToken()!, { page_size: 50 }))
-        .filter((c: ContestListItem) => c.key !== this.contest?.key)
-        .sort((a: ContestListItem, b: ContestListItem) => Date.parse(String(b.end_time)) - Date.parse(String(a.end_time)));
-    } catch { /* feed unavailable — scope select keeps its standing options */ }
+    const pastJoined = (await loadJoinedContestList())
+      .filter((c: ContestListItem) => c.key !== this.contest?.key)
+      .sort((a: ContestListItem, b: ContestListItem) => Date.parse(String(b.end_time)) - Date.parse(String(a.end_time)));
     if (!alive()) return;
     const scopeOptions = [
       `<option value="global"${scopeRaw === "global" ? " selected" : ""}>${text("subs.scopeGlobal")}</option>`,
@@ -1888,7 +1898,11 @@ export class TmathApp {
         // every branch assigns rows exactly ONCE (a single assignment per branch keeps
         // the view's row storage owned by this scope)
         if (isContestScope) {
-          if (historyWanted) { historyHasMore = false; rows = applyContestFilters(list((await api.contestSubmissionHistory(auth.accessToken()!, contestKey, { page, page_size: pageSize }))?.items), normHistory); }
+          if (historyWanted) {
+            const payload = await api.contestSubmissionHistory(auth.accessToken()!, contestKey, { page, page_size: pageSize });
+            historyHasMore = payload?.has_more === true;
+            rows = applyContestFilters(list(payload?.items), normHistory);
+          }
           else rows = applyContestFilters(list((await api.contestSubmissions(auth.accessToken()!, contestKey))?.items));
         } else {
           rows = await refine(list(await api.submissions(auth.accessToken()!, { page, page_size: pageSize, scope: serverScope, problem: serverProblem, user: serverUser, result })));
@@ -1897,7 +1911,7 @@ export class TmathApp {
         if (document.hidden) { refreshAgain = true; return; }
         if (isContestScope && !historyWanted) page = Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize)));
         paintRows();
-        this.pager(host, page, pageView().length, params, pageSize, isContestScope ? (!historyWanted ? rows.length : historyHasMore ? page * pageSize + 1 : undefined) : undefined);
+        this.pager(host, page, pageView().length, params, pageSize, isContestScope ? (!historyWanted ? rows.length : page * pageSize + (historyHasMore ? 1 : 0)) : undefined);
       } catch { /* transient — only another signal or the fallback poll retries */ }
       finally {
         refreshInFlight = false;
@@ -1911,13 +1925,16 @@ export class TmathApp {
     // public_practice; the participation stream carries one contest's rows — a past
     // contest scope has no participation id, so it stays poll-only)
     const streamKinds: StreamKind[] =
-      isContestScope
+      historyWanted
+        ? [] // the participation stream only covers our own rows, not this all-participant feed
+        : isContestScope
         ? (scopeRaw === `contest:${this.contest?.key}` && this.part ? [{ type: "participation", id: this.part }] : [])
         : (scopeRaw === "global" && this.part ? [{ type: "public" }, { type: "participation", id: this.part }] : [{ type: "public" }]);
     const streams: import("../lib/substream").SubStreamHandle[] = [];
     const streamHealth = streamKinds.map(() => false);
     const syncPolling = (): void => {
       if (!alive()) return;
+      if (historyWanted) { stopPoll(); return; } // the all-participant history feed has no matching own-participation stream
       if (streamHealth.length && streamHealth.every(Boolean)) stopPoll(); else startPoll();
     };
     for (const [streamIndex, kind] of streamKinds.entries()) {
@@ -1951,7 +1968,7 @@ export class TmathApp {
       stopPoll();
       for (const h of streams) h.close();
     };
-    this.pager(host,page,pageView().length,params,pageSize,isContestScope && !historyWanted ? rows.length : historyWanted && historyHasMore ? page * pageSize + 1 : undefined);
+    this.pager(host,page,pageView().length,params,pageSize,isContestScope && !historyWanted ? rows.length : historyWanted ? page * pageSize + (historyHasMore ? 1 : 0) : undefined);
   }
 
   // pass #52 — official x_/b_ detail anatomy (carve @456099, live server case schema
@@ -2064,7 +2081,7 @@ export class TmathApp {
       if (!alive()) return;
       const sourceCode = typeof data?.source === "string" ? data.source : "";
       if (!sourceCode) { body.innerHTML = `<p class="tm-muted">${text("subs.noSourceProvided")}</p>`; return; }
-      const lang = String(data?.language ?? "");
+      const lang = String(data?.language ?? data?.language_key ?? "");
       const sub = host.querySelector<HTMLElement>("[data-source-sub]");
       if (sub) sub.textContent = `#${id}${lang ? ` · ${langName(lang)}` : ""}`;
       // pass #142 (wave-8 W8-12): the viewer is bounded — a multi-hundred-KB source
@@ -2359,10 +2376,19 @@ export class TmathApp {
     // view is alive (a lost race on a closed view must not fire a stray fetch), and
     // the long-poll transport stays uncancellable by IPC — bounded by the shell's
     // own 30 s request cap, disclosed here instead of a new abort command surface.
-    const fetchBoard = async (): Promise<any[]> => {
+    const fetchBoard = async (): Promise<any[] | { rows?: unknown; problems?: unknown; name?: string; canPoll?: boolean }> => {
       // pass #170: the final board is FROZEN — ?ended=true, no long-poll (nothing
       // can change). The live board keeps the #155 long-poll + the #164 hygiene.
-      if (boardMode === "final") return api.leaderboard(auth.accessToken()!, key, false, true, true);
+      if (boardMode === "final") {
+        try { return await api.leaderboard(auth.accessToken()!, key, false, true, true); }
+        catch (e) {
+          // Older documented servers may reject the optional metadata query. Keep
+          // the frozen-board path usable with the documented bare response.
+          if (e instanceof ApiError && (e.status === 400 || e.status === 422))
+            return api.leaderboard(auth.accessToken()!, key, false, true);
+          throw e;
+        }
+      }
       if (!canPoll) return api.leaderboard(auth.accessToken()!, key);
       let timer: number | undefined;
       try {
@@ -2382,17 +2408,28 @@ export class TmathApp {
     const loadingHeads: DictKey[] = ["rankings.contestRank", "rankings.participant", "rankings.totalScore", "subs.time"];
     host.innerHTML = `<div class="tm-page-title tm-contest-head"><div><div class="tm-eyebrow">${text("rankings.eyebrow")}</div><h1>${esc(context.name)}</h1><p class="tm-muted">${text("rankings.desc")}</p></div><button type="button" class="tm-button" disabled>↻ ${text("common.refresh")}</button></div><section class="tm-card tm-lb-card" aria-busy="true"><div class="tm-card-head"><h2>${text("rankings.contestTitle")}</h2></div><span role="status" class="sr-only">${text("rankings.loading")}</span><div class="tm-table-wrap"><table class="tm-table tm-lb-table" aria-hidden="true"><thead><tr>${loadingHeads.map(k => `<th>${text(k)}</th>`).join("")}</tr></thead><tbody>${Array.from({ length: 5 }, () => `<tr>${loadingHeads.map(() => `<td><span class="tm-lb-loading"></span></td>`).join("")}</tr>`).join("")}</tbody></table></div></section>`;
     try {
-      const [lb, ps] = await Promise.all([
+      // Final-board metadata already includes its problem headers. Avoid the
+      // redundant request there; preserve the parallel legacy fetch for live boards.
+      let lb: unknown;
+      let ps: ContestProblem[] = [];
+      if (boardMode === "final") lb = await fetchBoard();
+      else [lb, ps] = await Promise.all([
         fetchBoard(),
         api.contestProblems(auth.accessToken()!, key).catch(() => [] as ContestProblem[]),
       ]);
-      entries = list(lb); problems = ps;
+      // The metadata variant is an object with `rows` and `problems`, while the
+      // live and fallback variants remain bare arrays. Preserve the server's
+      // problem headers when the richer response is available.
+      const metadata = lb && !Array.isArray(lb) && typeof lb === "object" ? lb as { rows?: unknown; problems?: unknown } : null;
+      entries = metadata ? list(metadata.rows) : list(lb);
+      problems = metadata ? list(metadata.problems) as ContestProblem[] : ps;
+      if (boardMode === "final" && !metadata) {
+        try { problems = list(await api.contestProblems(auth.accessToken()!, key)) as ContestProblem[]; }
+        catch { /* older servers can still render a bare board without optional headers */ }
+      }
     } catch (e) {
-      // pass #197: include_metadata changes the final board's response to
-      // LeaderboardViewSchema. If the server answers with an error for the
-      // metadata variant, retry the documented bare form once before giving up.
-      if (e instanceof ApiError && boardMode === "final") entries = list(await api.leaderboard(auth.accessToken()!, key, false, true));
-      else if (e instanceof ApiError && (e.status === 403 || e.status === 404)) denied = true;
+      // Preserve permission and transport failures from either final-board shape.
+      if (e instanceof ApiError && (e.status === 403 || e.status === 404)) denied = true;
       else throw e;
     }
     if (!alive()) return;
@@ -2741,10 +2778,12 @@ export class TmathApp {
         refreshError.replaceChildren();
       }
       try {
-        const lb = await api.leaderboard(auth.accessToken()!, key, false, boardMode === "final");
+        const lb = await api.leaderboard(auth.accessToken()!, key, false, boardMode === "final", boardMode === "final");
         if (!alive()) return;
         if (!permitted()) { this.endedRankingsMessage(host, back!); return; }
-        entries = list(lb);
+        const metadata = lb && !Array.isArray(lb) && typeof lb === "object" ? lb as { rows?: unknown; problems?: unknown } : null;
+      entries = metadata ? list(metadata.rows) : list(lb);
+      if (metadata && Array.isArray(metadata.problems)) problems = list(metadata.problems) as ContestProblem[];
         paint();
       } catch (e) {
         if (alive() && manual) refreshError.innerHTML = errorBox(e);

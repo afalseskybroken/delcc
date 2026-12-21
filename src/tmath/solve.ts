@@ -392,10 +392,14 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     return a.length === e.length ? -1 : n;
   };
   const markedOutput = (stdout: string, expected: string | null | undefined): string => {
-    const diff = expected == null || expected.trim() === "" ? -1 : firstDiffLine(stdout, expected);
-    return stdout.split("\n").map((line, i) => i === diff
-      ? `<span class="tm-diff-line" role="mark">${esc(line)}</span>`
-      : esc(line) + (i < stdout.split("\n").length - 1 ? "\n" : "")).join("");
+    const lines = stdout.split("\n");
+    const diff = expected == null ? -1 : firstDiffLine(stdout, expected);
+    return lines.map((line, i) => {
+      const rendered = i === diff
+        ? `<span class="tm-diff-line" role="mark">${esc(line)}</span>`
+        : esc(line);
+      return rendered + (i < lines.length - 1 ? "\n" : "");
+    }).join("");
   };
   // audit #35: the Output tab is the ONE run console — every mode (Compile, Run,
   // Run current/all TCs) writes stdout/stderr + a single "N ms · Exit code: X" tail

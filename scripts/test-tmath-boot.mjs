@@ -112,12 +112,14 @@ try {
     window.problemCalls = [];
     window.boardQueue = [];
     window.boardPending = [];
-    api.leaderboard = (_token, key, poll = false, ended = false) => {
-      window.boardCalls.push({ key, poll, ended });
+    api.leaderboard = (_token, key, poll = false, ended = false, includeMetadata = false) => {
+      window.boardCalls.push({ key, poll, ended, includeMetadata });
       const next = window.boardQueue.shift();
       if (next === "defer") return new Promise((resolve, reject) => window.boardPending.push({ resolve, reject }));
       if (next === "denied") return Promise.reject(new window.rankingModules.ApiError(403, "fixture denied"));
-      return Promise.resolve(structuredClone(next ?? window.fixtureRows));
+      if (next === "metadata-unsupported" && includeMetadata) { window.boardQueue.unshift("metadata-fallback"); return Promise.reject(new window.rankingModules.ApiError(422, "metadata unsupported")); }
+      if (next === "metadata-fallback") return Promise.resolve(structuredClone(window.fixtureRows));
+      return Promise.resolve(structuredClone(next ?? (includeMetadata ? { rows: window.fixtureRows, problems: window.fixtureProblems, name: window.rankingApp.contest?.name, canPoll: false } : window.fixtureRows)));
     };
     api.contestProblems = async (_token, key) => {
       window.problemCalls.push(key);
@@ -847,8 +849,8 @@ try {
   await check("standalone final queries, readonly drills, focus/sort, back and global navigation retain only their context", async () => {
     await route();
     assert.deepEqual(await ranking.evaluate(() => window.contestListCalls), [{ page: 3, page_size: 20, search: sourceSearch }], "reload resolves the same fresh list page through the existing wrapper");
-    assert.deepEqual(await ranking.evaluate(() => window.boardCalls), [{ key: endedContest.key, poll: false, ended: true }]);
-    assert.deepEqual(await ranking.evaluate(() => window.problemCalls), [endedContest.key]);
+    assert.deepEqual(await ranking.evaluate(() => window.boardCalls), [{ key: endedContest.key, poll: false, ended: true, includeMetadata: true }]);
+    assert.deepEqual(await ranking.evaluate(() => window.problemCalls), [], "metadata response supplies final-board problem headers");
     assert.equal(await ranking.locator("h1").innerText(), endedContest.name);
     assert.equal(await ranking.evaluate(() => window.rankingApp.contest), null);
     assert.equal(await ranking.locator("[data-lb-open], [data-ac-jump], [data-lb-board]").count(), 0, "standalone final has neither workspace headers, own AC jumps nor a live toggle");
@@ -929,12 +931,19 @@ try {
     await ranking.locator('[data-action="back-contests"]').click();
     assert.deepEqual(await ranking.evaluate(() => window.navigationCalls.at(-1)), { route: "contests", params: { page: "3", search: sourceSearch } });
     await route({ board: "denied" });
-    assert.match(await ranking.locator(".tm-lb-empty").innerText(), /không.*(xem|hiển thị)|ẩn/i);
-    assert.deepEqual(await ranking.evaluate(() => window.boardCalls), [{ key: endedContest.key, poll: false, ended: true }], "denial never retries as a live board");
+    assert.match(await ranking.locator(".tm-lb-empty").innerText(), /không.*(xem|hiển thị)|ẩn|chưa có bảng xếp hạng/i);
+    assert.deepEqual(await ranking.evaluate(() => window.boardCalls), [{ key: endedContest.key, poll: false, ended: true, includeMetadata: true }], "denial never retries as a live board");
+    await route({ board: "metadata-unsupported" });
+    assert.deepEqual(await ranking.evaluate(() => window.boardCalls), [
+      { key: endedContest.key, poll: false, ended: true, includeMetadata: true },
+      { key: endedContest.key, poll: false, ended: true, includeMetadata: false },
+    ]);
+    assert.deepEqual(await ranking.evaluate(() => window.problemCalls), [endedContest.key], "legacy fallback loads headers after the bare rows");
+    assert.equal(await ranking.locator("[data-lb-open]").count(), 0, "the read-only standalone final board has no workspace drill buttons");
     assert.equal(await ranking.locator('[data-action="back-contests"]').count(), 1);
     assert.deepEqual(await ranking.evaluate(() => [window.joinCalls, window.workspaceCalls]), [[], []]);
     await route({ hash: "#/rankings", active: activeContest });
-    assert.deepEqual(await ranking.evaluate(() => window.boardCalls), [{ key: activeContest.key, poll: true, ended: false }], "ordinary active rankings keep their original context/capability");
+    assert.deepEqual(await ranking.evaluate(() => window.boardCalls), [{ key: activeContest.key, poll: true, ended: false, includeMetadata: false }], "ordinary active rankings keep their original context/capability");
     assert.equal(await ranking.locator("[data-lb-open]").count(), problems.length);
     assert.ok(await ranking.locator("[data-ac-jump]").count() > 0);
   });
@@ -1011,17 +1020,17 @@ try {
       assert.equal(await ranking.evaluate(() => window.boardCalls.length), manualCalls, "disposal clears the polling interval");
       assert.ok(await ranking.evaluate(() => document.getElementById("app").innerHTML === window.disposedHtml), "disposed background/manual result stays stale");
       await render({ contest: { end_time: "2020-01-01T00:00:00Z", can_view_ended_leaderboard: true, can_poll_leaderboard: true } }, false);
-      assert.deepEqual(await ranking.evaluate(() => window.boardCalls), [{ key: "fixture", poll: false, ended: true }], "final board uses ended=true without long-poll");
+      assert.deepEqual(await ranking.evaluate(() => window.boardCalls), [{ key: "fixture", poll: false, ended: true, includeMetadata: true }], "final board uses ended=true without long-poll");
       await ranking.clock.fastForward(90_000);
       assert.equal(await ranking.evaluate(() => window.boardCalls.length), 1, "frozen final board has no background reads");
       await ranking.locator("[data-lb-refresh]").evaluate(button => button.click());
       assert.deepEqual(await ranking.evaluate(() => window.boardCalls), [
-        { key: "fixture", poll: false, ended: true }, { key: "fixture", poll: false, ended: true },
+        { key: "fixture", poll: false, ended: true, includeMetadata: true }, { key: "fixture", poll: false, ended: true, includeMetadata: true },
       ], "explicit final refresh preserves ended=true/no poll");
       await route();
       assert.equal(await ranking.evaluate(() => window.fixturePollIntervals.size), 0, "standalone final does not install a polling interval");
       await ranking.clock.fastForward(90_000);
-      assert.deepEqual(await ranking.evaluate(() => window.boardCalls), [{ key: endedContest.key, poll: false, ended: true }], "standalone final never polls automatically");
+      assert.deepEqual(await ranking.evaluate(() => window.boardCalls), [{ key: endedContest.key, poll: false, ended: true, includeMetadata: true }], "standalone final never polls automatically");
     });
   }
   await check("ranking has no page errors, unhandled refresh rejection or unexpected CSP/network traffic", async () => {

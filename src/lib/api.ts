@@ -123,6 +123,7 @@ export interface ContestListItem {
   start_time: string; end_time: string; time_limit?: unknown;
   is_rated: boolean; is_private: boolean; tags: string[];
   can_join: boolean; can_view_tasks: boolean; is_in_contest: boolean;
+  can_view_submission_history?: boolean;
   is_spectator?: boolean;
   is_locked?: boolean; rate_ceiling?: number | null;
   // the exam-contest marker (an in-spec display field)
@@ -395,7 +396,7 @@ export const api = {
   // board changes; gated by ContestDetailSchema.can_poll_leaderboard). The caller
   // races it against its own timeout and falls back to the plain fetch — a held
   // poll must never read as an error.
-  leaderboard: (t: string, key: string, poll = false, ended = false, includeMetadata = false): Promise<any[]> => {
+  leaderboard: (t: string, key: string, poll = false, ended = false, includeMetadata = false): Promise<any> => {
     // pass #170 (He's parity order): ?ended=true = the judge's FROZEN final board for
     // an ended contest (the official API added it with ContestDetail/ListItem's
     // can_view_ended_leaderboard; the server 403s accounts without the flag — the
@@ -451,7 +452,9 @@ export const api = {
   // participant's rows, not just the caller's participation.
   contestSubmissionHistory: (t: string, key: string, o: { page?: number; page_size?: number } = {}): Promise<any> => {
     // the spec's paging bounds are hard: a bad value degrades to the documented default
-    const q = new URLSearchParams({ page: String(boundedInt(o.page, 1, 1_000_000)), page_size: String(boundedInt(o.page_size, 20, 100)) });
+    const requestedSize = Number(o.page_size);
+    const pageSize = Number.isSafeInteger(requestedSize) && requestedSize >= 1 && requestedSize <= 100 ? requestedSize : 20;
+    const q = new URLSearchParams({ page: String(boundedInt(o.page, 1, 1_000_000)), page_size: String(pageSize) });
     return raw(`/contests/${encodeURIComponent(key)}/submission-history?${q.toString()}`, { token: t });
   },
   contestSubmissionHistoryDetail: (t: string, key: string, id: number): Promise<any> =>

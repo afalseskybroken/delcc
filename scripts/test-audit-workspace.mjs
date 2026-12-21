@@ -333,6 +333,31 @@ try {
     });
     assert.deepEqual(result, { overlap: 1, followup: 2, hiddenCalls: 2, calls: 4, paints: [[1], [2], [3]], closes: 1, timers: 0, refreshCallable: 'function' });
   });
+  await test('contest history refresh retains has_more and avoids own-row streams or polling', async page => {
+    const result = await page.evaluate(async () => {
+      const calls = [], totals = [], pendingPayloads = [
+        { items: [{ submission_id: 41 }], has_more: true },
+        { items: [{ submission_id: 42 }], has_more: false },
+      ]; let opens = 0, starts = 0, stops = 0, disposed = false;
+      const env = { alive: () => !disposed, isContestScope: true, contestKey: 'fixture', scopeRaw: 'contest:fixture', page: 2, pageSize: 20,
+        serverScope: '', serverProblem: '', serverUser: '', result: '', historyWanted: true, historyHasMore: true,
+        normHistory: value => ({ id: value.submission_id }), applyContestFilters: value => value,
+        host: h.host, params: new URLSearchParams(),
+        api: { contestSubmissionHistory: async (_token, key, paging) => { calls.push([key, paging]); return pendingPayloads.shift(); }, contestSubmissions: () => { throw Error('wrong feed'); } },
+        openSubmissionStream: async () => { opens++; return { close() {} }; },
+      };
+      const scope = h.env(env);
+      const body = h.code.submissionRefresh.replace('return function () {', 'return function () { let rows = []; const paintRows = () => {}; const pageView = () => rows;');
+      const app = { contest: { key: 'different' }, part: 7, pager: (_host, _page, _visible, _params, _size, total) => totals.push(total), disposeView: null };
+      const actions = new Function(...Object.keys(scope), body)(...Object.values(scope)).call(app);
+      await h.flush(); await actions.quietRefresh(); await h.flush();
+      h.now += 1500; await actions.quietRefresh(); await h.flush();
+      disposed = true; app.disposeView?.();
+      return { calls, totals, opens, starts, stops };
+    });
+    assert.deepEqual(result.calls, [['fixture', { page: 2, page_size: 20 }], ['fixture', { page: 2, page_size: 20 }]]);
+    assert.deepEqual(result.totals, [41, 41, 40]); assert.equal(result.opens, 0); assert.equal(result.starts, 0); assert.equal(result.stops, 0);
+  });
   await test('fast sequential stream bursts preserve trailing state and bound request starts', async page => {
     const result = await page.evaluate(async () => {
       const origin = h.now, starts = [], paints = [], streams = []; let live = true, current = 0;
