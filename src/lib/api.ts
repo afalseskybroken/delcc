@@ -366,9 +366,10 @@ async function submitContestRecovering(t: string, key: string, code: string, lan
     return await raw(submitPath, { method: "POST", token: t, idempotencyKey, body: { language_key, source, participation_id } });
   } catch (submitError) {
     // Session cancellation and explicit client errors are not ambiguous. Network
-    // errors and 5xx responses can happen after commit, so ask for the receipt.
+    // errors, request timeout (408), and 5xx responses can happen after commit,
+    // so ask for the receipt before showing an uncertain outcome.
     const ambiguous = !(submitError instanceof SessionChangedError) &&
-      (!(submitError instanceof ApiError) || submitError.status >= 500);
+      (!(submitError instanceof ApiError) || submitError.status === 408 || submitError.status >= 500);
     if (!ambiguous) throw submitError;
     try {
       return await raw(`${submitPath}?participation_id=${encodeURIComponent(String(participation_id))}`, { token: t, submitHeaders: true, idempotencyKey });

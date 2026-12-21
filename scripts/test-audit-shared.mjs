@@ -52,8 +52,8 @@ test('Ambiguous contest submit recovers a 5xx commit with the identical key and 
  assert.equal(calls.length,2);assert.equal(calls[0][0],'POST');assert.equal(calls[1][0],'GET');
  assert.equal(calls[0][2]['Idempotency-Key'],key);assert.equal(calls[1][2]['Idempotency-Key'],key);assert.match(calls[1][1],/participation_id=7/);
 });
-test('Unconfirmed receipt is visible and no second submit is sent; unambiguous 4xx does not query receipt',async()=>{
- for(const statuses of [[502,404],[400]]){const calls=[],key='4c0a22df-965e-4a5b-877b-5b8b4e587823';
+test('Unconfirmed receipt is visible and no second submit is sent; 408 recovers while other 4xx does not query receipt',async()=>{
+ for(const statuses of [[502,404],[408,404],[400]]){const calls=[],key='4c0a22df-965e-4a5b-877b-5b8b4e587823';
   const f=await fixture(['api'],{stubs:{'./device':{deviceId:()=>'device-fixture'},'./server-clock':{observeServerTime(){}},'./transport':{transport:async(...args)=>{calls.push(args);return{status:statuses[calls.length-1],json:{detail:'failure'},text:'failure'}}}}});
   await assert.rejects(f.get('api').api.submitContestRecovering('fixture-token','c','p','PY3','print(1)',7,key),e=>e.name==='SubmissionOutcomeUncertainError'||e.status===400);
   assert.equal(calls.length,statuses.length);assert.equal(calls[0][0],'POST');if(statuses.length===2)assert.equal(calls[1][0],'GET');
