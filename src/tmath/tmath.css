@@ -20,6 +20,7 @@
 }
 
 body[data-persona="tmath"] {
+  background: var(--tm-user-background, var(--tmath-background));
   --bg: var(--tmath-background);
   --panel: var(--tmath-card);
   --panel-2: var(--tmath-muted);

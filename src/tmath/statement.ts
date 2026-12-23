@@ -136,13 +136,21 @@ export function renderStatement(host: HTMLElement, rawSource: string, options: S
     gfm: true, breaks: false, headerIds: false, mangle: false,
   });
   // Same content boundary as the official client: no scripts, event handlers,
-  // embedded frames, styles, URL attributes or remote image loading.
+  // embedded frames or styles. Images are limited to sanitized URL attributes and receive a visible failure fallback.
   host.innerHTML = DOMPurify.sanitize(html, {
-    ALLOWED_TAGS: ["p", "br", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em", "b", "i", "s", "del", "hr", "ul", "ol", "li", "pre", "code", "table", "thead", "tbody", "tr", "td", "th", "blockquote", "sub", "sup", "span", "div"],
-    ALLOWED_ATTR: ["class", "data-tmath-component", "data-tmath-version", "data-sample-index"],
+    ALLOWED_TAGS: ["p", "br", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em", "b", "i", "s", "del", "hr", "ul", "ol", "li", "pre", "code", "table", "thead", "tbody", "tr", "td", "th", "blockquote", "sub", "sup", "span", "div", "img"],
+    ALLOWED_ATTR: ["class", "data-tmath-component", "data-tmath-version", "data-sample-index", "src", "alt", "title", "width", "height"],
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
   });
+  for (const image of host.querySelectorAll<HTMLImageElement>("img")) {
+    image.addEventListener("error", () => {
+      const fallback = document.createElement("span");
+      fallback.className = "tm-image-fallback";
+      fallback.textContent = image.alt || t("problem.imageUnavailable");
+      image.replaceWith(fallback);
+    }, { once: true });
+  }
   for (const element of host.querySelectorAll<HTMLElement>("[class]")) {
     const classes = Array.from(element.classList).filter(name => SAMPLE_CLASSES.has(name));
     if (classes.length) element.className = classes.join(" ");

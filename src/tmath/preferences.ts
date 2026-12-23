@@ -4,6 +4,7 @@ import { setTimeFormat } from "./ui";
 
 export interface Preferences {
   theme: "light" | "dark" | "system";
+  backgroundColor: string;
   locale: Locale;
   timeFormat: "auto" | "12h" | "24h";
   statementFont: string;
@@ -32,6 +33,7 @@ export function loadPreferences(): Preferences {
   const locale = read("delcc-locale", "en-US") as Locale;
   return {
     theme: p.theme === "system" || p.theme === "dark" ? p.theme : read("delcc-scheme") === "dark" && !p.theme ? "dark" : "light",
+    backgroundColor: typeof p.backgroundColor === "string" && /^#[0-9a-f]{6}$/i.test(p.backgroundColor) ? p.backgroundColor : "",
     locale: LOCALES.includes(locale) ? locale : "en-US",
     timeFormat: p.timeFormat === "12h" || p.timeFormat === "24h" ? p.timeFormat : "auto",
     statementFont: typeof p.statementFont === "string" ? p.statementFont : "__system__",
@@ -67,6 +69,7 @@ export function applyPreferences(p: Preferences): void {
   setTimeFormat(p.timeFormat);
   const dark = p.theme === "dark" || (p.theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   applyScheme("tmath", dark ? "dark" : "light");
+  document.documentElement.style.setProperty("--tm-user-background", p.backgroundColor || (dark ? "#0f172a" : "#f5f7fb"));
   setLocale(p.locale);
   document.documentElement.lang = p.locale;
   document.documentElement.style.setProperty("--tm-statement-font", resolveStatementFont(p.statementFont));
