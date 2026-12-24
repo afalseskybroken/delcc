@@ -279,6 +279,7 @@ export interface Dict {
   "problem.table": string;
   "problem.mathLimited": string;
   "problem.statementTruncated": string;
+  "problem.imageUnavailable": string;
   "app.workspace": string;
   "app.navigation": string;
   "app.expandSidebar": string;
@@ -499,6 +500,12 @@ export interface Dict {
   "settings.eyebrow": string;
   "settings.headerDesc": string;
   "settings.appearance": string;
+  "settings.background": string;
+  "settings.backgroundReset": string;
+  "settings.accent": string;
+  "settings.accentReset": string;
+  "settings.animations": string;
+  "settings.animationsHint": string;
   "rankings.sortGlobalProgress": string;  "settings.theme": string;
   "settings.light": string;
   "settings.dark": string;

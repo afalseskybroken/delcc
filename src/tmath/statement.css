@@ -57,4 +57,5 @@ body[data-persona="tmath"] .tm-formula-display { display: block; overflow-x: aut
 body[data-persona="tmath"] .tm-formula .katex { font-size: 1.08em; }
 body[data-persona="tmath"] .tm-statement-notice { padding: 10px 14px; border-left: 3px solid var(--tm-primary, #2563eb); background: var(--tm-soft, #8888880b); color: var(--tm-muted, #667085); font-size: 13px; }
 body[data-persona="tmath"] .tm-statement img { max-width: 100%; height: auto; border-radius: 8px; }
+body[data-persona="tmath"] .tm-statement img.tm-image-pending { display: inline-block; min-width: 120px; min-height: 44px; background: var(--tmath-muted); border-radius: 8px; }
 body[data-persona="tmath"] .tm-image-fallback { display: inline-block; padding: 10px 12px; border: 1px dashed var(--tmath-border); border-radius: 8px; color: var(--tmath-muted-foreground); background: var(--tmath-muted); }
