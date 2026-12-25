@@ -40,7 +40,7 @@ report, và sửa cái sai. Bản gốc tiếng Anh: [SECURITY.md](SECURITY.md).
 | `www.youtube-nocookie.com/embed/<id>` (+ `www.youtube.com/embed/<id>`) | chỉ khi About của một profile nhúng video YouTube (client chính thức render cùng kiểu embed) | iframe sanitizer CHỈ giữ cho hai origin này (kiểm tra scheme+host+path); CSP `frame-src` của app đóng khung đúng hai host đó |
 
 | `oj.tmathcoding.vn/api/v3/contests/<contest_key>/submission-history` và `/{submission_id}` và `/{submission_id}/source` (GET) (pass #197, Official 1.1.2) | chỉ khi bạn chuyển khung Bài nộp ở phạm vi cuộc thi sang nguồn lịch sử, và dữ liệu cuộc thi mang `can_view_submission_history` | đọc có xác thực, có phân trang (`page`, `page_size` 1..100, chặn trước khi gửi) lịch sử bài nộp của cuộc thi cho mọi thí sinh, chi tiết chấm của một bài nộp, và mã nguồn của nó khi máy chủ cho phép. Chính cờ `can_view_detail` / `can_view_source` của máy chủ quyết định giao diện; client không bao giờ yêu cầu dòng mà máy chủ đánh dấu ẩn. Không liên hệ bên thứ ba mới. |
-| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/workspace?participation_id=&problem_code=` (GET) (pass #197) | chỉ trong Contest View | các query param tùy chọn đã được tài liệu hóa trên lượt đọc workspace, chỉ gửi khi client đã có giá trị (lượt tham gia của chính cuộc thi đó, bài đang mở). Cùng host, cùng xác thực; lời gọi trần giữ nguyên khi chưa biết giá trị nào. |
+| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/workspace?participation_id=&problem_code=` (GET) | Màn hình cuộc thi | Khi mở một bài cụ thể và đã biết ID lượt tham gia của cuộc thi hiện tại, ứng dụng gửi cả hai tham số. Khi cập nhật trạng thái định kỳ hoặc thiếu một trong hai giá trị, ứng dụng bỏ cả hai tham số. |
 | `oj.tmathcoding.vn/api/v3/contests/<contest_key>/leaderboard?include_metadata=true` (GET) (pass #197) | chỉ cho bảng xếp hạng chốt của cuộc thi đã kết thúc | xin máy chủ trả biến thể `LeaderboardViewSchema` (name, problems, rows, canPoll) thay cho mảng dòng trần, để tiêu đề bài của bảng chốt đến từ máy chủ. Nếu máy chủ lỗi với biến thể metadata, client thử lại một lần bằng dạng trần đã tài liệu hóa. |
 | `oj.tmathcoding.vn/api/v3/contests/<contest_key>/problems/<problem_code>/submit?participation_id=<id>` (GET) (pass #198) | sau POST nộp bài contest không rõ kết quả, hoặc khi bạn chủ động chọn tra cứu một bài nộp đang chờ đã lưu | đọc biên nhận `SubmitResponseSchema` đã tài liệu hóa bằng cùng `Idempotency-Key` và `X-Device-Id`. Biên nhận xác nhận sẽ ghi nhận và xóa bản ghi chờ cục bộ có giới hạn; biên nhận thiếu, bị từ chối hoặc không đọc được sẽ giữ bản ghi để bạn chủ động xử lý. Mã nguồn, contest và khóa chỉ được giữ trong kho mã hóa theo chủ sở hữu trên bản desktop (localStorage rõ trong môi trường trình duyệt phát triển) cho tới khi ghi nhận. |
 
@@ -170,6 +170,17 @@ vẫn có thể dùng mạng của host; restricted Run token không phải fire
   trong localStorage. Đây là dữ liệu phục hồi nhạy cảm, không phải token, và không ghi log.
 - token + profile đã lưu: blob mã hoá DPAPI tại
   `%APPDATA%\vn.delcc.app\secure\*.bin` (như trên)
+- Với bài dùng tệp, Run tạo thư mục riêng cho từng ca kiểm thử, tách khỏi
+  bản biên dịch đã lưu. Chỉ chấp nhận tên tệp do đề bài khai báo, không
+  nhận đường dẫn. Dữ liệu kiểm thử được ghi vào tệp vào; tệp ra ban đầu
+  trống, được đọc qua handle gốc để chấm (giới hạn 1 MiB). Hãy ghi trực tiếp:
+  Windows chặn việc thay tệp, còn Unix báo lỗi khi chấm nếu tệp bị thay.
+  Giới hạn này áp dụng cho dữ liệu thu về, không phải dung lượng đĩa giữa
+  hai lần kiểm tra. Nếu thiếu tên
+  một bên thì dùng stdin hoặc stdout tương ứng. Trên Windows chỉ thư mục
+  tạm này truyền nhãn LOW cho các tệp. Thư mục được dọn cả khi lỗi hoặc
+  nhấn Dừng; tệp bị khóa hoặc ứng dụng gặp sự cố có thể để lại dữ liệu
+  tạm. Chế độ gỡ lỗi không mô phỏng tệp.
 - build dir CPH: temp dir từng lần chạy (`delcc-cph-*`) và thư mục build cache.
   Dọn theo ownership/thoát bình thường; crash/lỗi OS có thể để lại file, và
   code thực thi có thể ghi nơi khác. Dừng chạy gọi `taskkill.exe` bằng đường dẫn tuyệt đối từ

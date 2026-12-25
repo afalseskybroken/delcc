@@ -42,7 +42,7 @@ file it, and fix whichever is wrong.
 | `www.youtube-nocookie.com/embed/<id>` (+ `www.youtube.com/embed/<id>`) | only when a profile's About markdown embeds a YouTube video (the official client renders the same embeds) | an iframe the sanitizer keeps ONLY for these two origins (scheme+host+path shape-checked); the shipped CSP `frame-src` pins the same two hosts — the page cannot frame anything else |
 
 | `oj.tmathcoding.vn/api/v3/contests/<contest_key>/submission-history` and `/{submission_id}` and `/{submission_id}/source` (GET) (pass #197, Official 1.1.2) | only when you switch the contest-scope Submissions view to the history feed, and the contest payload carries `can_view_submission_history` | authenticated, paged reads (`page`, `page_size` 1..100, bounded before sending) of the contest's submission history for every participant, one submission's judge detail, and its source when the server allows it. The server's own `can_view_detail` / `can_view_source` flags gate the UI; the client never requests a row the server marks hidden. No new third party is contacted. |
-| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/workspace?participation_id=&problem_code=` (GET) (pass #197) | only in Contest View | the documented optional query params on the workspace read, sent only when the client already holds the value (same contest's participation, the problem being opened). Same host, same auth; the bare call is unchanged when neither is known. |
+| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/workspace?participation_id=&problem_code=` (GET) | Contest View | Opening a specific problem sends both parameters together when the current contest's participation ID is known. Background refreshes and reads with either value missing omit both parameters. |
 | `oj.tmathcoding.vn/api/v3/contests/<contest_key>/leaderboard?include_metadata=true` (GET) (pass #197) | only for an ended contest's frozen final board | asks the judge for the `LeaderboardViewSchema` variant (name, problems, rows, canPoll) instead of the bare row array, so the final board's problem headers come from the server. A server error on the metadata variant retries the documented bare form once. |
 | `oj.tmathcoding.vn/api/v3/contests/<contest_key>/problems/<problem_code>/submit?participation_id=<id>` (GET) (pass #198) | after an ambiguous regular contest submission POST, or after you explicitly choose a saved pending submission's receipt lookup | reads the documented `SubmitResponseSchema` receipt using the same `Idempotency-Key` and `X-Device-Id`. A confirmed receipt acknowledges and removes the bounded local pending record; an absent, denied or unreadable receipt leaves it available for an explicit user action. The source, contest identity and key are retained only in the owner-scoped encrypted desktop store (plain localStorage in browser development) until acknowledgement. |
 
@@ -241,6 +241,16 @@ stored session (secure-store blob and localStorage keys).
   it remains sensitive source code and is never logged.
 - tokens + saved profiles: DPAPI-protected blobs at
   `%APPDATA%\vn.delcc.app\secure\*.bin` (see above)
+- For file-based problems, Run creates a fresh working directory per test
+  case, separate from cached builds. Only the problem's declared basenames
+  are accepted. Case text seeds the input; the empty output is held open
+  and read through the original handle for scoring (1 MiB limit). Write
+  in place: replacing the file is blocked on Windows and rejected on Unix.
+  The limit bounds captured data, not disk use between checks. An
+  unspecified side uses stdin or stdout. On Windows, only this disposable
+  directory propagates its LOW label to the fixtures. Cleanup runs on
+  return, including errors and Stop; a crash or locked files may leave
+  temporary data behind. Debug sessions do not simulate problem files.
 - CPH build dirs: per-run temp dirs (`delcc-cph-*`) and a cached build directory.
   Cleanup is attempted on normal ownership/exit paths; crashes or OS cleanup
   failures can leave files, and executing code may write elsewhere.

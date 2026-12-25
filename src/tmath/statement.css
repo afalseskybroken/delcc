@@ -18,36 +18,18 @@ body[data-persona="tmath"] .tm-copy-button:hover { background: var(--tmath-accen
 body[data-persona="tmath"] .tm-copy-button:focus-visible { outline: 2px solid var(--tm-primary, #2563eb); outline-offset: 2px; }
 body[data-persona="tmath"] .tm-samples { margin: 1rem 0; }
 body[data-persona="tmath"] .tm-statement :is(button, [tabindex]):focus-visible { outline: 2px solid var(--tm-primary, #2563eb); outline-offset: 3px; }
-/* pass #128 (He: "Inaccurate I/O block compared to official. Rip from it"): the tabbed
-   panels are replaced by official's stacked presentation — a labeled box per Input/Output
-   with the Copy chip floating inside the top-right corner, every sample visible at once
-   (a slim Sample-N tag separates pairs only when there are several).
-   pass #132 (He: "still a mysterious gap on top due to [Copy] not being able to be in line
-   like Official" — the carve retry): the rules below are now the official CLIENT's exact
-   sample-block recipe, extracted from the v1.0.9 bundle (assets__index-*.js + .css). What
-   the #128 approximation got wrong: the label was a small fixed 13px row; the BORDER and a
-   tinted background lived on a wrapper box while the inner pre carried its own padding,
-   min-height 42px and a 96px right padding for the chip — that stack is the dead space He
-   saw on top of the code. Official instead: label = inherited-size semibold with mb-1
-   (4px); the wrapper is .code-copy-wrapper (position:relative, margin-block-start = the
-   1.25em typeset-flow gap — official shows this exact label→box gap); the border lives ON
-   the pre (.statement-content pre: 1px solid, padding 1rem, font-weight 500, radius .5em,
-   no min-height, no reserved chip space — the chip simply overlays the top-right like the
-   generic .tm-copy-button already does); the chip is .copy-button (absolute 8px/8px,
-   radius .75rem, 12px/600, card background + the subtle shadow). */
+/* Separate the sample actions from the selectable, whitespace-preserving body. */
 body[data-persona="tmath"] .tm-sample-block { margin: 0 0 12px; }
 body[data-persona="tmath"] .tm-sample-block:last-child { margin-bottom: 0; }
 body[data-persona="tmath"] .tm-sample-tag { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.65; margin-bottom: 6px; }
 body[data-persona="tmath"] .tm-sample-cell { margin-bottom: 12px; }
 body[data-persona="tmath"] .tm-sample-cell:last-child { margin-bottom: 0; }
-body[data-persona="tmath"] .tm-sample-label { font-weight: 600; margin-bottom: 4px; }
-body[data-persona="tmath"] .tm-sample-box { position: relative; margin-top: 1.25em; }
-body[data-persona="tmath"] .tm-sample-copy { position: absolute; top: 8px; right: 8px; z-index: 10; padding: 6px 12px; font-size: 12px; font-weight: 600; line-height: 16px; border: 1px solid var(--tm-border, #88888838); border-radius: .75rem; background: var(--tm-panel, var(--tm-bg, #fff)); color: var(--tmath-foreground, inherit); cursor: pointer; box-shadow: 0 1px 3px #0000001a, 0 1px 2px -1px #0000001a; }
-body[data-persona="tmath"] .tm-sample-copy:hover { border-color: var(--tm-primary, #2563eb); }
-/* pass #197: the optional one-click run chip sits left of Copy so the two never overlap */
-body[data-persona="tmath"] .tm-sample-run { position: absolute; top: 8px; right: 84px; z-index: 10; padding: 6px 12px; font-size: 12px; font-weight: 600; line-height: 16px; border: 1px solid var(--tm-border, #88888838); border-radius: .75rem; background: var(--tm-panel, var(--tm-bg, #fff)); color: var(--tmath-foreground, inherit); cursor: pointer; box-shadow: 0 1px 3px #0000001a, 0 1px 2px -1px #0000001a; }
-body[data-persona="tmath"] .tm-sample-run:hover { border-color: var(--tm-primary, #2563eb); }
-body[data-persona="tmath"] .tm-sample-pre { margin: 0; border: 1px solid var(--tm-border, #88888838); border-radius: 8px; padding: 1rem; font-family: var(--tmath-font-mono, monospace); font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
+body[data-persona="tmath"] .tm-sample-box { border: 1px solid var(--tmath-border); border-radius: 8px; overflow: hidden; }
+body[data-persona="tmath"] .tm-sample-header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--tmath-border); background: var(--tmath-muted); }
+body[data-persona="tmath"] .tm-sample-label { margin-right: auto; font-size: 13px; font-weight: 600; }
+body[data-persona="tmath"] :is(.tm-sample-copy, .tm-sample-run) { padding: 5px 10px; font-size: 12px; font-weight: 600; line-height: 16px; border: 1px solid var(--tmath-border); border-radius: 6px; background: var(--tmath-card); color: var(--tmath-foreground); cursor: pointer; }
+body[data-persona="tmath"] :is(.tm-sample-copy, .tm-sample-run):hover { border-color: var(--tmath-primary); }
+body[data-persona="tmath"] .tm-sample-pre { padding: 1rem; font-family: var(--tmath-font-mono, monospace); font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
 body[data-persona="tmath"] .tm-statement-table { overflow: auto; margin: 1em 0; }
 body[data-persona="tmath"] .tm-statement table { border-collapse: collapse; min-width: 50%; }
 body[data-persona="tmath"] .tm-statement :is(th, td) { border: 1px solid var(--tm-border); padding: .75em 1em; text-align: left; vertical-align: top; }
@@ -56,3 +38,6 @@ body[data-persona="tmath"] .tm-statement tbody tr:nth-child(2n) td { background:
 body[data-persona="tmath"] .tm-formula-display { display: block; overflow-x: auto; margin: .8em 0; }
 body[data-persona="tmath"] .tm-formula .katex { font-size: 1.08em; }
 body[data-persona="tmath"] .tm-statement-notice { padding: 10px 14px; border-left: 3px solid var(--tm-primary, #2563eb); background: var(--tm-soft, #8888880b); color: var(--tm-muted, #667085); font-size: 13px; }
+body[data-persona="tmath"] .tm-statement img { max-width: 100%; height: auto; border-radius: 8px; }
+body[data-persona="tmath"] .tm-statement img.tm-image-pending { display: inline-block; min-width: 120px; min-height: 44px; background: var(--tmath-muted); border-radius: 8px; }
+body[data-persona="tmath"] .tm-image-fallback { display: inline-block; padding: 10px 12px; border: 1px dashed var(--tmath-border); border-radius: 8px; color: var(--tmath-muted-foreground); background: var(--tmath-muted); }

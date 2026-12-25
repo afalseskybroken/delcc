@@ -149,12 +149,14 @@ function settingsHarness() {
     if (!elements.has(selector)) elements.set(selector, {
       id: selector.startsWith('#') ? selector.slice(1) : '',
       value: '', checked: false, textContent: '', innerHTML: '', placeholder: '',
-      disabled: false, style: {}, files: null, onclick: null, onchange: null,
+      disabled: false, style: {}, files: null, onclick: null, onchange: null, addEventListener() {},
     });
     return elements.get(selector);
   };
   const byId = id => get(`#${id}`);
   Object.assign(byId('tm-theme'), { value: 'dark' });
+  Object.assign(byId('tm-background'), { value: '#0f172a' });
+  Object.assign(byId('tm-accent'), { value: '#155fe8' });
   Object.assign(byId('tm-locale'), { value: 'en-US' });
   Object.assign(byId('tm-timefmt'), { value: 'auto' });
   Object.assign(byId('tm-scale'), { value: '100' });
@@ -162,8 +164,8 @@ function settingsHarness() {
   Object.assign(byId('tm-editor-font'), { value: '__sysmono__' });
   Object.assign(byId('tm-statement-size'), { value: '16', valueAsNumber: 16 });
   Object.assign(byId('tm-editor-size'), { value: '14', valueAsNumber: 14 });
-  for (const id of ['tm-wrap', 'tm-minimap', 'tm-debug-fields']) byId(id).checked = false;
-  const controls = ['tm-theme', 'tm-locale', 'tm-timefmt', 'tm-scale', 'tm-statement-font', 'tm-editor-font', 'tm-statement-size', 'tm-editor-size', 'tm-wrap', 'tm-minimap', 'tm-debug-fields'].map(byId);
+  for (const id of ['tm-wrap', 'tm-minimap', 'tm-animations', 'tm-debug-fields']) byId(id).checked = false;
+  const controls = ['tm-theme', 'tm-background', 'tm-accent', 'tm-animations', 'tm-locale', 'tm-timefmt', 'tm-scale', 'tm-statement-font', 'tm-editor-font', 'tm-statement-size', 'tm-editor-size', 'tm-wrap', 'tm-minimap', 'tm-debug-fields'].map(byId);
   const host = {
     innerHTML: '',
     querySelector: get,
@@ -175,7 +177,7 @@ function settingsHarness() {
   const overrides = Object.create(null);
   const files = {};
   const prefs = {
-    theme: 'light', locale: 'en-US', timeFormat: 'auto', statementFont: '__system__', statementSize: 16,
+    theme: 'light', backgroundColor: '', accentColor: '', animations: true, locale: 'en-US', timeFormat: 'auto', statementFont: '__system__', statementSize: 16,
     editorFont: '__sysmono__', editorSize: 14, minimap: false, wordWrap: true, uiScale: 100, debugServerFields: false,
   };
   const render = fn('src/tmath/settings.ts', 'renderSettings', {
@@ -193,6 +195,8 @@ function settingsHarness() {
     cphSupported: () => true,
     toolchainOverride: key => overrides[key] ?? '',
     setToolchainOverride: (key, value) => { overrides[key] = value.trim(); },
+    cphSetOverride: async (key, path) => files.apply(key, path),
+    compileOnly: async (...args) => files.check(...args),
     CPH_LANGS: [{ key: 'cpp', label: 'C++' }, { key: 'python', label: 'Python' }, { key: 'rust', label: 'Rust' }],
     detectOnce: () => initial.promise,
     forceRedetect: () => rescan.promise,
@@ -200,6 +204,7 @@ function settingsHarness() {
     logSnapshot: () => [], clearLog() {}, onLog: () => () => {}, formatEntries: () => '',
     applyPreferences() {}, read: () => '', write: () => true, savePreferences: p => saved.push({ ...p }),
     clamp: (v, min, max, fallback) => typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback,
+    isHexColor: value => /^#[0-9a-f]{6}$/i.test(value), defaultBackgroundColor: theme => theme === 'dark' ? '#0f172a' : '#f5f7fb', defaultAccentColor: theme => theme === 'dark' ? '#3979ed' : '#155fe8',
     setWindowTitle: async () => 'applied', setWindowIcon: async file => files.icon(file),
     resetWindowIdentity: async () => files.reset(),
     FOOTER_NOTE_KEY: 'delcc-footer-note', WINDOW_TITLE_KEY: 'delcc-window-title',
@@ -264,6 +269,32 @@ await test('A rescan refreshes summaries, placeholders, and all language status 
   assert.equal(rust.placeholder, 'C:/Rust/rustc.exe');
   assert.equal(h.get('[data-tc-state="rust"]').textContent, 'settings.tcAutoDetected:C:/Rust/rustc.exe');
   h.dispose();
+});
+
+await test('manual paths require Apply; standards checks are explicit, serial and stop on disposal', async () => {
+  const h = settingsHarness(), checked = [], applied = [];
+  h.initial.resolve([{ lang_key: 'cpp', binary: 'auto' }]);
+  h.files.apply = async (...args) => applied.push(args);
+  h.files.check = async (key, code, std) => {
+    checked.push(std);
+    return { compile_ok: std !== 'c++20' };
+  };
+  await settle();
+  const path = h.byId('tm-tc-cpp'), check = h.get('[data-tc-check="cpp"]');
+  path.value = 'manual'; path.oninput();
+  assert.equal(check.disabled, true);
+  assert.deepEqual(applied, []);
+  await h.get('[data-tc-apply="cpp"]').onclick();
+  assert.deepEqual(applied, [['cpp', 'manual']]);
+  assert.equal(h.overrides.cpp, 'manual');
+  assert.equal(check.disabled, false);
+  assert.deepEqual(checked, []);
+  await check.onclick();
+  assert.deepEqual(checked, ['c++03','c++11','c++14','c++17','c++20']);
+  assert.match(h.get('[data-tc-result="cpp"]').textContent, /C\+\+20: settings.tcFail/);
+  const pending = check.onclick();
+  h.dispose(); await pending;
+  assert.equal(checked.length, 6);
 });
 
 console.log(`\n${checks} Settings UI checks passed.`);

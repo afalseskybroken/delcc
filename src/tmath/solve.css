@@ -47,6 +47,13 @@ body[data-persona="tmath"] .tm-io-grid { display: flex; flex-wrap: wrap; align-i
 body[data-persona="tmath"] .tm-io-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 8px; margin: 8px -16px 0; padding: 8px 16px; border-top: 1px solid var(--tmath-border); }
 body[data-persona="tmath"] .tm-io-strip .tm-button { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 4px 10px; }
 body[data-persona="tmath"] .tm-io-strip [data-submit] { margin-left: auto; }
+body[data-persona="tmath"] .tm-io-strip.tm-contest-editor-actions { margin: 0 0 10px; padding: 8px; border: 1px solid var(--tmath-border); border-radius: 10px; background: var(--tmath-card); }
+@media (min-height: 28rem) {
+  body[data-persona="tmath"] .tm-contest-editor-actions { position: sticky; top: 0; z-index: 10; }
+}
+body[data-persona="tmath"] .tm-forbidden { margin: 8px 0; overflow-wrap: anywhere; }
+body[data-persona="tmath"] .tm-forbidden code { white-space: pre-wrap; }
+body[data-persona="tmath"] #app .tm-forbidden p { color: var(--tmath-destructive); margin: 4px 0; }
 body[data-persona="tmath"] .tm-runner .tm-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 body[data-persona="tmath"] .tm-runner .tm-toolbar .tm-button { min-height: 28px; padding: 4px 10px; font-size: 12px; }
 body[data-persona="tmath"] .tm-runner > p { margin: 6px 0; font-size: 12px; }

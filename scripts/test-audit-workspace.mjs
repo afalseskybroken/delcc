@@ -35,6 +35,8 @@ function moduleFactory(file, name) {
   return compile(sf.statements.filter(n => !ts.isImportDeclaration(n)).map(n => n.getText(sf)).join('\n')) + '\nreturn ' + name + ';';
 }
 const code = Object.fromEntries(['syncContestState', 'workspace', 'solve', 'dropProblemsIndex', 'warmProblemsIndex', 'sweepWalk', 'sweepPage', 'rankings', 'fetchAllUsers', 'hydrateRankingsCache'].map(name => [name, method(name)]));
+code.shell = method('shell');
+code.go = method('go');
 code.homework = moduleFactory('src/tmath/homework.ts', 'mountHomework');
 code.community = moduleFactory('src/tmath/community.ts', 'mountCommunity');
 {
@@ -116,14 +118,74 @@ try {
     assert.deepEqual(result, [['current', 'old', 11, 1], ['session', null, null, 0], ['new-contest', 'newer', 22, 0], ['stopped', null, null, 0]]);
   });
 
+  await test('Workspace restores the selected tab after Rankings and the solver submission redirect', async page => {
+    const result = await page.evaluate(async () => {
+      const calls = [], selections = [], routes = [];
+      let solver, participation_id = 7, problems = [{code: 'A'}, {code: 'B'}];
+      const location = { hash: '#/workspace?contest=c1' };
+      const api = { async workspace(_token, key, opening) {
+        calls.push([key, opening ?? null]);
+        return { contest: {key}, participation_id, problems };
+      } };
+      const noop = () => '';
+      const app = {
+        host: h.host, prefs: {}, contest: null, part: null, route: 'workspace', serverClockTicker: 1,
+        wireThemeMenus: noop, bindBanner: noop, paintUpdateDot: noop, paintServerClock: noop,
+        scoreClass: noop, scoreText: noop, probLabel: p => p.code,
+        go: h.make('go', {location}),
+        shell: h.make('shell', {titles: {}, navIcons: {}, releaseDebugPin: noop, brand: noop, phIcon: noop,
+          sanitizeFooterNote: noop, FOOTER_NOTE_KEY: 'footer', manifest: {}, themeMenuHtml: noop, avatarHtml: noop, cachedAvatar: noop}),
+        solve: h.make('solve', { mountSolve: (_host, args) => { solver = args; return noop; } }),
+        workspace: h.make('workspace', {api}),
+      };
+      const render = async () => {
+        app.disposeView?.(); app.disposeView = null;
+        const [route, query] = location.hash.slice(2).split('?');
+        app.route = route; routes.push(route); app.shell();
+        if (route !== 'workspace') return;
+        await app.workspace(h.host.querySelector('#tm-content'), new URLSearchParams(query), () => true);
+        selections.push([solver.code, h.host.querySelector('.tm-contest-tab.active')?.dataset.code, solver.participationId]);
+      };
+      const click = async selector => { h.host.querySelector(selector).click(); await render(); };
+      await render();
+      await click('[data-code="B"]');
+      await click('[data-route="rankings"]');
+      participation_id = 8;
+      await click('[data-route="workspace"]');
+      solver.onSubmissions(); await render();
+      await click('[data-route="workspace"]');
+      await click('[data-action="refresh-problems"]');
+      await click('[data-route="rankings"]');
+      problems = [{code:'A'}];
+      await click('[data-route="workspace"]');
+      const saved = h.storage.get('delcc-contest-last:c1');
+      problems = [{code:'X'}, {code:'Y'}]; participation_id = 9;
+      location.hash = '#/workspace?contest=c2&code=Y'; await render();
+      participation_id = null;
+      h.fire(h.timer(20_000)[0]); await h.flush();
+      return {calls, selections, routes, saved, exit: [location.hash, app.part, app.contest, h.timers.size]};
+    });
+    assert.deepEqual(result.routes, ['workspace','workspace','rankings','workspace','submissions','workspace','workspace','rankings','workspace','workspace']);
+    assert.deepEqual(result.selections, [['A','A',7],['B','B',7],['B','B',8],['B','B',8],['B','B',8],['A','A',8],['Y','Y',9]]);
+    assert.deepEqual(result.calls, [
+      ['c1',null], ['c1',{participation_id:7,problem_code:'B'}], ['c1',null], ['c1',null],
+      ['c1',{participation_id:8,problem_code:'B'}], ['c1',null], ['c2',null], ['c2',null],
+    ]);
+    assert.equal(result.saved, 'A');
+    assert.deepEqual(result.exit, ['#/contests', null, null, 0]);
+  });
+
   await test('contest clock starts on server time and deadline extension cancels pending expiry', async page => {
     const result = await page.evaluate(async () => {
-      const initial = { contest: { key: 'c1', name: 'Contest' }, participation: { id: 7 }, problems: [], server_time: new Date(h.now - 60_000).toISOString(), deadline_at: new Date(h.now - 30_000).toISOString() };
+      const initial = { contest: { key: 'c1', name: 'Contest', is_exam_contest: true }, participation: { id: 7 }, problems: [], server_time: new Date(h.now - 60_000).toISOString(), deadline_at: new Date(h.now - 30_000).toISOString() };
       const pending = [], calls = [];
       const api = { workspace() { calls.push('workspace'); if (calls.length === 1) return Promise.resolve(initial); const d = h.defer(); pending.push(d); return d.promise; }, contestProblems: async () => [] };
       const app = { contest: null, part: null, host: { querySelector: () => h.host }, shell() {}, go: (...args) => h.navigations.push(args), disposeView: null };
       await h.make('workspace', { api }).call(app, h.host, new URLSearchParams('contest=c1'), () => true);
       const initialClock = h.host.querySelector('[data-clock]').textContent;
+      const toggle = h.host.querySelector('[data-exam-toggle]');
+      toggle.click();
+      const collapsed = toggle.getAttribute('aria-expanded') === 'false' && toggle.classList.contains('danger');
       h.now += 30_000; h.fire(h.timer(1000)[0]);
       const expired = Boolean(h.timer(1500));
       const poll = h.timer(20_000)[0]; h.fire(poll); h.fire(poll);
@@ -131,9 +193,10 @@ try {
       pending.shift().resolve({ participation_id: 8, server_time: new Date(h.now).toISOString(), deadline_at: new Date(h.now + 120_000).toISOString() }); await h.flush();
       const renewed = { part: app.part, clock: h.host.querySelector('[data-clock]').textContent, expiry: Boolean(h.timer(1500)) };
       app.disposeView();
-      return { initialClock, expired, during, renewed, timers: h.timers.size, navigations: h.navigations };
+      return { initialClock, collapsed, expired, during, renewed, timers: h.timers.size, navigations: h.navigations };
     });
     assert.equal(result.initialClock, '00:00:30'); assert.equal(result.expired, true);
+    assert.equal(result.collapsed, true);
     assert.equal(result.during, 2, 'slow workspace poll prevents another dispatch');
     assert.deepEqual(result.renewed, { part: 8, clock: '00:02:00', expiry: false });
     assert.equal(result.timers, 0); assert.deepEqual(result.navigations, []);
@@ -333,11 +396,11 @@ try {
     });
     assert.deepEqual(result, { overlap: 1, followup: 2, hiddenCalls: 2, calls: 4, paints: [[1], [2], [3]], closes: 1, timers: 0, refreshCallable: 'function' });
   });
-  await test('contest history refresh retains has_more and avoids own-row streams or polling', async page => {
+  await test('contest history refresh retains has_more and only refreshes pending history, without participation streams', async page => {
     const result = await page.evaluate(async () => {
       const calls = [], totals = [], pendingPayloads = [
-        { items: [{ submission_id: 41 }], has_more: true },
-        { items: [{ submission_id: 42 }], has_more: false },
+        { items: [{ submission_id: 41, is_terminal: false }], has_more: true },
+        { items: [{ submission_id: 42, is_terminal: true }], has_more: false },
       ]; let opens = 0, starts = 0, stops = 0, disposed = false;
       const env = { alive: () => !disposed, isContestScope: true, contestKey: 'fixture', scopeRaw: 'contest:fixture', page: 2, pageSize: 20,
         serverScope: '', serverProblem: '', serverUser: '', result: '', historyWanted: true, historyHasMore: true,
@@ -351,12 +414,16 @@ try {
       const app = { contest: { key: 'different' }, part: 7, pager: (_host, _page, _visible, _params, _size, total) => totals.push(total), disposeView: null };
       const actions = new Function(...Object.keys(scope), body)(...Object.values(scope)).call(app);
       await h.flush(); await actions.quietRefresh(); await h.flush();
-      h.now += 1500; await actions.quietRefresh(); await h.flush();
+      const timer = h.timer(15_000);
+      const participationPoll = !!h.timer(10_000);
+      h.now += 15_000; h.fire(timer[0]); await h.flush();
+      const rescheduled = !!h.timer(15_000);
       disposed = true; app.disposeView?.();
-      return { calls, totals, opens, starts, stops };
+      return { calls, totals, opens, participationPoll, rescheduled };
     });
     assert.deepEqual(result.calls, [['fixture', { page: 2, page_size: 20 }], ['fixture', { page: 2, page_size: 20 }]]);
-    assert.deepEqual(result.totals, [41, 41, 40]); assert.equal(result.opens, 0); assert.equal(result.starts, 0); assert.equal(result.stops, 0);
+    assert.deepEqual(result.totals, [41, 41, 40]); assert.equal(result.opens, 0);
+    assert.equal(result.participationPoll, false); assert.equal(result.rescheduled, false);
   });
   await test('fast sequential stream bursts preserve trailing state and bound request starts', async page => {
     const result = await page.evaluate(async () => {

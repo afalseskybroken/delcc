@@ -4,6 +4,9 @@ import { setTimeFormat } from "./ui";
 
 export interface Preferences {
   theme: "light" | "dark" | "system";
+  backgroundColor: string;
+  accentColor: string;
+  animations: boolean;
   locale: Locale;
   timeFormat: "auto" | "12h" | "24h";
   statementFont: string;
@@ -32,6 +35,9 @@ export function loadPreferences(): Preferences {
   const locale = read("delcc-locale", "en-US") as Locale;
   return {
     theme: p.theme === "system" || p.theme === "dark" ? p.theme : read("delcc-scheme") === "dark" && !p.theme ? "dark" : "light",
+    backgroundColor: typeof p.backgroundColor === "string" && /^#[0-9a-f]{6}$/i.test(p.backgroundColor) ? p.backgroundColor : "",
+    accentColor: typeof p.accentColor === "string" && /^#[0-9a-f]{6}$/i.test(p.accentColor) ? p.accentColor : "",
+    animations: p.animations !== false,
     locale: LOCALES.includes(locale) ? locale : "en-US",
     timeFormat: p.timeFormat === "12h" || p.timeFormat === "24h" ? p.timeFormat : "auto",
     statementFont: typeof p.statementFont === "string" ? p.statementFont : "__system__",
@@ -44,6 +50,42 @@ export function loadPreferences(): Preferences {
   };
 }
 export const clamp = (v: unknown, min: number, max: number, fallback: number) => typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+export const isHexColor = (value: string): boolean => /^#[0-9a-f]{6}$/i.test(value);
+export const defaultBackgroundColor = (theme: Preferences["theme"]): string =>
+  theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches) ? "#0f172a" : "#f5f7fb";
+export const defaultAccentColor = (theme: Preferences["theme"]): string =>
+  theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches) ? "#3979ed" : "#155fe8";
+
+function primaryForeground(hex: string): string {
+  const red = Number.parseInt(hex.slice(1, 3), 16);
+  const green = Number.parseInt(hex.slice(3, 5), 16);
+  const blue = Number.parseInt(hex.slice(5, 7), 16);
+  return (red * 299 + green * 587 + blue * 114) / 1000 >= 150 ? "#0f172a" : "#ffffff";
+}
+
+function applyCustomColors(p: Preferences): void {
+  const root = document.documentElement.style;
+  if (isHexColor(p.backgroundColor)) root.setProperty("--tm-user-background", p.backgroundColor);
+  else root.removeProperty("--tm-user-background");
+
+  const accentVars = [
+    "--tmath-primary", "--tmath-blue", "--tmath-ring", "--tmath-primary-foreground",
+    "--tmath-accent", "--tmath-accent-foreground", "--tmath-selected-background", "--tmath-selected-border",
+  ];
+  if (!isHexColor(p.accentColor)) {
+    accentVars.forEach(name => root.removeProperty(name));
+    return;
+  }
+  const accent = p.accentColor;
+  root.setProperty("--tmath-primary", accent);
+  root.setProperty("--tmath-blue", accent);
+  root.setProperty("--tmath-ring", accent);
+  root.setProperty("--tmath-primary-foreground", primaryForeground(accent));
+  root.setProperty("--tmath-accent", `color-mix(in srgb, ${accent} 14%, var(--tmath-card))`);
+  root.setProperty("--tmath-accent-foreground", accent);
+  root.setProperty("--tmath-selected-background", `color-mix(in srgb, ${accent} 10%, var(--tmath-card))`);
+  root.setProperty("--tmath-selected-border", `color-mix(in srgb, ${accent} 42%, var(--tmath-border))`);
+}
 // pass #161 (He): the Debug Mode gate — read fresh at every render site (the
 // settings toggle takes effect without a reload)
 export function debugFieldsOn(): boolean {
@@ -67,6 +109,8 @@ export function applyPreferences(p: Preferences): void {
   setTimeFormat(p.timeFormat);
   const dark = p.theme === "dark" || (p.theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   applyScheme("tmath", dark ? "dark" : "light");
+  applyCustomColors(p);
+  document.documentElement.toggleAttribute("data-reduce-motion", !p.animations);
   setLocale(p.locale);
   document.documentElement.lang = p.locale;
   document.documentElement.style.setProperty("--tm-statement-font", resolveStatementFont(p.statementFont));

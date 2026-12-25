@@ -6,6 +6,7 @@ import "katex/dist/katex.min.css";
 // @ts-expect-error Monaco's bundled marked module has no declaration file.
 import { parse } from "monaco-editor/esm/vs/base/common/marked/marked.js";
 import { t } from "../i18n";
+import { fetchAsset } from "../lib/transport";
 import "./statement.css";
 
 export interface StatementSample { input: string; output: string }
@@ -22,11 +23,26 @@ const MATH_COUNT_LIMIT = 500;
 const STATEMENT_PARSE_CAP = 1_000_000;
 const MATH_EXPRESSION_LIMIT = 8_000;
 const MATH_LOOKAHEAD_LIMIT = 32_000;
+const STATEMENT_IMAGE_CAP = 8;
+const STATEMENT_ASSET_BASE = "https://oj.tmathcoding.vn";
 const SAMPLE_CLASSES = new Set([
   "tmath-samples", "tmath-sample", "tmath-sample-input", "tmath-sample-output",
 ]);
 const activeRenders = new WeakMap<HTMLElement, () => void>();
 let sequence = 0;
+
+function resolveStatementImage(source: string): string | null {
+  const value = source.trim();
+  if (!value) return null;
+  if (/^data:image\//i.test(value)) return value;
+  try {
+    const url = new URL(value, STATEMENT_ASSET_BASE);
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
 
 function escapedAt(source: string, offset: number): boolean {
   let backslashes = 0;
@@ -136,13 +152,17 @@ export function renderStatement(host: HTMLElement, rawSource: string, options: S
     gfm: true, breaks: false, headerIds: false, mangle: false,
   });
   // Same content boundary as the official client: no scripts, event handlers,
-  // embedded frames, styles, URL attributes or remote image loading.
-  host.innerHTML = DOMPurify.sanitize(html, {
-    ALLOWED_TAGS: ["p", "br", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em", "b", "i", "s", "del", "hr", "ul", "ol", "li", "pre", "code", "table", "thead", "tbody", "tr", "td", "th", "blockquote", "sub", "sup", "span", "div"],
-    ALLOWED_ATTR: ["class", "data-tmath-component", "data-tmath-version", "data-sample-index"],
+  // embedded frames or styles. Images are fetched through the shell's capped
+  // asset bridge before a source is placed back into the WebView.
+  const sanitizedHtml = DOMPurify.sanitize(html, {
+    ALLOWED_TAGS: ["p", "br", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em", "b", "i", "s", "del", "hr", "ul", "ol", "li", "pre", "code", "table", "thead", "tbody", "tr", "td", "th", "blockquote", "sub", "sup", "span", "div", "img"],
+    ALLOWED_ATTR: ["class", "data-tmath-component", "data-tmath-version", "data-sample-index", "src", "alt", "title", "width", "height"],
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
   });
+  // Keep remote sources out of the live DOM. Chromium evaluates an image URL as
+  // soon as innerHTML is assigned, before the async shell fetch can replace it.
+  host.innerHTML = sanitizedHtml.replace(/(<img\b[^>]*?)\s+src\s*=/gi, "$1 data-image-src=");
   for (const element of host.querySelectorAll<HTMLElement>("[class]")) {
     const classes = Array.from(element.classList).filter(name => SAMPLE_CLASSES.has(name));
     if (classes.length) element.className = classes.join(" ");
@@ -158,17 +178,82 @@ export function renderStatement(host: HTMLElement, rawSource: string, options: S
     cleanups.push(() => element.removeEventListener(event, listener));
   };
 
+  const imageFallback = (image: HTMLImageElement, alt: string): void => {
+    if (disposed || !image.isConnected) return;
+    const fallback = document.createElement("span");
+    fallback.className = "tm-image-fallback";
+    fallback.setAttribute("role", "status");
+    fallback.textContent = alt || t("problem.imageUnavailable");
+    image.replaceWith(fallback);
+  };
+  const pendingImage = (): HTMLSpanElement => {
+    const pending = document.createElement("span");
+    pending.className = "tm-image-pending";
+    pending.setAttribute("aria-hidden", "true");
+    return pending;
+  };
+  const images = [...host.querySelectorAll<HTMLImageElement>("img")];
+  for (const [index, image] of images.entries()) {
+    const original = image.getAttribute("data-image-src") ?? "";
+    image.removeAttribute("data-image-src");
+    const alt = image.alt;
+    const source = index < STATEMENT_IMAGE_CAP ? resolveStatementImage(original) : null;
+    if (!source) {
+      imageFallback(image, alt);
+      continue;
+    }
+    if (source.startsWith("data:image/")) {
+      const onError = () => imageFallback(image, alt);
+      image.addEventListener("error", onError, { once: true });
+      cleanups.push(() => image.removeEventListener("error", onError));
+      image.src = source;
+      continue;
+    }
+    const pending = pendingImage();
+    image.replaceWith(pending);
+    if (!(window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
+      pending.className = "tm-image-fallback";
+      pending.removeAttribute("aria-hidden");
+      pending.setAttribute("role", "status");
+      pending.textContent = alt || t("problem.imageUnavailable");
+      continue;
+    }
+    void fetchAsset(source).then(dataUrl => {
+      if (disposed || !pending.isConnected) return;
+      if (!dataUrl) {
+        pending.className = "tm-image-fallback";
+        pending.removeAttribute("aria-hidden");
+        pending.setAttribute("role", "status");
+        pending.textContent = alt || t("problem.imageUnavailable");
+        return;
+      }
+      const loaded = document.createElement("img");
+      loaded.alt = alt;
+      for (const attr of ["title", "width", "height"]) {
+        const value = image.getAttribute(attr);
+        if (value) loaded.setAttribute(attr, value);
+      }
+      const onError = () => imageFallback(loaded, alt);
+      loaded.addEventListener("error", onError, { once: true });
+      cleanups.push(() => loaded.removeEventListener("error", onError));
+      loaded.src = dataUrl;
+      pending.replaceWith(loaded);
+    }).catch(() => {
+      if (!disposed && pending.isConnected) {
+        pending.className = "tm-image-fallback";
+        pending.removeAttribute("aria-hidden");
+        pending.setAttribute("role", "status");
+        pending.textContent = alt || t("problem.imageUnavailable");
+      }
+    });
+  }
+
   for (const component of host.querySelectorAll<HTMLElement>('[data-tmath-component="samples"]')) {
     const parsed = readSamples(component);
     if (!parsed) continue;
     samples.push(...parsed);
     component.classList.add("tm-samples");
-    // pass #127 (He: "Inaccurate I/O block compared to official. Rip from it"): the
-    // tabbed panels are GONE — official's own presentation is stacked labeled blocks
-    // with a floating Copy chip inside each box, every sample visible at once (a
-    // contestant should never have to click to see the second case). The boxes are
-    // DIVs (not pre) so the generic code-copy wrapper below cannot double-wrap them;
-    // the Copy chip mirrors the statement's own copy-button feedback keys.
+    // Keep sample controls in their own header so they never cover the input.
     component.replaceChildren(...parsed.map((s, i) => {
       const block = document.createElement("div");
       block.className = "tm-sample-block";
@@ -186,6 +271,9 @@ export function renderStatement(host: HTMLElement, rawSource: string, options: S
         label.textContent = t(cellIndex === 0 ? "problem.input" : "problem.output");
         const box = document.createElement("div");
         box.className = "tm-sample-box";
+        const header = document.createElement("div");
+        header.className = "tm-sample-header";
+        header.append(label);
         // pass #197 (Official 1.1.2 parity): the optional run hook turns each sample into a
         // one-click local run. The sample data is the same strict v1 parse the CPH import
         // already trusts; the callback decides what running means.
@@ -194,8 +282,8 @@ export function renderStatement(host: HTMLElement, rawSource: string, options: S
           runBtn.type = "button";
           runBtn.className = "tm-sample-run";
           runBtn.textContent = t("problem.runSample");
-          runBtn.addEventListener("click", () => options.onRunSample!(s));
-          box.append(runBtn);
+          on(runBtn, "click", () => options.onRunSample!(s));
+          header.append(runBtn);
         }
         const copy = document.createElement("button");
         copy.type = "button";
@@ -223,8 +311,9 @@ export function renderStatement(host: HTMLElement, rawSource: string, options: S
         const body = document.createElement("div");
         body.className = "tm-sample-pre";
         body.textContent = content;
-        box.append(copy, body);
-        cell.append(label, box);
+        header.append(copy);
+        box.append(header, body);
+        cell.append(box);
         block.append(cell);
       }
       return block;

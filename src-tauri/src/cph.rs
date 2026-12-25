@@ -283,7 +283,7 @@ const LOG_CAP: usize = 64 * 1024;
 // Execution data and display data have different bounds. Verdicts use complete
 // output up to this limit; exceeding it is an explicit RE, never a clipped WA.
 const OUTPUT_CAP: usize = 1024 * 1024; // per stream, for compilers as well as programs
-const OUTPUT_LIMIT_MESSAGE: &str = "output limit exceeded (1048576 bytes per stream)";
+const OUTPUT_LIMIT_MESSAGE: &str = "output limit exceeded (1048576 bytes per stream or output file)";
 // pass #163 (wave-12 W12-16): source and expected-output bounds, enforced Rust-side in
 // every lane (run/compile/debug). The frontend clamps are UI politeness, not a boundary
 // — the same doctrine as the #158 C8 run caps. A draft is KBs; 1 MiB is generous headroom
@@ -592,6 +592,10 @@ fn sanitize_std(std: &Option<String>) -> Option<String> {
 }
 
 fn new_tmp_dir(job_id: u64) -> Result<PathBuf, String> {
+    make_tmp_dir(job_id, false)
+}
+
+fn make_tmp_dir(job_id: u64, _case_files: bool) -> Result<PathBuf, String> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -599,7 +603,6 @@ fn new_tmp_dir(job_id: u64) -> Result<PathBuf, String> {
     let tmp: PathBuf = std::env::temp_dir().join(format!("delcc-cph-{stamp}-{job_id}"));
     // pass #158 (wave-c C7): unix shared /tmp gets an EXCLUSIVE, owner-only create —
     // the old create_dir_all followed a symlink race and left a world-readable dir.
-    // Windows %TEMP% is per-user; create_dir_all stays there.
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -613,7 +616,11 @@ fn new_tmp_dir(job_id: u64) -> Result<PathBuf, String> {
     // SetNamedSecurityInfoW route needs SeSecurityPrivilege and fails (1008) for a
     // normal process. FAIL-CLOSED: an existing dir is refused, never reused.
     #[cfg(not(unix))]
-    crate::restrict::create_dir_low(&tmp).map_err(|e| format!("tmp dir: {e}"))?;
+    if _case_files {
+        crate::restrict::create_case_dir_low(&tmp)
+    } else {
+        crate::restrict::create_dir_low(&tmp)
+    }.map_err(|e| format!("tmp dir: {e}"))?;
     Ok(tmp)
 }
 
@@ -1639,12 +1646,20 @@ pub struct CphCase {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CphFileIo {
+    input: Option<String>,
+    output: Option<String>,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CphRunRequest {
     lang_key: String,
     binary: String, // from the matching cph_detect() Toolchain.binary — no re-probing here
     source: String,
     cases: Vec<CphCase>,
+    file_io: Option<CphFileIo>,
     time_limit_ms: u64,
     #[serde(default)]
     memory_limit_mb: Option<u64>, // panel-wide default (lane asked for 256 as the fallback)
@@ -1724,14 +1739,14 @@ fn clip(bytes: &[u8]) -> String {
 
 // A regular file provides finite stdin without a blocking writer thread. A child
 // that exits while a descendant keeps stdin open can no longer wedge a join.
-struct InputSpool(PathBuf);
-impl Drop for InputSpool {
+struct TempDir(PathBuf);
+impl Drop for TempDir {
     fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
 }
 
-fn spool_input(input: &str, job_id: u64) -> std::io::Result<(InputSpool, fs::File)> {
+fn spool_input(input: &str, job_id: u64) -> std::io::Result<(TempDir, fs::File)> {
     let dir = new_tmp_dir(job_id).map_err(std::io::Error::other)?;
-    let spool = InputSpool(dir);
+    let spool = TempDir(dir);
     let mut file = fs::OpenOptions::new().read(true).write(true).create_new(true).open(spool.0.join("stdin"))?;
     file.write_all(input.as_bytes())?;
     file.seek(SeekFrom::Start(0))?;
@@ -1851,7 +1866,7 @@ fn quote_windows_arg(arg: &std::ffi::OsStr) -> String {
     q
 }
 
-fn capture(mut cmd: Command, input: Option<&str>, limit: Duration, _memory_limit_mb: Option<u64>, job: &ActiveJob, sandbox: bool) -> Captured {
+fn capture(mut cmd: Command, input: Option<&str>, limit: Duration, _memory_limit_mb: Option<u64>, job: &ActiveJob, sandbox: bool, output: Option<&fs::File>) -> Captured {
     let mut result = Captured {
         stdout: Vec::new(), stderr: Vec::new(), status: None, elapsed_ms: 0,
         timed_out: false, cancelled: false, output_limited: false, capture_err: None,
@@ -1923,7 +1938,13 @@ fn capture(mut cmd: Command, input: Option<&str>, limit: Duration, _memory_limit
             }
             let mut launcher = crate::cph::new_cmd(exe.to_string_lossy().as_ref());
             launcher.current_dir(&dir); // pass #182: the launcher must carry the session cwd
+            #[cfg(not(test))]
             launcher.arg("__cph-restricted-child").arg("--").arg(&line);
+            // libtest owns main() in unit tests. Dispatch through an isolated
+            // helper to exercise the same LOW launcher without building the app.
+            #[cfg(test)]
+            launcher.args(["--ignored", "--exact", "cph::tests::file_io_launcher", "--nocapture"])
+                .env("DELCC_TEST_CHILD_LINE", &line);
             match &stdin_file {
                 Some(f) => match f.try_clone() {
                     Ok(clone) => { launcher.stdin(Stdio::from(clone)); }
@@ -1985,7 +2006,8 @@ fn capture(mut cmd: Command, input: Option<&str>, limit: Duration, _memory_limit
             }
         }
         result.cancelled = job.cancel.load(Ordering::SeqCst);
-        result.output_limited = limited.load(Ordering::SeqCst);
+        result.output_limited = limited.load(Ordering::SeqCst)
+            || output.is_some_and(|file| file.metadata().is_ok_and(|m| m.len() > OUTPUT_CAP as u64));
         // Completion includes both pipe readers. A reaped parent is not proof that
         // inherited handles closed, so deadline and Stop remain live during drain.
         if result.status.is_some() && out_reader.is_finished() && err_reader.is_finished()
@@ -2048,8 +2070,8 @@ struct RunOutcome {
     sandboxed: bool,
 }
 
-fn run_one(cmd: Command, input: &str, limit_ms: u64, memory_limit_mb: Option<u64>, job: &ActiveJob) -> RunOutcome {
-    let c = capture(cmd, Some(input), Duration::from_millis(limit_ms), memory_limit_mb, job, true);
+fn run_one(cmd: Command, input: &str, limit_ms: u64, memory_limit_mb: Option<u64>, job: &ActiveJob, output: Option<&fs::File>) -> RunOutcome {
+    let c = capture(cmd, Some(input), Duration::from_millis(limit_ms), memory_limit_mb, job, true, output);
     if let Some(e) = c.spawn_err {
         return RunOutcome { stdout: Vec::new(), stderr: format!("spawn: {e}"), time_ms: 0, timed_out: false, cancelled: false, output_limited: false, capture_failed: true, exit_code: None, peak_bytes: None, sandboxed: false };
     }
@@ -2067,6 +2089,102 @@ fn run_one(cmd: Command, input: &str, limit_ms: u64, memory_limit_mb: Option<u64
         sandboxed: c.sandboxed,
         exit_code: c.status.and_then(|s| s.code()),
         peak_bytes: c.peak_bytes,
+    }
+}
+
+impl CphFileIo {
+    fn validate(&self) -> Result<(), String> {
+        if self.input.is_none() && self.output.is_none() {
+            return Err("CPH: file I/O requires an input or output filename".into());
+        }
+        for name in self.input.iter().chain(&self.output) {
+            // One portable component. Reject Win32 device aliases even with
+            // extensions, alternate streams and trailing dot/space aliases.
+            let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+            let numbered_device = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"))
+                .is_some_and(|n| matches!(n, "0"|"1"|"2"|"3"|"4"|"5"|"6"|"7"|"8"|"9"|"¹"|"²"|"³"));
+            if name.is_empty() || name.len() > 128 || name.trim() != name || name.ends_with('.')
+                || name.contains("..") || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+                || name.chars().any(|c| c.is_control() || is_format_char(c))
+                || matches!(stem.as_str(), "CON"|"PRN"|"AUX"|"NUL"|"CONIN$"|"CONOUT$") || numbered_device
+            {
+                return Err("CPH: invalid input or output filename; use a plain filename up to 128 bytes".into());
+            }
+        }
+        if let (Some(input), Some(output)) = (&self.input, &self.output) {
+            if input.to_lowercase() == output.to_lowercase() {
+                return Err("CPH: input and output must have distinct filenames".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+// The build directory is cached across runs. Fixtures never live there.
+// Keep the original output handle: never reopen a child-controlled path.
+struct CaseFiles {
+    output: Option<fs::File>,
+    #[cfg(unix)]
+    output_path: Option<PathBuf>,
+    dir: TempDir,
+}
+
+impl CaseFiles {
+    fn create(io: &CphFileIo, input: &str, job_id: u64) -> Result<Self, String> {
+        let dir = TempDir(make_tmp_dir(job_id, true)?);
+        if let Some(name) = &io.input {
+            fs::File::create_new(dir.0.join(name))
+                .and_then(|mut f| f.write_all(input.as_bytes()))
+                .map_err(|e| format!("CPH: create input file: {e}"))?;
+        }
+        let output = io.output.as_ref().map(|name| {
+            let mut opts = fs::OpenOptions::new();
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+                opts.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+            }
+            opts.read(true).write(true).create_new(true).open(dir.0.join(name))
+        }).transpose().map_err(|e| format!("CPH: create output file: {e}"))?;
+        Ok(Self {
+            output,
+            #[cfg(unix)]
+            output_path: io.output.as_ref().map(|name| dir.0.join(name)),
+            dir,
+        })
+    }
+
+    fn collect(&mut self, out: &mut RunOutcome) {
+        let Some(file) = self.output.as_mut() else { return };
+        out.stdout.clear();
+        // Windows denies delete sharing above. Unix allows unlinking an open
+        // file: do not award AC for bytes in an abandoned inode, and never
+        // open a replacement (including a symlink or pipe) for reading.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let current = self.output_path.as_ref().and_then(|p| fs::symlink_metadata(p).ok());
+            if !matches!((current, file.metadata()), (Some(a), Ok(b))
+                if a.is_file() && a.dev() == b.dev() && a.ino() == b.ino())
+            {
+                out.capture_failed = true;
+                out.stderr.push_str("\nCPH: declared output file is missing or was replaced");
+                return;
+            }
+        }
+        match file.take(OUTPUT_CAP as u64 + 1).read_to_end(&mut out.stdout) {
+            Ok(n) if n > OUTPUT_CAP => {
+                out.stdout.truncate(OUTPUT_CAP);
+                if !out.output_limited { out.stderr.push_str(&format!("\n{OUTPUT_LIMIT_MESSAGE}")); }
+                out.output_limited = true;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                out.capture_failed = true;
+                out.stderr.push_str(&format!("\nCPH: read output file: {e}"));
+            }
+        }
     }
 }
 
@@ -2098,7 +2216,7 @@ fn artifact_path(lang_key: &str, tmp: &Path) -> PathBuf {
     }
 }
 
-fn run_command(lang_key: &str, binary: &str, tmp: &Path) -> Result<Command, String> {
+fn run_command(lang_key: &str, binary: &str, tmp: &Path, cwd: &Path) -> Result<Command, String> {
     let pinned = pinned_binary(binary)?; // pass #163 (W12-04): execute the PATH-pinned path, never an exe-dir neighbor
     let binary = pinned.as_str();
     match lang_key {
@@ -2107,7 +2225,7 @@ fn run_command(lang_key: &str, binary: &str, tmp: &Path) -> Result<Command, Stri
             // child inherited delcc's launch directory and CreateProcessW got
             // ERROR_ACCESS_DENIED from a LOW token.
             let mut c = new_cmd(exe_path(tmp).to_string_lossy().as_ref());
-            c.current_dir(tmp);
+            c.current_dir(cwd);
             Ok(c)
         }
         "java" => {
@@ -2121,12 +2239,12 @@ fn run_command(lang_key: &str, binary: &str, tmp: &Path) -> Result<Command, Stri
                 Some(j) => new_cmd(j.to_string_lossy().as_ref()),
                 None => new_cmd(&pinned_binary("java")?), // pass #163 (W12-04): PATH-pin the bare fallback too
             };
-            c.current_dir(tmp).arg("-cp").arg(tmp).arg("Main");
+            c.current_dir(cwd).arg("-cp").arg(tmp).arg("Main");
             Ok(c)
         }
         "python" | "javascript" => {
             let mut c = new_cmd(binary);
-            c.current_dir(tmp).arg(tmp.join(source_name(lang_key).unwrap_or("main")));
+            c.current_dir(cwd).arg(tmp.join(source_name(lang_key).unwrap_or("main")));
             Ok(c)
         }
         other => Err(format!("CPH: unsupported language '{other}'")),
@@ -2141,7 +2259,7 @@ struct Prep {
 }
 
 fn compile_step(cmd: Command, who: &str, both_streams: bool, must_exist: Option<&Path>, job: &ActiveJob) -> Result<Prep, String> {
-    let c = capture(cmd, None, COMPILE_LIMIT, None, job, false);
+    let c = capture(cmd, None, COMPILE_LIMIT, None, job, false, None);
     if let Some(e) = c.spawn_err {
         return Err(format!("{who} spawn: {e}"));
     }
@@ -2318,6 +2436,7 @@ fn run_blocking(inner: Arc<Inner>, req: CphRunRequest) -> Result<CphRunResponse,
             if mb > 8192 { return Err("CPH: memory_limit_mb is capped at 8192".into()); }
         }
     }
+    if let Some(io) = &req.file_io { io.validate()?; }
     if let Some(mb) = req.memory_limit_mb {
         if mb > 8192 { return Err("CPH: memory_limit_mb is capped at 8192".into()); }
     }
@@ -2359,10 +2478,16 @@ fn run_blocking(inner: Arc<Inner>, req: CphRunRequest) -> Result<CphRunResponse,
     let mut sandboxed = true;
     for case in &req.cases {
         if job.cancel.load(Ordering::SeqCst) { cancelled = true; break; }
-        let cmd = run_command(&req.lang_key, &req.binary, &tmp)?;
+        let files = req.file_io.as_ref()
+            .map(|io| CaseFiles::create(io, &case.input, job.id)).transpose()?;
+        let cwd = files.as_ref().map_or(tmp.as_path(), |f| f.dir.0.as_path());
+        let cmd = run_command(&req.lang_key, &req.binary, &tmp, cwd)?;
         let case_limit_ms = case.time_limit_ms.unwrap_or(limit_ms).clamp(100, 10_000); // lane 2
         let case_mem_mb = case.memory_limit_mb.unwrap_or(default_mem_mb);
-        let out = run_one(cmd, &case.input, case_limit_ms, Some(case_mem_mb), job);
+        let stdin = if req.file_io.as_ref().is_some_and(|io| io.input.is_some()) { "" } else { &case.input };
+        let output = files.as_ref().and_then(|f| f.output.as_ref());
+        let mut out = run_one(cmd, stdin, case_limit_ms, Some(case_mem_mb), job, output);
+        if let Some(mut files) = files { files.collect(&mut out); }
         if !out.sandboxed { sandboxed = false; }
         let verdict = if out.cancelled {
             "CANCELLED"
@@ -2930,10 +3055,176 @@ legitimate += 1
         let compiler = dir.join(if cfg!(windows) { "javac.exe" } else { "javac" });
         let runtime = dir.join(if cfg!(windows) { "java.exe" } else { "java" });
         fs::write(&runtime, []).unwrap();
-        let cmd = run_command("java", compiler.to_str().unwrap(), &dir);
+        let cmd = run_command("java", compiler.to_str().unwrap(), &dir, &dir);
         fs::remove_file(&runtime).unwrap();
         fs::remove_dir(&dir).unwrap();
         assert_eq!(cmd.unwrap().get_program(), runtime.as_os_str());
+    }
+
+    #[test]
+    fn file_io_rejects_unsafe_names_before_compiling() {
+        for name in ["", ".", "..", "a/b", r"..\a", "C:x", "x:stream", "a\nb", "foo.", "foo ",
+                     "CON.txt", "aux", "LPT2", "com¹.log", "NUL .txt", "foo*", &"a".repeat(129)] {
+            let req = serde_json::from_value(serde_json::json!({
+                "langKey":"python", "source":"", "binary":"unknown", "timeLimitMs":500,
+                "cases":[], "fileIo":{"input":"JSON02.INP", "output":name}
+            })).unwrap();
+            let err = run_blocking(Arc::new(Inner::default()), req).err().unwrap();
+            assert!(err.contains("filename"), "{name:?}: {err}");
+        }
+        let io = |input: Option<&str>, output: Option<&str>| CphFileIo {
+            input: input.map(String::from), output: output.map(String::from),
+        };
+        assert!(io(None, None).validate().is_err());
+        assert!(io(Some("a"), Some("A")).validate().is_err());
+        assert!(io(Some("a.in"), None).validate().is_ok());
+        assert!(io(None, Some("a.out")).validate().is_ok());
+    }
+
+    #[test]
+    fn file_io_is_fresh_and_discarded_after_each_case() {
+        let io = CphFileIo { input: Some("JSON02.INP".into()), output: Some("JSON02.OUT".into()) };
+        let job = JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+        for input in ["{\"scores\":[8,4,9]}\n", ""] {
+            let files = CaseFiles::create(&io, input, job).unwrap();
+            let path = files.dir.0.clone();
+            assert_eq!(fs::read_to_string(path.join("JSON02.INP")).unwrap(), input);
+            assert_eq!(fs::read(path.join("JSON02.OUT")).unwrap(), b"");
+            fs::write(path.join("JSON02.OUT"), "old answer").unwrap();
+            drop(files);
+            assert!(!path.exists());
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn file_io_does_not_score_a_deleted_or_replaced_answer() {
+        let io = CphFileIo { input: None, output: Some("answer".into()) };
+        for replace in [false, true] {
+            let mut files = CaseFiles::create(&io, "", JOB_SEQ.fetch_add(1, Ordering::Relaxed)).unwrap();
+            let path = files.dir.0.join("answer");
+            fs::write(&path, "old").unwrap();
+            fs::remove_file(&path).unwrap();
+            if replace { fs::write(&path, "new").unwrap(); }
+            let mut out = RunOutcome {
+                stdout: b"stdout".to_vec(), stderr: String::new(), time_ms: 1,
+                timed_out: false, cancelled: false, output_limited: false, capture_failed: false,
+                exit_code: Some(0), peak_bytes: None, sandboxed: false,
+            };
+            files.collect(&mut out);
+            assert!(out.capture_failed && out.stdout.is_empty());
+        }
+    }
+
+    #[test]
+    fn file_io_enforces_the_output_cap_on_the_original_handle() {
+        let io = CphFileIo { input: None, output: Some("result.txt".into()) };
+        for extra in [0, 1] {
+            let mut files = CaseFiles::create(&io, "", JOB_SEQ.fetch_add(1, Ordering::Relaxed)).unwrap();
+            fs::File::options().write(true).open(files.dir.0.join("result.txt")).unwrap()
+                .set_len(OUTPUT_CAP as u64 + extra).unwrap();
+            let mut out = RunOutcome {
+                stdout: b"not the answer".to_vec(), stderr: String::new(), time_ms: 1,
+                timed_out: false, cancelled: false, output_limited: false, capture_failed: false,
+                exit_code: Some(0), peak_bytes: None, sandboxed: false,
+            };
+            files.collect(&mut out);
+            assert_eq!(out.stdout.len(), OUTPUT_CAP);
+            assert_eq!(out.output_limited, extra != 0);
+            assert!(!out.capture_failed);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "restricted child of the file I/O smoke test"]
+    fn file_io_launcher() {
+        let line = std::env::var("DELCC_TEST_CHILD_LINE").unwrap();
+        std::process::exit(crate::restrict::restricted_child_main(&line));
+    }
+
+    #[test]
+    #[ignore = "set DELCC_TEST_PYTHON and DELCC_TEST_CPP to absolute toolchain paths"]
+    fn file_io_python_and_cpp_smoke() {
+        for (lang, tool, source) in [
+            ("python", "DELCC_TEST_PYTHON", r#"import json, os, sys
+assert not os.path.exists("previous")
+open("previous", "w").close()
+with open("JSON02.INP", encoding="utf-8") as f:
+    nums = json.load(f)["scores"]
+if not nums:
+    raise RuntimeError("empty scores")
+print("stdout is not the answer")
+with open("JSON02.OUT", "a") as f:
+    print(sum(nums), file=f)
+"#),
+            ("cpp", "DELCC_TEST_CPP", r#"#include <fstream>
+#include <iostream>
+int main() {
+    if (std::ifstream("previous")) return 2;
+    std::ofstream("previous") << "marker";
+    int x, y;
+    if (!(std::ifstream("JSON02.INP") >> x >> y)) return 1;
+    std::cout << "stdout is not the answer";
+    std::ofstream("JSON02.OUT", std::ios::app) << x + y << "\n";
+}"#),
+        ] {
+            let binary = std::env::var(tool).unwrap();
+            assert!(Path::new(&binary).is_absolute());
+            let state = CphState::default();
+            lock(&state.0.allowed).overrides.insert(lang.into(), binary.clone());
+            let inputs = if lang == "python" {
+                [r#"{"scores":[8,4]}"#, r#"{"scores":[]}"#, r#"{"scores":[9,3]}"#]
+            } else { ["8 4", "", "9 3"] };
+            for _ in 0..2 {
+                let req = serde_json::from_value(serde_json::json!({
+                    "langKey":lang, "source":source, "binary":binary, "timeLimitMs":5000,
+                    "fileIo":{"input":"JSON02.INP", "output":"JSON02.OUT"},
+                    "cases":[{"id":"a","input":inputs[0],"expected":"12"},
+                             {"id":"b","input":inputs[1],"expected":"0"},
+                             {"id":"c","input":inputs[2],"expected":"13"}]
+                })).unwrap();
+                let response = run_blocking(state.0.clone(), req).unwrap();
+                assert!(response.compile_ok, "{lang}: {}", response.compile_log);
+                assert_eq!(response.sandboxed, cfg!(windows));
+                assert_eq!(response.results.len(), 3);
+                for (row, verdict) in response.results.iter().zip(["AC", "RE", "WA"]) {
+                    assert_eq!(row.verdict, verdict, "{lang}: {}: {} {}", row.id, row.stdout, row.stderr);
+                    if verdict != "RE" { assert_eq!(row.stdout.trim(), "12"); }
+                    else if lang == "python" { assert!(row.stderr.contains("empty scores")); }
+                }
+            }
+            if lang == "python" {
+                // Omitted input keeps stdin. An empty answer must not fall
+                // back to stdout, even if it would otherwise pass.
+                let req = serde_json::from_value(serde_json::json!({
+                    "langKey":lang, "binary":binary, "timeLimitMs":5000,
+                    "source": r#"import time
+value = input()
+print("answer")
+with open("answer.out", "w") as f:
+    if value == "write": f.write("answer")
+    if value == "large": f.write("a" * 1048577)
+    if value == "slow": time.sleep(5)
+"#,
+                    "fileIo":{"output":"answer.out"},
+                    "cases":[{"id":"write","input":"write","expected":"answer"},
+                             {"id":"empty","input":"empty","expected":"answer"},
+                             {"id":"large","input":"large","expected":"answer"},
+                             {"id":"slow","input":"slow","expected":"answer","timeLimitMs":500},
+                             {"id":"retry","input":"write","expected":"answer"}]
+                })).unwrap();
+                let response = run_blocking(state.0.clone(), req).unwrap();
+                assert!(response.compile_ok, "{}", response.compile_log);
+                assert_eq!(response.results.len(), 5);
+                for (row, verdict) in response.results.iter().zip(["AC", "WA", "RE", "TLE", "AC"]) {
+                    assert_eq!(row.verdict, verdict, "{}: {}", row.id, row.stderr);
+                }
+                assert!(response.results[1].stdout.is_empty());
+                assert!(response.results[2].stderr.contains(OUTPUT_LIMIT_MESSAGE));
+            }
+            state.cleanup();
+        }
     }
 
     #[test]
@@ -2950,7 +3241,7 @@ legitimate += 1
         let binary = std::env::current_exe().unwrap().to_string_lossy().into_owned();
         lock(&state.0.allowed).overrides.insert("python".into(), binary.clone());
         let result = run_blocking(state.0.clone(), CphRunRequest {
-            lang_key: "python".into(), binary, source: "pass".into(), cases: vec![],
+            lang_key: "python".into(), binary, source: "pass".into(), cases: vec![], file_io: None,
             time_limit_ms: 1000, memory_limit_mb: None, std: None,
         });
         state.cleanup();
@@ -2972,7 +3263,7 @@ legitimate += 1
         let dir=std::env::temp_dir().join(format!("delcc-missing-cwd-{}",guard.job.id));
         let _=fs::remove_dir_all(&dir);
         let mut command=new_cmd("cmd"); command.current_dir(&dir);
-        let captured=capture(command,None,Duration::from_millis(100),Some(256),&guard.job,true);
+        let captured=capture(command,None,Duration::from_millis(100),Some(256),&guard.job,true,None);
         assert!(captured.spawn_err.unwrap().contains("session directory is missing"));
         assert!(captured.status.is_none()); assert_eq!(guard.job.pid.load(Ordering::SeqCst),0);
     }
@@ -3145,7 +3436,7 @@ legitimate += 1
             lang_key: "cpp".into(),
             binary: "cmd.exe".into(),
             source: "int main(){}".into(),
-            cases: vec![],
+            cases: vec![], file_io: None,
             time_limit_ms: 1000,
             memory_limit_mb: None,
             std: None,

@@ -147,6 +147,17 @@ jobs:
           $env:DELCC_TEST_PYTHON = (& python -c "import sys; print(sys.executable)")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked production_pdb_ -- --ignored --test-threads=1
+      - name: File I/O under the restricted Windows launcher
+        timeout-minutes: 3
+        working-directory: src-tauri
+        shell: pwsh
+        env:
+          DELCC_LAYOUT: tmath
+        run: |
+          $env:DELCC_TEST_PYTHON = (& python -c "import sys; print(sys.executable)")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:DELCC_TEST_CPP = (Get-Command g++.exe -ErrorAction Stop).Source
+          cargo test --locked file_io_python_and_cpp_smoke -- --ignored --test-threads=1
       - name: clippy (blocking — setup-rust-toolchain pins RUSTFLAGS=-D warnings)
         run: cargo clippy --locked -- -D warnings
         working-directory: src-tauri
@@ -233,6 +244,15 @@ jobs:
         run: |
           export DELCC_TEST_PYTHON="$(python -c 'import sys; print(sys.executable)')"
           cargo test --locked production_pdb_ -- --ignored --test-threads=1
+      - name: File I/O with Python and C++ on Linux
+        timeout-minutes: 3
+        working-directory: src-tauri
+        env:
+          DELCC_LAYOUT: tmath
+        run: |
+          export DELCC_TEST_PYTHON="$(command -v python)"
+          export DELCC_TEST_CPP="$(command -v g++)"
+          cargo test --locked file_io_python_and_cpp_smoke -- --ignored --test-threads=1
       - name: Clippy all targets on Linux
         run: cargo clippy --locked --all-targets -- -D warnings
         working-directory: src-tauri

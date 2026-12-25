@@ -1,11 +1,11 @@
 import { t, LOCALES } from "../i18n";
 import { clientVersion } from "../lib/api";
-import { systemFonts, openExternal } from "../lib/transport";
-import { cphSupported, toolchainOverride, setToolchainOverride, CPH_LANGS, detectOnce, forceRedetect, type CphToolchain } from "../lib/cph";
+import { cphSetOverride, systemFonts, openExternal } from "../lib/transport";
+import { compileOnly, cphSupported, toolchainOverride, setToolchainOverride, CPH_LANGS, detectOnce, forceRedetect, type CphToolchain } from "../lib/cph";
 import { LANG_DISPLAY } from "../lib/langmap";
 import { logSnapshot, clearLog, onLog, formatEntries } from "../lib/applog";
 import { esc, text, button, errorBox, empty, copyText, sanitizeFooterNote } from "./ui";
-import { clamp, read, write, savePreferences, type Preferences, WINDOW_TITLE_KEY, FOOTER_NOTE_KEY, setWindowTitle, setWindowIcon, resetWindowIdentity } from "./preferences";
+import { clamp, read, write, savePreferences, isHexColor, defaultBackgroundColor, defaultAccentColor, type Preferences, WINDOW_TITLE_KEY, FOOTER_NOTE_KEY, setWindowTitle, setWindowIcon, resetWindowIdentity } from "./preferences";
 import manifest from "../../package.json";
 
 const REPO_URL = "https://github.com/afalseskybroken/delcc";
@@ -43,11 +43,12 @@ export function renderSettings(host: HTMLElement, prefs: Preferences, onChange: 
     list.some(([k]) => k === saved) || !saved ? list : [...list, [saved, saved]];
   const select = (id: string, values: [string, string][], selected: string) => `<select id="${id}" name="${id}">${values.map(([value, label]) => `<option value="${esc(value)}"${selected === value ? " selected" : ""}>${esc(label)}</option>`).join("")}</select>`;
   host.innerHTML = `<div class="tm-settings-wrap"><div class="tm-page-title"><div><div class="tm-eyebrow">${esc(t("settings.eyebrow" as "settings.title"))}</div><h1>${text("settings.title" as "contests.title")}</h1><p class="tm-muted">${esc(t("settings.headerDesc" as "settings.title"))}</p></div></div><div class="tm-settings-grid">
-    <section class="tm-card tm-settings-section"><h2>${text("settings.appearance")}</h2><div class="tm-field"><label for="tm-theme">${text("settings.theme")}</label>${select("tm-theme", ["light","dark","system"].map(v => [v, t(`settings.${v}` as "settings.light")]), prefs.theme)}</div><div class="tm-field"><label for="tm-locale">${text("settings.language")}</label>${select("tm-locale", LOCALES.map(v => [v, {"en-US":"English","vi-VN":"Tiếng Việt","zh-CN":"简体中文"}[v]]), prefs.locale)}</div><div class="tm-field"><label for="tm-timefmt">${text("settings.timeFormat")}</label>${select("tm-timefmt", [["auto", t("settings.timeAuto")], ["12h", t("settings.time12h")], ["24h", t("settings.time24h")]], prefs.timeFormat)}</div><div class="tm-field"><label for="tm-scale">${text("settings.uiScale")}</label>${select("tm-scale", [80,90,100,110,125,140].map(v => [String(v), `${v}%`]), String(prefs.uiScale))}</div><div class="tm-field"><label for="tm-default-lang">${text("settings.defaultLang")}</label>${select("tm-default-lang", [["", text("settings.defaultLangNone")], ...Object.entries(LANG_DISPLAY).map(([k, v]) => [k, v] as [string, string])], read("delcc-tmath-default-lang"))}<small class="tm-muted">${text("settings.defaultLangHint")}</small></div></section>
+    <section class="tm-card tm-settings-section"><h2>${text("settings.appearance")}</h2><div class="tm-field"><label for="tm-theme">${text("settings.theme")}</label>${select("tm-theme", ["light","dark","system"].map(v => [v, t(`settings.${v}` as "settings.light")]), prefs.theme)}</div><div class="tm-field"><label for="tm-background">${text("settings.background")}</label><div class="tm-color-row"><input id="tm-background" type="color" value="${prefs.backgroundColor || defaultBackgroundColor(prefs.theme)}"><button type="button" class="tm-button" id="tm-background-reset">${text("settings.backgroundReset")}</button></div></div><div class="tm-field"><label for="tm-accent">${text("settings.accent")}</label><div class="tm-color-row"><input id="tm-accent" type="color" value="${prefs.accentColor || defaultAccentColor(prefs.theme)}"><button type="button" class="tm-button" id="tm-accent-reset">${text("settings.accentReset")}</button></div></div><label class="tm-check"><input id="tm-animations" type="checkbox"${prefs.animations ? " checked" : ""}>${text("settings.animations")}</label><small class="tm-muted">${text("settings.animationsHint")}</small><div class="tm-field"><label for="tm-locale">${text("settings.language")}</label>${select("tm-locale", LOCALES.map(v => [v, {"en-US":"English","vi-VN":"Tiếng Việt","zh-CN":"简体中文"}[v]]), prefs.locale)}</div><div class="tm-field"><label for="tm-timefmt">${text("settings.timeFormat")}</label>${select("tm-timefmt", [["auto", t("settings.timeAuto")], ["12h", t("settings.time12h")], ["24h", t("settings.time24h")]], prefs.timeFormat)}</div><div class="tm-field"><label for="tm-scale">${text("settings.uiScale")}</label>${select("tm-scale", [80,90,100,110,125,140].map(v => [String(v), `${v}%`]), String(prefs.uiScale))}</div><div class="tm-field"><label for="tm-default-lang">${text("settings.defaultLang")}</label>${select("tm-default-lang", [["", text("settings.defaultLangNone")], ...Object.entries(LANG_DISPLAY).map(([k, v]) => [k, v] as [string, string])], read("delcc-tmath-default-lang"))}<small class="tm-muted">${text("settings.defaultLangHint")}</small></div></section>
     <section class="tm-card tm-settings-section"><h2>${text("settings.typography")}</h2><div class="tm-field"><label for="tm-statement-font">${text("settings.statementFont")}</label>${select("tm-statement-font", withSaved(STATEMENT_FONTS, prefs.statementFont), prefs.statementFont)}<small class="tm-muted" data-font-row></small></div><div class="tm-field"><label for="tm-editor-font">${text("settings.editorFont")}</label>${select("tm-editor-font", withSaved(EDITOR_FONTS, prefs.editorFont), prefs.editorFont)}</div><div class="tm-field-row"><div class="tm-field"><label for="tm-statement-size">${text("settings.statementSize")}</label><input id="tm-statement-size" type="number" min="12" max="28" value="${prefs.statementSize}"></div><div class="tm-field"><label for="tm-editor-size">${text("settings.editorSize")}</label><input id="tm-editor-size" type="number" min="10" max="28" value="${prefs.editorSize}"></div></div><label class="tm-check"><input id="tm-wrap" type="checkbox"${prefs.wordWrap ? " checked" : ""}>${text("settings.wordWrap")}</label><label class="tm-check"><input id="tm-minimap" type="checkbox"${prefs.minimap ? " checked" : ""}>${text("settings.minimap")}</label><div class="tm-preview"><small>${text("settings.preview")}</small><p class="tm-statement">a + b = c · ∑ i² · 0123456789</p><pre style="font-family:var(--tm-editor-font);font-size:${prefs.editorSize}px">int main() { return 0; }</pre></div></section>
-    <section class="tm-card tm-settings-section"><h2>${text("settings.tools")}</h2>${button("settings.detectTools", "tools")}<div id="tm-tools"></div><p class="tm-muted">${text("settings.tcOverride")}</p>${CPH_LANGS.filter(l => cphSupported(l.key)).map(l => `<div class="tm-field"><label for="tm-tc-${l.key}">${l.label}</label><input id="tm-tc-${l.key}" spellcheck="false" placeholder="${text("settings.tcAuto")}"><small class="tm-muted" data-tc-state="${l.key}"></small></div>`).join("")}</section>
+    <section class="tm-card tm-settings-section"><h2>${text("settings.tools")}</h2>${button("settings.detectTools", "tools")}<div id="tm-tools"></div><p class="tm-muted">${text("settings.tcOverride")}</p>${CPH_LANGS.filter(l => cphSupported(l.key)).map(l => `<div class="tm-field"><label for="tm-tc-${l.key}">${l.label}</label><input id="tm-tc-${l.key}" spellcheck="false" placeholder="${text("settings.tcAuto")}">${["cpp","python"].includes(l.key) ? `<div class="tm-toolbar"><button type="button" class="tm-button" data-tc-apply="${l.key}" disabled>${text("settings.tcApply")}</button><button type="button" class="tm-button" data-tc-check="${l.key}" disabled>${text("cph.check")}</button></div><output data-tc-result="${l.key}"></output>` : ""}<small class="tm-muted" data-tc-state="${l.key}"></small></div>`).join("")}</section>
+    <details class="tm-settings-extra"><summary>${text("settings.advanced")} · delcc</summary>
     <section class="tm-card tm-settings-section"><h2>${text("settings.identity")}</h2><p class="tm-muted">${text("settings.identityHint")}</p><div class="tm-field"><label for="tm-win-title">${text("settings.winTitle")}</label><input id="tm-win-title" spellcheck="false" maxlength="120" placeholder="${text("settings.winTitlePlaceholder")}" value="${esc(read(WINDOW_TITLE_KEY))}"><small class="tm-muted">${text("settings.winTitleHint")}</small></div><div class="tm-field"><label for="tm-win-icon">${text("settings.winIcon")}</label><input id="tm-win-icon" type="file" accept="image/png,image/x-icon,image/vnd.microsoft.icon,image/jpeg,image/webp"><small class="tm-muted">${text("settings.winIconHint")}</small><div data-icon-state class="tm-muted" role="status" aria-live="polite"></div></div><div class="tm-field"><label for="tm-footer-note">${text("settings.footerNote")}</label><input id="tm-footer-note" spellcheck="false" maxlength="240" placeholder="${text("app.independent")}" value="${esc(read(FOOTER_NOTE_KEY))}"><small class="tm-muted">${text("settings.footerNoteHint")}</small></div>${button("settings.identityReset", "identity-reset")}</section><section class="tm-card tm-settings-section"><h2>${text("settings.advanced")}</h2><label class="tm-check"><input id="tm-debug-fields" type="checkbox"${prefs.debugServerFields ? " checked" : ""}>${text("settings.debugFields")}</label><small class="tm-muted">${text("settings.debugFieldsHint")}</small></section><section class="tm-card tm-settings-section"><h2>${text("settings.versions")}</h2><dl class="tm-versions"><div><dt>${text("app.clientVersion")}</dt><dd><button type="button" class="tm-button" data-action="open-releases" title="${text("app.releasesTap")}"><b>delcc</b> ${esc(manifest.version)}</button></dd></div><div><dt>${text("app.requiredVersion")}</dt><dd>${esc(clientVersion() || "—")}</dd></div><div><dt>${text("app.github")}</dt><dd>${button("app.github", "open-github")}</dd></div></dl><p class="tm-muted">${text("app.independent")}</p></section>
-    <section class="tm-card tm-settings-section"><h2>${text("settings.logs")}</h2><pre class="tm-log-view" data-log-view>${esc(formatEntries(logSnapshot()))}</pre><div class="tm-toolbar">${button("settings.logsCopy", "log-copy")}${button("settings.logsClear", "log-clear")}</div><p class="tm-muted">${text("settings.logsHint")}</p></section></div></div>`;
+    <section class="tm-card tm-settings-section"><h2>${text("settings.logs")}</h2><pre class="tm-log-view" data-log-view>${esc(formatEntries(logSnapshot()))}</pre><div class="tm-toolbar">${button("settings.logsCopy", "log-copy")}${button("settings.logsClear", "log-clear")}</div><p class="tm-muted">${text("settings.logsHint")}</p></section></details></div></div>`;
   const initialLocale = prefs.locale;
   const statementSize = host.querySelector<HTMLInputElement>("#tm-statement-size")!;
   const editorSize = host.querySelector<HTMLInputElement>("#tm-editor-size")!;
@@ -56,7 +57,13 @@ export function renderSettings(host: HTMLElement, prefs: Preferences, onChange: 
     if (control.id.startsWith("tm-tc-")) return; // toolchain overrides wire separately
     control.onchange = () => {
       const val = (id: string) => (host.querySelector(`#${id}`) as HTMLInputElement).value;
+      const previousTheme = prefs.theme;
       prefs.theme = val("tm-theme") as Preferences["theme"];
+      const background = host.querySelector<HTMLInputElement>("#tm-background")!;
+      if (control.id === "tm-background") prefs.backgroundColor = isHexColor(background.value) ? background.value : "";
+      else if (!prefs.backgroundColor && previousTheme !== prefs.theme) background.value = defaultBackgroundColor(prefs.theme);
+      const accent = host.querySelector<HTMLInputElement>("#tm-accent")!;
+      if (control.id === "tm-accent") prefs.accentColor = isHexColor(accent.value) ? accent.value : "";
       prefs.locale = val("tm-locale") as Preferences["locale"];
       prefs.statementFont = val("tm-statement-font"); prefs.editorFont = val("tm-editor-font");
       prefs.statementSize = clamp(statementSize.valueAsNumber, 12, 28, 16);
@@ -66,6 +73,7 @@ export function renderSettings(host: HTMLElement, prefs: Preferences, onChange: 
       editorPreview.style.fontSize = `${prefs.editorSize}px`;
       prefs.wordWrap = (host.querySelector("#tm-wrap") as HTMLInputElement).checked;
       prefs.minimap = (host.querySelector("#tm-minimap") as HTMLInputElement).checked;
+      prefs.animations = (host.querySelector("#tm-animations") as HTMLInputElement).checked;
       prefs.debugServerFields = (host.querySelector("#tm-debug-fields") as HTMLInputElement).checked;
       prefs.timeFormat = val("tm-timefmt") as Preferences["timeFormat"];
       prefs.uiScale = Math.max(80, Math.min(140, Number(val("tm-scale")) || 100));
@@ -75,6 +83,20 @@ export function renderSettings(host: HTMLElement, prefs: Preferences, onChange: 
       savePreferences(prefs);
       onChange(prefs.locale !== initialLocale);
     };
+  });
+  host.querySelector<HTMLButtonElement>("#tm-background-reset")?.addEventListener("click", () => {
+    const background = host.querySelector<HTMLInputElement>("#tm-background")!;
+    background.value = defaultBackgroundColor(prefs.theme);
+    prefs.backgroundColor = "";
+    savePreferences(prefs);
+    onChange(false);
+  });
+  host.querySelector<HTMLButtonElement>("#tm-accent-reset")?.addEventListener("click", () => {
+    const accent = host.querySelector<HTMLInputElement>("#tm-accent")!;
+    accent.value = defaultAccentColor(prefs.theme);
+    prefs.accentColor = "";
+    savePreferences(prefs);
+    onChange(false);
   });
   // enumerate the OS font list on every Settings visit (queryLocalFonts -> bridge
   // fallback); System entries stay first, the saved value always survives (F23)
@@ -114,13 +136,21 @@ export function renderSettings(host: HTMLElement, prefs: Preferences, onChange: 
     key,
     input: host.querySelector<HTMLInputElement>(`#tm-tc-${key}`)!,
     state: host.querySelector<HTMLElement>(`[data-tc-state="${key}"]`)!,
+    apply: host.querySelector<HTMLButtonElement>(`[data-tc-apply="${key}"]`),
+    check: host.querySelector<HTMLButtonElement>(`[data-tc-check="${key}"]`),
+    result: host.querySelector<HTMLOutputElement>(`[data-tc-result="${key}"]`),
   }));
   let toolchains: CphToolchain[] = [];
   let toolState: "loading" | "ready" | "error" = "loading";
-  const paintTool = ({ key, input, state }: typeof toolRows[number]) => {
+  let testing = false;
+  const paintTool = ({ key, input, state, apply, check }: typeof toolRows[number]) => {
     const manual = toolchainOverride(key);
     const detected = toolState === "ready" ? toolchains.find(tc => tc.lang_key === key) : undefined;
     input.placeholder = detected?.binary ?? t("settings.tcAuto");
+    const dirty = input.value.trim() !== manual;
+    if (apply) apply.disabled = testing || toolState === "loading" || !dirty;
+    if (check) check.disabled = testing || dirty || toolState === "loading" || !(manual || detected);
+    if (apply && check) input.disabled = testing;
     state.textContent = manual ? t("settings.tcManual")
       : detected ? t("settings.tcAutoDetected", { path: detected.binary })
       : t(toolState === "loading" ? "common.loading" : toolState === "error" ? "common.error" : "settings.tcNoneDetected");
@@ -128,11 +158,52 @@ export function renderSettings(host: HTMLElement, prefs: Preferences, onChange: 
   for (const row of toolRows) {
     const { key, input } = row;
     input.value = toolchainOverride(key);
-    input.onchange = () => {
-      setToolchainOverride(key, input.value);
-      input.value = toolchainOverride(key);
-      paintTool(row);
+    const { apply, check, result } = row;
+    if (!apply || !check || !result) {
+      input.onchange = () => {
+        setToolchainOverride(key, input.value);
+        input.value = toolchainOverride(key);
+        paintTool(row);
+      };
+      continue;
+    }
+    input.oninput = () => { result.textContent = ""; paintTool(row); };
+    // The native bridge registers manual paths with user confirmation. Never
+    // register a candidate as a side effect of a check, or probe on page load.
+    const perform = async (save: boolean) => {
+      if (testing || disposed || (save ? apply : check).disabled) return;
+      testing = true;
+      toolButton.disabled = true;
+      toolRows.forEach(paintTool);
+      result.textContent = t("common.loading");
+      try {
+        if (save) {
+          const path = input.value.trim();
+          await cphSetOverride(key, path);
+          setToolchainOverride(key, path);
+          if (toolchainOverride(key) !== path) throw new Error(t("common.error"));
+          result.textContent = "";
+        } else {
+          const results: string[] = [];
+          const versions = key === "cpp" ? ["03", "11", "14", "17", "20"] : [""];
+          for (const version of versions) {
+            const name = version ? "C++" + version : "Python";
+            const probe = await compileOnly(key, version ? "int main() { return 0; }" : "pass", version ? "c++" + version : undefined);
+            if (disposed) return;
+            results.push(name + ": " + t(probe.compile_ok && !probe.cancelled ? "settings.tcPass" : "settings.tcFail"));
+            result.textContent = results.join(" · ");
+            if (probe.cancelled) break;
+          }
+        }
+      } catch (error) {
+        if (!disposed) result.textContent = error instanceof Error ? error.message : String(error);
+      } finally {
+        testing = false;
+        if (!disposed) { toolButton.disabled = false; toolRows.forEach(paintTool); }
+      }
     };
+    apply.onclick = () => perform(true);
+    check.onclick = () => perform(false);
   }
   // pass #103 (Official parity): the Settings-level default submission language —
   // applied by the solve view to problems with no language stored in the draft, when
@@ -143,10 +214,12 @@ export function renderSettings(host: HTMLElement, prefs: Preferences, onChange: 
   const toolSummary = host.querySelector<HTMLElement>("#tm-tools")!;
   let toolScan = 0;
   const scanTools = async (force: boolean) => {
+    if (testing) return;
     const scan = ++toolScan;
     toolButton.disabled = force;
     toolSummary.textContent = t("common.loading");
     toolState = "loading";
+    for (const row of toolRows) if (row.result) row.result.textContent = "";
     toolRows.forEach(paintTool);
     const current = () => !disposed && scan === toolScan;
     try {

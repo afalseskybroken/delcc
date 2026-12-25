@@ -36,7 +36,7 @@ body[data-persona="tmath"] {
   min-width: 320px;
   margin: 0;
   padding: 0;
-  background: var(--tmath-background);
+  background: var(--tm-user-background, var(--tmath-background));
   color: var(--tmath-foreground);
   font: 14px/1.5 var(--tmath-font);
   font-synthesis: none;
@@ -130,17 +130,19 @@ body[data-persona="tmath"] .tm-wordmark { display: flex; align-items: center; ga
 body[data-persona="tmath"] .tm-wordmark span { border-left: 1px solid var(--tmath-border); padding-left: 10px; font-size: 9px; font-weight: 700; letter-spacing: 2px; }
 body[data-persona="tmath"] .tm-sidebar .tm-wordmark { padding-left: 10px; font-size: 24px; }
 body[data-persona="tmath"] .tm-sidebar-toggle { display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px; padding: 0; border: 1px solid var(--tmath-border); border-radius: 10px; background: transparent; color: var(--tmath-muted-foreground); }
-body[data-persona="tmath"] .tm-nav-label { margin: 32px 12px 14px; color: var(--tmath-muted-foreground); font-size: 9px; letter-spacing: 1.2px; text-transform: uppercase; white-space: nowrap; }
-body[data-persona="tmath"] .tm-nav { display: grid; gap: 6px; margin-bottom: 24px; }
+body[data-persona="tmath"] .tm-skip { position: fixed; top: 8px; left: 8px; z-index: 100; padding: 10px 14px; background: var(--tmath-card); color: var(--tmath-foreground); border: 2px solid var(--tmath-primary); border-radius: 8px; }
+body[data-persona="tmath"] .tm-skip:not(:focus) { transform: translateY(-150%); }
+body[data-persona="tmath"] .tm-nav-label { margin: 24px 12px 8px; color: var(--tmath-muted-foreground); font-size: 12px; font-weight: 500; letter-spacing: normal; white-space: nowrap; }
+body[data-persona="tmath"] .tm-nav { display: grid; gap: 4px; margin-bottom: 24px; }
 body[data-persona="tmath"] .tm-nav button {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 46px;
+  gap: 8px;
+  min-height: 40px;
   width: 100%;
-  padding: 12px;
+  padding: 8px 12px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 8px;
   background: transparent;
   color: var(--tmath-muted-foreground);
   text-align: left;
@@ -150,8 +152,8 @@ body[data-persona="tmath"] .tm-nav button {
   transition: background .15s, color .15s;
 }
 body[data-persona="tmath"] .tm-nav button svg { flex-shrink: 0; width: 20px; height: 20px; }
-body[data-persona="tmath"] .tm-nav button:is(.tm-current, [aria-current="page"]) { color: var(--tmath-accent-foreground); background: #edf3ff; box-shadow: inset 3px 0 0 var(--tmath-primary); }
-body[data-persona="tmath"] .tm-nav button:hover:not(:disabled) { background: var(--tmath-muted); color: var(--tmath-foreground); }
+body[data-persona="tmath"] .tm-nav button:is(.tm-current, [aria-current="page"]) { color: var(--tmath-accent-foreground); background: var(--tmath-accent); box-shadow: inset 3px 0 0 var(--tmath-primary); }
+body[data-persona="tmath"] .tm-nav button:hover:not(:disabled, .tm-current, [aria-current]) { background: var(--tmath-muted); color: var(--tmath-foreground); }
 body[data-persona="tmath"] .tm-sidebar-footer { margin-top: auto; padding: 18px 10px 0; border-top: 1px solid var(--tmath-border); color: var(--tmath-muted-foreground); font-size: 10px; }
 body[data-persona="tmath"] .tm-sidebar-footer > * + * { margin-top: 8px; }
 /* pass #137 (He: "Footnote carving failed. Carve from Official, then give your verdict"):
@@ -217,37 +219,35 @@ body[data-persona="tmath"] #app .tm-page-title p { max-width: 72ch; margin: 6px 
 body[data-persona="tmath"] .tm-page-title .tm-eyebrow { margin: 0 0 5px; }
 body[data-persona="tmath"] .tm-eyebrow { margin-bottom: 8px; color: var(--tmath-accent-foreground); font-size: 10px; font-weight: 700; line-height: 1.5; letter-spacing: 1.5px; }
 
-body[data-persona="tmath"] .tm-login-page { display: grid; grid-template-columns: 48% 52%; min-height: 100vh; }
-body[data-persona="tmath"] .tm-login-brand { position: relative; display: flex; flex-direction: column; justify-content: space-between; min-height: 100vh; padding: 50px 52px; overflow: hidden; background: linear-gradient(155deg, #0d3265, #125edc); color: white; }
-body[data-persona="tmath"] .tm-login-brand::after { position: absolute; right: -200px; bottom: -120px; width: 420px; height: 420px; border: 1px solid #ffffff1a; border-radius: 50%; box-shadow: 0 0 0 55px #ffffff06, 0 0 0 110px #ffffff04; pointer-events: none; content: ""; }
+body[data-persona="tmath"] .tm-login-page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); min-height: 100vh; }
+body[data-persona="tmath"] .tm-login-brand { display: grid; place-items: center; padding: clamp(32px, 5vw, 88px); color: #fff; background: radial-gradient(ellipse at 110% 0, #9b9480, transparent 65%), linear-gradient(145deg, #374957, #182938); }
+body[data-persona="tmath"] .tm-intro-copy { max-width: 470px; }
+body[data-persona="tmath"] .tm-intro-identity { display: flex; align-items: center; gap: 10px; font-size: 13px; }
 body[data-persona="tmath"] .tm-login-brand .tm-wordmark { color: white; }
-body[data-persona="tmath"] .tm-login-brand .tm-eyebrow { color: #9bc1ff; }
-body[data-persona="tmath"] #app .tm-login-brand h1 { margin: 22px 0; color: white; font-size: 42px; line-height: 1.22; letter-spacing: -1.7px; }
-/* pass #134 (T6b): the typewriter tagline — official's title page types its two-liner
-   with a blinking caret; pre-line keeps the \n break, the reserved height stops the
-   layout jumping while empty, reduced-motion renders it static (caret off). */
-body[data-persona="tmath"] #app .tm-login-brand h1[data-tagline] { min-height: calc(2 * 1.22em); white-space: pre-line; }
-body[data-persona="tmath"] #app .tm-login-brand h1[data-tagline]::after { content: ""; display: inline-block; width: 3px; height: .82em; margin-left: 6px; vertical-align: -0.06em; background: #bcd4fa; animation: tm-tagline-caret 1.1s steps(1) infinite; }
-body[data-persona="tmath"] #app .tm-login-brand h1[data-tagline].tm-tagline-done::after { background: #ffffff55; }
-@keyframes tm-tagline-caret { 50% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { body[data-persona="tmath"] #app .tm-login-brand h1[data-tagline]::after { display: none; } }
-body[data-persona="tmath"] #app .tm-login-brand p { color: #bcd4fa; font-size: 15px; }
-body[data-persona="tmath"] .tm-login-foot { color: #abc8ef; font-size: 10px; letter-spacing: 1.5px; }
+body[data-persona="tmath"] #app .tm-login-brand h2 { margin: 28px 0 16px; color: white; font-size: clamp(32px, 3.2vw, 48px); line-height: 1.15; letter-spacing: -0.035em; text-wrap: balance; }
+body[data-persona="tmath"] #app .tm-login-brand p { color: #e6edf3; font-size: 16px; }
+body[data-persona="tmath"] .tm-intro-editor { margin-top: 36px; width: min(100%, 360px); background: #101b2cda; border: 1px solid #ffffff36; border-radius: 14px; overflow: hidden; box-shadow: 0 18px 38px #09111b33; }
+body[data-persona="tmath"] .tm-intro-editor div { padding: 10px 18px; border-bottom: 1px solid #ffffff24; font-size: 12px; color: #c6d3e2; }
+body[data-persona="tmath"] #app .tm-intro-editor pre { margin: 0; padding: 18px; font: 13px/1.6 var(--tmath-font-mono); color: #eef4ff; background: transparent; }
+body[data-persona="tmath"] .tm-intro-editor b { color: #9dcaff; }
+body[data-persona="tmath"] .tm-intro-editor em { color: #9fe8c3; font-style: normal; }
 body[data-persona="tmath"] .tm-login-panel { display: grid; place-items: center; padding: 35px; }
-body[data-persona="tmath"] .tm-login-card { width: 100%; max-width: 370px; margin: auto; }
-body[data-persona="tmath"] .tm-login-page > .tm-login-card { width: calc(100% - 70px); }
-body[data-persona="tmath"] #app .tm-login-card h1,
-body[data-persona="tmath"] #app .tm-login-card h2 { margin: 15px 0 12px; font-size: 30px; font-weight: 700; }
+body[data-persona="tmath"] .tm-login-card { width: 100%; max-width: 356px; margin: auto; }
+body[data-persona="tmath"] #app .tm-login-card h1 { margin: 15px 0 12px; font-size: 30px; font-weight: 700; }
 body[data-persona="tmath"] .tm-login-tools { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 24px; }
 body[data-persona="tmath"] .tm-login-form { display: grid; gap: 18px; margin-top: 28px; }
 body[data-persona="tmath"] .tm-login-form .tm-button { width: 100%; padding: 14px; }
-body[data-persona="tmath"] .tm-login-card > .tm-muted:last-child { margin-top: 28px; font-size: 11px; }
+@media (max-width: 380px) {
+  body[data-persona="tmath"] .tm-topbar-account-name, body[data-persona="tmath"] .theme-select > span { display: none; }
+  body[data-persona="tmath"] #app .tm-topbar-account { flex: 0 0 auto; padding: 2px; }
+  body[data-persona="tmath"] #app .tm-topbar-actions { gap: 6px; }
+}
 body[data-persona="tmath"] .tm-field { display: grid; gap: 8px; min-width: 0; color: var(--tmath-foreground); font-size: 13px; font-weight: 500; }
 body[data-persona="tmath"] .tm-field :is(input, select, textarea) { width: 100%; font-weight: 400; }
 body[data-persona="tmath"] .tm-field small { color: var(--tmath-muted-foreground); font-size: 12px; font-weight: 400; }
 body[data-persona="tmath"] .tm-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 8px 12px; border: 1px solid var(--tmath-border); border-radius: 8px; background: var(--tmath-card); color: var(--tmath-foreground); font-size: 13px; font-weight: 500; text-decoration: none; white-space: nowrap; }
 body[data-persona="tmath"] .tm-button:hover:not(:disabled) { border-color: var(--tmath-selected-border); background: var(--tmath-accent); }
-body[data-persona="tmath"] .tm-button:is(.primary, .tm-primary) { border-color: var(--tmath-primary); background: var(--tmath-primary); color: white; }
+body[data-persona="tmath"] .tm-button:is(.primary, .tm-primary) { border-color: var(--tmath-primary); background: var(--tmath-primary); color: var(--tmath-primary-foreground, #fff); }
 body[data-persona="tmath"] .tm-button:is(.primary, .tm-primary):hover:not(:disabled) { background: color-mix(in srgb, var(--tmath-primary) 90%, black); }
 body[data-persona="tmath"] .tm-button:is(.ghost, .tm-ghost) { border-color: transparent; background: transparent; }
 body[data-persona="tmath"] .tm-button:is(.danger, .tm-danger) { border-color: var(--tmath-destructive); color: var(--tmath-destructive); }
@@ -332,7 +332,13 @@ body[data-persona="tmath"] .tm-runner textarea { width: 100%; }
 body[data-persona="tmath"] .tm-runner pre,
 body[data-persona="tmath"] .tm-submission-source { max-height: 400px; margin: 0; padding: 12px; border: 1px solid var(--tmath-border); border-radius: 8px; background: var(--tmath-muted); color: var(--tmath-foreground); font: 12px/1.6 var(--tmath-font-mono); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 body[data-persona="tmath"] .tm-settings-grid { display: grid; gap: 24px; max-width: 740px; margin-right: auto; margin-left: auto; }
+body[data-persona="tmath"] .tm-settings-grid > * { min-width: 0; }
+body[data-persona="tmath"] .tm-settings-section { overflow-wrap: anywhere; }
+body[data-persona="tmath"] .tm-settings-extra summary { cursor: pointer; font-weight: 600; padding: 14px 0; }
+body[data-persona="tmath"] .tm-settings-extra section + section { margin-top: 24px; }
 body[data-persona="tmath"] .tm-settings-section { display: grid; gap: 18px; padding: 24px; border: 1px solid var(--tmath-border); border-radius: 12px; background: var(--tmath-card); }
+body[data-persona="tmath"] .tm-color-row { display: flex; align-items: center; gap: 8px; }
+body[data-persona="tmath"] .tm-color-row input[type="color"] { width: 52px; min-width: 52px; padding: 3px; }
 body[data-persona="tmath"] .tm-settings-section > header { padding-bottom: 16px; border-bottom: 1px solid var(--tmath-border); }
 body[data-persona="tmath"] #app .tm-settings-section > header p { margin: 4px 0 0; color: var(--tmath-muted-foreground); font-size: 13px; }
 body[data-persona="tmath"] .tm-account-grid { display: grid; grid-template-columns: 280px minmax(0, 1fr); align-items: start; gap: 24px; }
@@ -342,7 +348,7 @@ body[data-persona="tmath"] .tm-stat { padding: 20px; border: 1px solid var(--tma
 body[data-persona="tmath"] .tm-stat strong { display: block; margin-top: 8px; font-size: 24px; font-variant-numeric: tabular-nums; }
 body[data-persona="tmath"] .tm-stat span { color: var(--tmath-muted-foreground); font-size: 12px; }
 html.dark body[data-persona="tmath"] .tm-badge:is(.ok, .accepted, .tm-success) { color: #86efac; background: #163e32; border-color: #20513e; }
-html.dark body[data-persona="tmath"] .tm-nav button:is(.tm-current, [aria-current="page"]) { color: #9ec5ff; background: var(--tmath-accent); }
+html.dark body[data-persona="tmath"] .tm-nav button:is(.tm-current, [aria-current="page"]) { color: var(--tmath-accent-foreground); background: var(--tmath-accent); }
 /* official submission-table badge texture, scoped to table cells only */
 body[data-persona="tmath"] .tm-table .tm-badge { max-width: 100%; min-height: 30px; padding: 4px 12px; gap: 6px; font-size: 14px; font-weight: 600; line-height: 20px; white-space: normal; overflow-wrap: anywhere; }
 
@@ -365,9 +371,20 @@ body[data-persona="tmath"] .tm-contest-group-ended { --tm-group-color: var(--tma
 body[data-persona="tmath"] .tm-contest-group-header { padding: 18px 20px; border-bottom: 1px solid var(--tmath-border); border-left: 4px solid var(--tm-group-color); background: color-mix(in srgb, var(--tm-group-color) 8%, var(--tmath-card)); }
 body[data-persona="tmath"] .tm-contest-group-header h3 { margin: 0; font-size: 15px; }
 body[data-persona="tmath"] .tm-contest-group-header p { margin: 6px 0 0; color: var(--tmath-muted-foreground); font-size: 12px; }
-body[data-persona="tmath"] .tm-contest-rows { padding: 4px 20px; }
-body[data-persona="tmath"] .tm-contest-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 20px 0; border-bottom: 1px solid var(--tmath-border); }
+body[data-persona="tmath"] .tm-page-title.tm-contests-title { background: none; padding: 0; border: 0; box-shadow: none; }
+body[data-persona="tmath"] .tm-contests-title::before { display: none; }
+body[data-persona="tmath"] .tm-contest-group { container: contest / inline-size; }
+body[data-persona="tmath"] .tm-contest-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px; border-bottom: 1px solid var(--tmath-border); }
 body[data-persona="tmath"] .tm-contest-row:last-child { border-bottom: 0; }
+body[data-persona="tmath"] .tm-contest-info { display: flex; flex: 1 1 240px; min-width: 0; align-items: center; gap: 12px; }
+body[data-persona="tmath"] .tm-contest-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; max-width: 100%; }
+body[data-persona="tmath"] #app .tm-contest-actions .tm-button { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+@container contest (min-width: 850px) {
+  body[data-persona="tmath"] .tm-contest-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body[data-persona="tmath"] .tm-contest-row { align-content: space-between; }
+  body[data-persona="tmath"] .tm-contest-row:nth-child(even) { border-left: 1px solid var(--tmath-border); }
+  body[data-persona="tmath"] .tm-contest-row:nth-last-child(2):nth-child(odd) { border-bottom: 0; }
+}
 body[data-persona="tmath"] .tm-contest-icon { display: grid; place-items: center; flex-shrink: 0; width: 36px; height: 36px; border-radius: 9px; color: #2861c2; background: #eaf0ff; font-size: 20px; }
 body[data-persona="tmath"] .tm-contest-group-ended .tm-contest-icon { color: var(--tmath-muted-foreground); background: var(--tmath-muted); }
 /* dark glyph truth: official carve ".dark .contest-icon{background:var(--accent);color:var(--accent-foreground)}" —
@@ -377,7 +394,6 @@ body[data-persona="tmath"] .tm-contest-summary { flex: 1; min-width: 0; overflow
 body[data-persona="tmath"] .tm-contest-summary strong { font-size: 14px; }
 body[data-persona="tmath"] .tm-contest-summary small { display: block; margin: 2px 0 0; color: var(--tmath-muted-foreground); font-size: 12px; }
 body[data-persona="tmath"] .tm-contest-topic { color: #4c76b9; }
-body[data-persona="tmath"] .tm-contest-join { flex-shrink: 0; margin-left: auto; }
 html.dark body[data-persona="tmath"] .tm-current-banner { border-color: #39567b; background: linear-gradient(120deg, #1b3253, #172235); }
 html.dark body[data-persona="tmath"] .tm-current-details { color: var(--tmath-foreground); }
 html.dark body[data-persona="tmath"] .tm-contest-group-active { --tm-group-color: #57d9ab; }
@@ -404,7 +420,6 @@ body[data-persona="tmath"] .tm-login-tools { display: flex; justify-content: fle
   body[data-persona="tmath"] .tm-topbar-logout span { display: none; }
   body[data-persona="tmath"] .tm-content { padding: 25px 22px; }
   body[data-persona="tmath"] .tm-login-brand { padding: 35px; }
-  body[data-persona="tmath"] #app .tm-login-brand h1 { font-size: 34px; }
   body[data-persona="tmath"] .tm-account-grid { grid-template-columns: minmax(0, 1fr); }
   body[data-persona="tmath"] .tm-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -441,7 +456,22 @@ body[data-persona="tmath"] .tm-login-tools { display: flex; justify-content: fle
   body[data-persona="tmath"] .tm-editor { height: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  body[data-persona="tmath"] :is(.tm-sidebar, .tm-main, .tm-nav button) { transition: none; }
+  body[data-persona="tmath"] *,
+  body[data-persona="tmath"] *::before,
+  body[data-persona="tmath"] *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0s !important;
+  }
+}
+html[data-reduce-motion="true"] body[data-persona="tmath"] *,
+html[data-reduce-motion="true"] body[data-persona="tmath"] *::before,
+html[data-reduce-motion="true"] body[data-persona="tmath"] *::after {
+  animation-duration: .001ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+  transition-duration: 0s !important;
 }
 
 /* ---------- internal update banner (2026-10-22 audit fix) ---------- */
@@ -478,6 +508,12 @@ body[data-persona="tmath"] .tm-contest-clock { min-width: 220px; padding: 12px 1
 body[data-persona="tmath"] .tm-clock-label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tmath-muted-foreground); }
 body[data-persona="tmath"] .tm-clock-value { margin-top: 4px; font-family: var(--tmath-font-mono); font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
 body[data-persona="tmath"] .tm-clock-value.danger { color: var(--tmath-destructive); }
+body[data-persona="tmath"] .tm-exam-clock { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 8px; }
+body[data-persona="tmath"] .tm-exam-clock .tm-clock-value { grid-row: 2; }
+body[data-persona="tmath"] .tm-exam-clock button { grid-column: 2; grid-row: 1 / 3; }
+body[data-persona="tmath"] .tm-exam-clock.is-collapsed { min-width: 0; display: block; padding: 0; border: 0; }
+body[data-persona="tmath"] .tm-exam-clock.is-collapsed :is(.tm-clock-label, .tm-clock-value) { display: none; }
+body[data-persona="tmath"] #app .tm-exam-clock button.danger { color: var(--tmath-destructive); border-color: currentColor; }
 body[data-persona="tmath"] .tm-button.destructive { border-color: color-mix(in srgb, var(--tmath-destructive) 40%, transparent); background: var(--tmath-destructive); color: #fff; }
 body[data-persona="tmath"] .tm-ac-banner { margin: 0 0 14px; padding: 8px 0; font-size: 13px; color: var(--tmath-muted-foreground); }
 body[data-persona="tmath"] .tm-contest-strip { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--tmath-border); padding-bottom: 8px; margin-bottom: 16px; }
@@ -496,7 +532,7 @@ body[data-persona="tmath"] .tm-welcome { min-height: 100vh; padding: 48px 36px; 
 body[data-persona="tmath"] #app .tm-welcome h1 { margin: 26px 0 8px; font-size: 30px; font-weight: 700; }
 body[data-persona="tmath"] #app .tm-welcome p { margin: 0; color: var(--tmath-muted-foreground); }
 /* login: official form anatomy */
-body[data-persona="tmath"] .tm-login-form label { display: grid; gap: 6px; margin-bottom: 16px; font-size: 14px; font-weight: 600; }
+body[data-persona="tmath"] .tm-login-form label { display: grid; gap: 6px; margin: 0; font-size: 14px; font-weight: 600; }
 body[data-persona="tmath"] .tm-login-form .tm-button.full { width: 100%; padding: 14px; }
 /* official .theme-select/.theme-menu/.theme-option values (carve css @112264-@113359) */
 body[data-persona="tmath"] .theme-select { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 8px 10px; border: 1px solid var(--tmath-border); border-radius: 8px; background: var(--tmath-card); color: var(--tmath-foreground); font: 12px var(--tmath-font); cursor: pointer; white-space: nowrap; }
@@ -726,6 +762,8 @@ body[data-persona="tmath"] #app .tm-md :is(h4,h5,h6) { font-size: 1em; }
    folder-tab border inside the segmented container is exactly the "broken tab" shot. */
 body[data-persona="tmath"] .tm-case-tabs { display: inline-flex; align-items: center; height: 30px; padding: 2px; border-radius: 9px; background: var(--tmath-muted); color: var(--tmath-muted-foreground); }
 body[data-persona="tmath"] .tm-case-tabs button { display: inline-flex; flex: 1; align-items: center; justify-content: center; height: calc(100% - 2px); min-width: 64px; padding: 3px 14px; border: 1px solid transparent; border-radius: 7px; background: transparent; font: inherit; font-size: 12px; font-weight: 500; color: color-mix(in srgb, var(--tmath-foreground) 60%, transparent); transition: color .15s, background-color .15s; cursor: pointer; }
+body[data-persona="tmath"] .tm-case-tabs.tm-io-tabs { max-width: 100%; height: auto; min-height: 30px; flex-wrap: wrap; }
+body[data-persona="tmath"] .tm-io-tabs button { flex: 1 1 auto; height: auto; min-height: 26px; white-space: normal; }
 body[data-persona="tmath"] .tm-case-tabs button:hover { color: var(--tmath-foreground); }
 body[data-persona="tmath"] .tm-case-tabs button[aria-selected="true"] { border-color: transparent; background: var(--tmath-card); color: var(--tmath-foreground); font-weight: 500; box-shadow: 0 1px 2px rgba(0, 0, 0, .05); }
 html.dark body[data-persona="tmath"] .tm-case-tabs button[aria-selected="true"] { background: color-mix(in srgb, var(--tmath-muted) 30%, var(--tmath-card)); }
@@ -802,7 +840,6 @@ body[data-persona="tmath"] .tm-md img.tm-md-img-link { display: inline-block; ve
    class-level h2 margin below it — THREE audit rounds of stats fixes never applied.
    ID-ranked overrides restore them (victims: stats header, login card, contest card). */
 body[data-persona="tmath"] #app .tm-account-stats .tm-section-title { margin: 0 0 16px; }
-body[data-persona="tmath"] #app .tm-login-card h2 { margin: 15px 0 12px; font-size: 30px; font-weight: 700; }
 body[data-persona="tmath"] #app .tm-contest-card h2 { margin-bottom: 8px; }
 
 /* pass #22: settings polish — preview box, sane control widths, fonts-found label */
@@ -837,7 +874,7 @@ body[data-persona="tmath"] .tm-settings-wrap .tm-settings-grid { max-width: none
 body[data-persona="tmath"] .tm-chip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0 14px; }
 body[data-persona="tmath"] .tm-chip { padding: 6px 14px; border: 1px solid color-mix(in srgb, var(--tmath-foreground) 16%, transparent); border-radius: 999px; background: transparent; color: var(--tmath-foreground); font: inherit; font-size: 13px; font-weight: 500; line-height: 1.4; cursor: pointer; }
 body[data-persona="tmath"] .tm-chip:hover:not(:disabled) { background: color-mix(in srgb, var(--tmath-foreground) 6%, transparent); }
-body[data-persona="tmath"] .tm-chip.active { border-color: transparent; background: var(--tmath-primary); color: #fff; }
+body[data-persona="tmath"] .tm-chip.active { border-color: transparent; background: var(--tmath-primary); color: var(--tmath-primary-foreground, #fff); }
 body[data-persona="tmath"] .tm-chip:disabled { opacity: .55; cursor: not-allowed; }
 body[data-persona="tmath"] .tm-chip-note { font-size: 12px; color: var(--tmath-muted-foreground); }
 body[data-persona="tmath"] .tm-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin: 0 0 12px; font-size: 12px; color: var(--tmath-muted-foreground); }
@@ -1024,10 +1061,7 @@ body[data-persona="tmath"] .tm-rate-badge { display: inline-block; padding: 1px 
    butt-joined — Official separates them (his screenshot ruling); one scoped gap
    rule spaces the pills from the title and from each other. */
 body[data-persona="tmath"] .tm-contest-summary .tm-rate-badge { margin-left: 6px; }
-body[data-persona="tmath"] .tm-rate-badge.yes { background: #fee2e2; color: #b91c1c; }
-body[data-persona="tmath"] .tm-rate-badge.no { background: #dcfce7; color: #166534; }
-html.dark body[data-persona="tmath"] .tm-rate-badge.yes { background: #450a0a; color: #fca5a5; }
-html.dark body[data-persona="tmath"] .tm-rate-badge.no { background: #052e16; color: #86efac; }
+body[data-persona="tmath"] .tm-rate-badge { background: var(--tmath-muted); color: var(--tmath-muted-foreground); }
 
 /* pass #99 — the drill-through tiles reuse .ac-jump's cursor affordance (no hover
    repaint: the #69/#80 hover-cascade lesson stands); the compile-output panel in the
