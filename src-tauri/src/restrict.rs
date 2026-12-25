@@ -285,6 +285,12 @@ pub fn restricted_child_main(child_line: &str) -> i32 {
 /// FAIL-CLOSED (the W11-02 doctrine): an already-existing dir is refused (it
 /// cannot be proven labeled), never reused.
 pub fn create_dir_low(path: &std::path::Path) -> Result<(), String> { create_dir_labeled(path,"S:(ML;;NW;;;LW)") }
+// Only disposable file-I/O directories propagate LOW to the fixtures
+// created by the parent. The build cache keeps its original label.
+pub fn create_case_dir_low(path: &std::path::Path) -> Result<(), String> {
+    create_dir_labeled(path, "S:(ML;OI;NW;;;LW)")
+}
+
 fn create_dir_labeled(path:&std::path::Path,label:&str)->Result<(),String> {
     use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;

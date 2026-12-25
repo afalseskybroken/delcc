@@ -3,11 +3,11 @@
 // anywhere — there's no server endpoint to source real judge data from). The actual
 // compile/run call lives in lib/transport.ts (cph_detect/cph_run invoke wrappers);
 // this is the bit main.ts drives the panel with.
-import { cphDetect, cphSetOverride, cphRun, cphCompile, cphStop, debugStart as transportDebugStart, type CphToolchain, type CphCase, type CphCaseResult, type CphRunResponse, type CphCompileResponse, type DebugSnapshot, type DebugLocal } from "./transport";
+import { cphDetect, cphSetOverride, cphRun, cphCompile, cphStop, debugStart as transportDebugStart, type CphToolchain, type CphCase, type CphFileIo, type CphCaseResult, type CphRunResponse, type CphCompileResponse, type DebugSnapshot, type DebugLocal } from "./transport";
 import { monacoLang } from "./langmap";
 import { logInfo } from "./applog";
 
-export type { CphToolchain, CphCase, CphCaseResult, CphRunResponse, CphCompileResponse };
+export type { CphToolchain, CphCase, CphFileIo, CphCaseResult, CphRunResponse, CphCompileResponse };
 export { monacoLang as cphLangKey };
 
 // java/rust/go/pascal/python/javascript/cpp have a real runner in src-tauri/src/cph.rs.
@@ -145,7 +145,7 @@ async function mirrorOverride(langKey: string): Promise<void> {
 }
 
 export async function runAll(
-  langKey: string, source: string, cases: CphCase[], timeLimitMs: number, memoryLimitMb?: number, std?: string,
+  langKey: string, source: string, cases: CphCase[], timeLimitMs: number, memoryLimitMb?: number, std?: string, fileIo?: CphFileIo,
 ): Promise<CphRunResponse> {
   const tc = toolchainFor(langKey);
   if (!tc) throw new Error(`no ${langKey} toolchain detected`);
@@ -154,7 +154,7 @@ export async function runAll(
   // memoryLimitMb is plumbing for lane 1 — no UI control yet (opt-in Rust feature, unverified).
   // std (pass #52): the selected judge language's C++ standard — c++03..c++20; absent =
   // compiler default (the old forced -std=c++17 restricted every compile).
-  return cphRun(langKey, tc.binary, source, cases, timeLimitMs, memoryLimitMb, std);
+  return cphRun(langKey, tc.binary, source, cases, timeLimitMs, memoryLimitMb, std, fileIo);
 }
 // ---------- lane 2 (pass #10): case-pool import/export ----------
 // Append-only: every export above this line keeps its exact signature and behavior —

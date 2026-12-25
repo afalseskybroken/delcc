@@ -241,6 +241,16 @@ stored session (secure-store blob and localStorage keys).
   it remains sensitive source code and is never logged.
 - tokens + saved profiles: DPAPI-protected blobs at
   `%APPDATA%\vn.delcc.app\secure\*.bin` (see above)
+- For file-based problems, Run creates a fresh working directory per test
+  case, separate from cached builds. Only the problem's declared basenames
+  are accepted. Case text seeds the input; the empty output is held open
+  and read through the original handle for scoring (1 MiB limit). Write
+  in place: replacing the file is blocked on Windows and rejected on Unix.
+  The limit bounds captured data, not disk use between checks. An
+  unspecified side uses stdin or stdout. On Windows, only this disposable
+  directory propagates its LOW label to the fixtures. Cleanup runs on
+  return, including errors and Stop; a crash or locked files may leave
+  temporary data behind. Debug sessions do not simulate problem files.
 - CPH build dirs: per-run temp dirs (`delcc-cph-*`) and a cached build directory.
   Cleanup is attempted on normal ownership/exit paths; crashes or OS cleanup
   failures can leave files, and executing code may write elsewhere.

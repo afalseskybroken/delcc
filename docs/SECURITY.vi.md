@@ -170,6 +170,17 @@ vẫn có thể dùng mạng của host; restricted Run token không phải fire
   trong localStorage. Đây là dữ liệu phục hồi nhạy cảm, không phải token, và không ghi log.
 - token + profile đã lưu: blob mã hoá DPAPI tại
   `%APPDATA%\vn.delcc.app\secure\*.bin` (như trên)
+- Với bài dùng tệp, Run tạo thư mục riêng cho từng ca kiểm thử, tách khỏi
+  bản biên dịch đã lưu. Chỉ chấp nhận tên tệp do đề bài khai báo, không
+  nhận đường dẫn. Dữ liệu kiểm thử được ghi vào tệp vào; tệp ra ban đầu
+  trống, được đọc qua handle gốc để chấm (giới hạn 1 MiB). Hãy ghi trực tiếp:
+  Windows chặn việc thay tệp, còn Unix báo lỗi khi chấm nếu tệp bị thay.
+  Giới hạn này áp dụng cho dữ liệu thu về, không phải dung lượng đĩa giữa
+  hai lần kiểm tra. Nếu thiếu tên
+  một bên thì dùng stdin hoặc stdout tương ứng. Trên Windows chỉ thư mục
+  tạm này truyền nhãn LOW cho các tệp. Thư mục được dọn cả khi lỗi hoặc
+  nhấn Dừng; tệp bị khóa hoặc ứng dụng gặp sự cố có thể để lại dữ liệu
+  tạm. Chế độ gỡ lỗi không mô phỏng tệp.
 - build dir CPH: temp dir từng lần chạy (`delcc-cph-*`) và thư mục build cache.
   Dọn theo ownership/thoát bình thường; crash/lỗi OS có thể để lại file, và
   code thực thi có thể ghi nơi khác. Dừng chạy gọi `taskkill.exe` bằng đường dẫn tuyệt đối từ

@@ -156,6 +156,7 @@ export async function openExternal(url: string): Promise<boolean> {
 
 // ---------- CPH: local compile/run, desktop shell only ----------
 export interface CphToolchain { lang_key: string; label: string; binary: string; version: string }
+export interface CphFileIo { input?: string; output?: string }
 export interface CphCase {
   id: string; input: string; expected?: string | null; enabled?: boolean;
   timeLimitMs?: number;  // lane 2: per-case override, else the panel's limit
@@ -196,12 +197,12 @@ export async function cphSetOverride(langKey: string, binary: string): Promise<v
 }
 
 export async function cphRun(
-  langKey: string, binary: string, source: string, cases: CphCase[], timeLimitMs: number, memoryLimitMb?: number, std?: string,
+  langKey: string, binary: string, source: string, cases: CphCase[], timeLimitMs: number, memoryLimitMb?: number, std?: string, fileIo?: CphFileIo,
 ): Promise<CphRunResponse> {
   const inv = await invoke();
   if (!inv) throw new Error("CPH needs the desktop shell — no local process access in a plain browser.");
   return (await inv("cph_run", {
-    req: { langKey, binary, source, cases, timeLimitMs, memoryLimitMb, std: std || null },
+    req: { langKey, binary, source, cases, timeLimitMs, memoryLimitMb, std: std || null, fileIo },
   })) as unknown as CphRunResponse;
 }
 
