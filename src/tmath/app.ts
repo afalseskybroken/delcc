@@ -1283,10 +1283,12 @@ export class TmathApp {
   private async workspace(host: HTMLElement, params: URLSearchParams, alive: () => boolean): Promise<void> {
     const key = params.get("contest") ?? this.contest?.key;
     if (!key) { host.innerHTML = empty("contests.joinRequired"); return; }
-    // pass #197: the workspace read accepts the participation we already hold (same
-    // contest) and the problem being opened, so the server need not resolve them again.
+    // Sidebar returns and cold links read current state first. Only an explicit
+    // problem selection with a known participation can open a scoped workspace.
+    const requested = params.get("code");
     const knownPart = this.contest?.key === key ? this.part : null;
-    const workspace = await api.workspace(auth.accessToken()!, key, { participation_id: knownPart, problem_code: params.get("code") ?? undefined });
+    const opening = knownPart && requested ? { participation_id: knownPart, problem_code: requested } : undefined;
+    const workspace = await api.workspace(auth.accessToken()!, key, opening);
     if (!alive()) return;
     const contest = workspace?.contest ?? (this.contest?.key === key ? this.contest : null);
     this.contest = { ...contest, key, name:contest?.name ?? key };
@@ -1298,15 +1300,11 @@ export class TmathApp {
     const problems = list(workspace?.problems ?? workspace?.tasks);
     const rows = problems.length ? problems : list(await api.contestProblems(auth.accessToken()!,key));
     if (!alive()) return;
-    // pass #58 (workspace persistence, He's Official audit): rejoining a contest lands
-    // on the LAST problem you had open there — one redirect so the tab strip highlights.
-    // Language + per-language code drafts already persist per problem inside solve.ts.
+    // Restore only a problem still in this contest, without a second workspace request.
     const lastKey = `delcc-contest-last:${key}`;
-    const requested = params.get("code");
-    if (!requested) {
-      const last = read(lastKey);
-      if (last && rows.some(p => p.code === last)) { this.go("workspace", { contest: key, code: last }); return; }
-    } else write(lastKey, requested);
+    const preferred = requested || read(lastKey);
+    const code = preferred && rows.some(p => p.code === preferred) ? preferred : rows[0]?.code;
+    if (code) write(lastKey, code);
     // Repaint navigation once the restored workspace reveals its contest.
     this.shell(); host = this.host.querySelector<HTMLElement>("#tm-content")!;
     // Contest header + problem strip rebuilt to the official 1.0.9 anatomy (audit round, pass #5):
@@ -1319,7 +1317,7 @@ export class TmathApp {
     const dlText = deadlineAt ? new Date(deadlineAt).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }) : null;
     const modeTxt = ptype != null && ptype > 0 ? text("contests.virtualMode").replace("#n", String(ptype)) : ptype === -1 ? text("contests.spectatorMode") : text("contests.officialMode");
     const tab = (p: any, i: number) => {
-      const active = params.get("code") === p.code ? " active" : "";
+      const active = code === p.code ? " active" : "";
       const score = this.scoreClass(p.score_status);
       // pass #127 (He): the problem title + identifier code ride the tab as a tooltip —
       // the statement pane no longer repeats them as a heading
@@ -1381,7 +1379,7 @@ export class TmathApp {
       if (!alive() || leftAuto) { window.clearInterval(pollState); return; }
       if (document.hidden || polling) return;
       polling = true;
-      void api.workspace(auth.accessToken()!, key, { participation_id: this.part }).then(ws => {
+      void api.workspace(auth.accessToken()!, key).then(ws => {
         if (!alive() || leftAuto) return;
         const pid = participation(ws);
         if (pid == null) { leaveContestView("leftAuto"); return; }
@@ -1404,14 +1402,13 @@ export class TmathApp {
       if (expiry != null) window.clearTimeout(expiry);
     };
     const refresh = host.querySelector<HTMLButtonElement>('[data-action="refresh-problems"]');
-    if (refresh) refresh.onclick = () => this.go("workspace", params.get("code") ? { contest: key, code: params.get("code")! } : { contest: key });
+    if (refresh) refresh.onclick = () => this.go("workspace", code ? { contest: key, code } : { contest: key });
     host.querySelectorAll<HTMLButtonElement>("[data-code]").forEach(b => b.onclick = () => this.go("workspace",{contest:key,code:b.dataset.code!}));
     host.querySelector<HTMLButtonElement>('[data-action="leave"]')!.onclick = async event => {
       const b = event.currentTarget as HTMLButtonElement; b.disabled = true;
       try { await api.leave(auth.accessToken()!,key); if (alive()) { this.contest = null; this.part = null; this.go("contests"); } }
       catch(e) { if (alive()) { host.querySelector("#tm-workspace-message")!.innerHTML = errorBox(e); b.disabled = false; } }
     };
-    const code = params.get("code") ?? rows[0]?.code;
     const solveHost = host.querySelector<HTMLElement>("#tm-solve-host")!;
     if (code) this.solve(solveHost,code,key); else solveHost.innerHTML = empty();
   }

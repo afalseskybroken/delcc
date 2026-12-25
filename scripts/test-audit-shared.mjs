@@ -58,6 +58,19 @@ test('Pending-intent cache reload observes a persisted browser record',async()=>
  await m.savePendingSubmissionIntent(intent);m.resetPendingSubmissionIntentCacheForTests();
  assert.deepEqual(plain(await m.listPendingSubmissionIntents('alice')),[intent]);
 });
+test('Workspace reads send both opening parameters or neither',async()=>{
+ const urls=[];
+ const f=await fixture(['api'],{stubs:{'./device':{deviceId:()=>'device-fixture'},'./server-clock':{observeServerTime(){}},
+  './transport':{transport:async(method,url)=>{assert.equal(method,'GET');urls.push(url);return{status:200,json:{},text:'{}'}}}}});
+ const {api}=f.get('api');
+ for(const options of [undefined,{participation_id:42},{problem_code:'B'},{participation_id:42,problem_code:'  '},
+   ...[null,0,-1,1.5,'42',Number.MAX_SAFE_INTEGER+1].map(participation_id=>({participation_id,problem_code:'B'}))]){
+  await api.workspace('fixture-token','contest/a',options);
+  assert.match(urls.at(-1),/\/contests\/contest%2Fa\/workspace$/);
+ }
+ await api.workspace('fixture-token','contest/a',{participation_id:42,problem_code:'B&1'});
+ assert.match(urls.at(-1),/\/workspace\?participation_id=42&problem_code=B%261$/);
+});
 test('Contest submission receipt recovery reuses the original idempotency key and required contract fields',async()=>{
  const calls=[];const response={detail:'accepted',submission_id:73,replaced_existing:false};
  const f=await fixture(['api'],{stubs:{'./device':{deviceId:()=>'device-fixture'},'./server-clock':{observeServerTime(){}},'./transport':{transport:async(...args)=>{calls.push(args);return{status:200,json:response,text:JSON.stringify(response)}}}}});

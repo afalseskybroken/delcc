@@ -417,15 +417,15 @@ export const api = {
     raw(`/contests/${encodeURIComponent(key)}/join`, { method: "POST", body: {}, token: t }),
   leave: (t: string, key: string) =>
     raw(`/contests/${encodeURIComponent(key)}/leave`, { method: "POST", body: {}, token: t }),
-  // pass #197 (NEXT-PARITY-112): the live spec added participation_id + problem_code query
-  // params to the workspace read. Passing the values we already hold lets the server skip
-  // re-resolving them; both are optional and the old bare call stays valid.
-  workspace: (t: string, key: string, o: { participation_id?: number | null; problem_code?: string } = {}) => {
-    const q = new URLSearchParams();
-    if (Number.isSafeInteger(o.participation_id) && (o.participation_id as number) > 0) q.set("participation_id", String(o.participation_id));
-    if (o.problem_code) q.set("problem_code", o.problem_code);
-    const qs = q.toString();
-    return raw(`/contests/${encodeURIComponent(key)}/workspace${qs ? `?${qs}` : ""}`, { token: t });
+  // Either parameter switches the server into problem-opening mode, which requires both.
+  workspace: (t: string, key: string, opening?: { participation_id: number; problem_code: string }) => {
+    const path = `/contests/${encodeURIComponent(key)}/workspace`;
+    if (!opening || !Number.isSafeInteger(opening.participation_id) || opening.participation_id <= 0 ||
+        typeof opening.problem_code !== "string" || !opening.problem_code.trim()) {
+      return raw(path, { token: t });
+    }
+    const query = new URLSearchParams({ participation_id: String(opening.participation_id), problem_code: opening.problem_code });
+    return raw(`${path}?${query}`, { token: t });
   },
   contestProblems: (t: string, key: string): Promise<ContestProblem[]> =>
     raw(`/contests/${encodeURIComponent(key)}/problems`, { token: t }),

@@ -35,6 +35,8 @@ function moduleFactory(file, name) {
   return compile(sf.statements.filter(n => !ts.isImportDeclaration(n)).map(n => n.getText(sf)).join('\n')) + '\nreturn ' + name + ';';
 }
 const code = Object.fromEntries(['syncContestState', 'workspace', 'solve', 'dropProblemsIndex', 'warmProblemsIndex', 'sweepWalk', 'sweepPage', 'rankings', 'fetchAllUsers', 'hydrateRankingsCache'].map(name => [name, method(name)]));
+code.shell = method('shell');
+code.go = method('go');
 code.homework = moduleFactory('src/tmath/homework.ts', 'mountHomework');
 code.community = moduleFactory('src/tmath/community.ts', 'mountCommunity');
 {
@@ -114,6 +116,63 @@ try {
       return results;
     });
     assert.deepEqual(result, [['current', 'old', 11, 1], ['session', null, null, 0], ['new-contest', 'newer', 22, 0], ['stopped', null, null, 0]]);
+  });
+
+  await test('Workspace restores the selected tab after Rankings and the solver submission redirect', async page => {
+    const result = await page.evaluate(async () => {
+      const calls = [], selections = [], routes = [];
+      let solver, participation_id = 7, problems = [{code: 'A'}, {code: 'B'}];
+      const location = { hash: '#/workspace?contest=c1' };
+      const api = { async workspace(_token, key, opening) {
+        calls.push([key, opening ?? null]);
+        return { contest: {key}, participation_id, problems };
+      } };
+      const noop = () => '';
+      const app = {
+        host: h.host, prefs: {}, contest: null, part: null, route: 'workspace', serverClockTicker: 1,
+        wireThemeMenus: noop, bindBanner: noop, paintUpdateDot: noop, paintServerClock: noop,
+        scoreClass: noop, scoreText: noop, probLabel: p => p.code,
+        go: h.make('go', {location}),
+        shell: h.make('shell', {titles: {}, navIcons: {}, releaseDebugPin: noop, brand: noop, phIcon: noop,
+          sanitizeFooterNote: noop, FOOTER_NOTE_KEY: 'footer', manifest: {}, themeMenuHtml: noop, avatarHtml: noop, cachedAvatar: noop}),
+        solve: h.make('solve', { mountSolve: (_host, args) => { solver = args; return noop; } }),
+        workspace: h.make('workspace', {api}),
+      };
+      const render = async () => {
+        app.disposeView?.(); app.disposeView = null;
+        const [route, query] = location.hash.slice(2).split('?');
+        app.route = route; routes.push(route); app.shell();
+        if (route !== 'workspace') return;
+        await app.workspace(h.host.querySelector('#tm-content'), new URLSearchParams(query), () => true);
+        selections.push([solver.code, h.host.querySelector('.tm-contest-tab.active')?.dataset.code, solver.participationId]);
+      };
+      const click = async selector => { h.host.querySelector(selector).click(); await render(); };
+      await render();
+      await click('[data-code="B"]');
+      await click('[data-route="rankings"]');
+      participation_id = 8;
+      await click('[data-route="workspace"]');
+      solver.onSubmissions(); await render();
+      await click('[data-route="workspace"]');
+      await click('[data-action="refresh-problems"]');
+      await click('[data-route="rankings"]');
+      problems = [{code:'A'}];
+      await click('[data-route="workspace"]');
+      const saved = h.storage.get('delcc-contest-last:c1');
+      problems = [{code:'X'}, {code:'Y'}]; participation_id = 9;
+      location.hash = '#/workspace?contest=c2&code=Y'; await render();
+      participation_id = null;
+      h.fire(h.timer(20_000)[0]); await h.flush();
+      return {calls, selections, routes, saved, exit: [location.hash, app.part, app.contest, h.timers.size]};
+    });
+    assert.deepEqual(result.routes, ['workspace','workspace','rankings','workspace','submissions','workspace','workspace','rankings','workspace','workspace']);
+    assert.deepEqual(result.selections, [['A','A',7],['B','B',7],['B','B',8],['B','B',8],['B','B',8],['A','A',8],['Y','Y',9]]);
+    assert.deepEqual(result.calls, [
+      ['c1',null], ['c1',{participation_id:7,problem_code:'B'}], ['c1',null], ['c1',null],
+      ['c1',{participation_id:8,problem_code:'B'}], ['c1',null], ['c2',null], ['c2',null],
+    ]);
+    assert.equal(result.saved, 'A');
+    assert.deepEqual(result.exit, ['#/contests', null, null, 0]);
   });
 
   await test('contest clock starts on server time and deadline extension cancels pending expiry', async page => {
