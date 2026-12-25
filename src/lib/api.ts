@@ -138,6 +138,7 @@ export interface ContestProblem {
 }
 
 export interface ContestProblemDetail extends ContestProblem {
+  forbidden_words?: string[] | string;
   statement: string;
   allowed_languages: string[];
   io_method: unknown; version_update: number;
@@ -158,6 +159,7 @@ export interface ProblemListItem {
 }
 
 export interface ProblemDetail extends ProblemListItem {
+  forbidden_words?: string[] | string;
   authors: string[]; curators: string[]; time_limit: number; memory_limit: number;
   short_circuit: boolean; allowed_languages: string[];
   language_resource_limits: unknown[]; statement: string;
@@ -497,8 +499,8 @@ export const api = {
   // pass #197 (Official 1.1.2 parity, NEXT-PARITY-112): the contest HISTORY surface the
   // 1.1.2 client added and the live 2026-12-20 spec documents (3 paths, gated by
   // ContestDetail/ListItemSchema.can_view_submission_history). It differs from
-  // /contests/{key}/submissions: paged (page, page_size 1..100) and it carries every
-  // participant's rows, not just the caller's participation.
+  // /contests/{key}/submissions: paged (page, page_size 1..100), with per-row
+  // usernames and explicit detail/source permissions. Visibility is server-defined.
   contestSubmissionHistory: (t: string, key: string, o: { page?: number; page_size?: number } = {}): Promise<any> => {
     // the spec's paging bounds are hard: a bad value degrades to the documented default
     const requestedSize = Number(o.page_size);

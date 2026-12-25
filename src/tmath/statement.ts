@@ -253,12 +253,7 @@ export function renderStatement(host: HTMLElement, rawSource: string, options: S
     if (!parsed) continue;
     samples.push(...parsed);
     component.classList.add("tm-samples");
-    // pass #127 (He: "Inaccurate I/O block compared to official. Rip from it"): the
-    // tabbed panels are GONE — official's own presentation is stacked labeled blocks
-    // with a floating Copy chip inside each box, every sample visible at once (a
-    // contestant should never have to click to see the second case). The boxes are
-    // DIVs (not pre) so the generic code-copy wrapper below cannot double-wrap them;
-    // the Copy chip mirrors the statement's own copy-button feedback keys.
+    // Keep sample controls in their own header so they never cover the input.
     component.replaceChildren(...parsed.map((s, i) => {
       const block = document.createElement("div");
       block.className = "tm-sample-block";
@@ -276,6 +271,9 @@ export function renderStatement(host: HTMLElement, rawSource: string, options: S
         label.textContent = t(cellIndex === 0 ? "problem.input" : "problem.output");
         const box = document.createElement("div");
         box.className = "tm-sample-box";
+        const header = document.createElement("div");
+        header.className = "tm-sample-header";
+        header.append(label);
         // pass #197 (Official 1.1.2 parity): the optional run hook turns each sample into a
         // one-click local run. The sample data is the same strict v1 parse the CPH import
         // already trusts; the callback decides what running means.
@@ -284,8 +282,8 @@ export function renderStatement(host: HTMLElement, rawSource: string, options: S
           runBtn.type = "button";
           runBtn.className = "tm-sample-run";
           runBtn.textContent = t("problem.runSample");
-          runBtn.addEventListener("click", () => options.onRunSample!(s));
-          box.append(runBtn);
+          on(runBtn, "click", () => options.onRunSample!(s));
+          header.append(runBtn);
         }
         const copy = document.createElement("button");
         copy.type = "button";
@@ -313,8 +311,9 @@ export function renderStatement(host: HTMLElement, rawSource: string, options: S
         const body = document.createElement("div");
         body.className = "tm-sample-pre";
         body.textContent = content;
-        box.append(copy, body);
-        cell.append(label, box);
+        header.append(copy);
+        box.append(header, body);
+        cell.append(box);
         block.append(cell);
       }
       return block;

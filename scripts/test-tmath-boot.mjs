@@ -46,7 +46,7 @@ try {
       window.__csp.push(`${e.violatedDirective} src=${e.sourceFile || "inline"} target=${e.target?.nodeName || "?"}`);
     });
   });
-  await page.evaluate(async () => { window.boot = await import("/src/tmath/index.ts"); });
+  await page.evaluate(async () => { await import("/src/app.css"); window.boot = await import("/src/tmath/index.ts"); });
   await page.evaluate(() => window.boot.bootTmath());
   await page.waitForSelector(".tm-login-page", { timeout: 20000 });
   // the boot rendered the real login view (the pre-session surface — the sidebar
@@ -55,6 +55,16 @@ try {
   assert.equal(await page.locator(".tm-login-page").count(), 1);
   assert.equal(await page.locator(".tm-login-brand").count(), 1);
   assert.equal(await page.locator('[data-action="google"]').count(), 1);
+  assert.equal(await page.locator(".tm-login-card h1").count(), 1);
+  assert.equal(await page.locator(".tm-login-card").evaluate(el => el.offsetWidth), 356);
+  const capture = async (target, name) => {
+    if (process.env.DELCC_UI_SHOTS) await target.screenshot({path: process.env.DELCC_UI_SHOTS + "/" + name + ".png"});
+  };
+  await capture(page, "login");
+  await page.setViewportSize({ width: 375, height: 750 });
+  assert.equal(await page.locator(".tm-login-brand").isVisible(), false);
+  await capture(page, "login-mobile");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   const violations = await page.evaluate(() => window.__csp);
   const tolerated = violations.filter(v =>
     (v.startsWith("script-src-attr src=") && v.includes("/node_modules/.vite/deps/") && v.endsWith("target=#document"))
@@ -62,6 +72,16 @@ try {
   const others = violations.filter(v => !tolerated.includes(v));
   assert.deepEqual(others, [], `unexpected CSP violations during boot: ${others.join("; ")}`);
   console.log(`TMATH boot: the login view rendered and the production CSP held through the real boot path (${violations.length} tolerated, 0 unexpected).`);
+  await page.evaluate(async () => {
+    const { api } = await import("/src/lib/api.ts");
+    const auth = await import("/src/lib/auth.ts");
+    api.logout = async () => ({});
+    auth.seed({ access_token: "offline-fixture", refresh_token: "offline-fixture", token_type: "bearer", access_expires_in: 3600, refresh_expires_in: 7200 });
+    location.hash = "#/settings";
+  });
+  await page.locator('[data-action="logout"]').click({ timeout: 5000 });
+  await page.waitForSelector("#tm-logout-status:visible", { timeout: 5000 });
+  assert.match(await page.locator("#tm-logout-status").innerText(), /revoked/);
 
   // Isolate boot's document handlers so they cannot navigate fixture button clicks.
   const rankingContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -827,6 +847,49 @@ try {
   const finalHash = `#/rankings?${new URLSearchParams({ contest: endedContest.key, board: "final", sourcePage: "3", sourceSearch })}`;
   const route = options => ranking.evaluate(options => window.renderContestRoute(options), { hash: finalHash, contests: [endedContest], ...options });
   await ranking.evaluate(({ rows, problems }) => { window.fixtureRows = rows; window.fixtureProblems = problems; }, { rows, problems });
+
+  await check("contest navigation, responsive grid and explicit permission for personal history", async () => {
+    const allowed = { ...endedContest, can_view_submission_history: true };
+    const contests = [allowed, ...[false, "true", 1, null].map((flag, i) => ({ ...allowed, key: "history-" + i, can_view_submission_history: flag })),
+      { ...allowed, key: "future", end_time: "2099-01-02T00:00:00Z" }];
+    await route({ hash: "#/contests?page=3", contests });
+    assert.deepEqual(await ranking.locator(".tm-nav button").evaluateAll(bs => bs.map(b => b.dataset.route)),
+      ["contests", "homework", "problems", "submissions", "rankings", "account", "settings"]);
+    await ranking.locator(".tm-skip").focus();
+    await ranking.keyboard.press("Enter");
+    assert.equal(await ranking.evaluate(() => document.activeElement.id), "tm-content");
+    assert.equal(await ranking.evaluate(() => location.hash), "#/contests?page=3");
+    assert.equal(await ranking.locator("[data-ended-history]").count(), 1);
+    const columns = () => ranking.locator(".tm-contest-rows").first().evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length);
+    assert.equal(await columns(), 2);
+    await ranking.evaluate(() => { document.activeElement.blur(); window.scrollTo(0, 0); });
+    assert.equal(await ranking.locator(".tm-main").evaluate(el => [...el.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim())), false);
+    await capture(ranking, "contests");
+    await ranking.setViewportSize({ width: 375, height: 812 });
+    try {
+      assert.equal(await columns(), 1);
+      await ranking.evaluate(() => window.scrollTo(0, 0));
+      await capture(ranking, "contests-mobile");
+      assert.ok(await ranking.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    } finally { await ranking.setViewportSize({ width: 1440, height: 900 }); }
+    await ranking.locator("[data-ended-history]").click();
+    const [nav] = await ranking.evaluate(() => window.navigationCalls);
+    assert.equal(nav.route, "submissions"); assert.equal(nav.params.mine, "1");
+    assert.deepEqual(await ranking.evaluate(() => [window.joinCalls, window.workspaceCalls]), [[], []]);
+    await ranking.evaluate(() => {
+      window.rankingModules.api.contestSubmissionHistory = async () => ({
+        items: ["other", "fixture-self"].map((user, i) => ({ id: i + 1, user, problem: "fixture-p1",
+          date: "2020-01-01T00:00:00Z", is_terminal: true, result: "AC", can_view_source: "true", can_view_detail: false }))
+      });
+    });
+    await route({ hash: "#/submissions?" + new URLSearchParams(nav.params), contests: [] });
+    assert.deepEqual(await ranking.locator("[data-source]").evaluateAll(bs => bs.map(b => [b.dataset.source, b.disabled])), [["2", true]]);
+    assert.equal(await ranking.locator(".tm-result-pill").innerText(), "Đúng");
+    assert.equal(await ranking.locator(".tm-result-pill").getAttribute("title"), "AC");
+    await route({ hash: "#/settings" });
+    assert.equal(await ranking.locator(".tm-settings-grid > section").count(), 3);
+    await capture(ranking, "settings");
+  });
 
   await check("ended-card permission is strict and its separate action never joins or sets an active contest", async () => {
     const items = [endedContest, ...[false, "true", 1, null].map((flag, i) => ({ ...endedContest, key: `flag-${i}`, can_view_ended_leaderboard: flag })),

@@ -71,8 +71,16 @@ try {
   const row = (index, input, output) => `<div class="tmath-sample" data-sample-index="${index}"><div class="tmath-sample-input"><pre><code>${input}</code></pre></div><div class="tmath-sample-output"><pre><code>${output}</code></pre></div></div>`;
   const samples = `<div class="tmath-samples" data-tmath-component="samples" data-tmath-version="1">${row(0, "2 3\n", "5\n")}${row(1, " 7 8\n", "15\n")}</div>`;
   assert.deepEqual(await render(samples), [{ input: "2 3\n", output: "5\n" }, { input: " 7 8\n", output: "15\n" }]);
-  // pass #128: official-rip presentation — every sample visible at once, labeled boxes
-  // with a floating Copy chip; no tabs to click through
+  await page.evaluate(markup => {
+    window.rendered.dispose();
+    window.rendered = window.statement.renderStatement(document.getElementById("host"), markup, {
+      onRunSample: sample => { window.ranSample = sample; }
+    });
+  }, samples);
+  assert.equal(await page.locator(".tm-sample-header .tm-sample-run").count(), 2);
+  assert.equal(await page.locator(".tm-sample-header .tm-sample-copy").count(), 4);
+  await page.locator(".tm-sample-run").last().click();
+  assert.deepEqual(await page.evaluate(() => window.ranSample), { input: " 7 8\n", output: "15\n" });
   assert.equal(await page.locator(".tm-sample-block").count(), 2);
   assert.equal(await page.locator(".tm-sample-copy").count(), 4, "Input + Output each carry a Copy chip");
   assert.equal(await page.locator(".tm-sample-tag").count(), 2, "multi-sample sets carry Sample-N tags");

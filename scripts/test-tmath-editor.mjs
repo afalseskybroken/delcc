@@ -20,6 +20,7 @@ const server = await createServer({
       // Private regression control can substitute the original wrapper without
       // modifying production files or the normal CI test's import path.
       if (oldEditor && id.endsWith("/src/tmath/editor.ts")) return oldEditor;
+      if (id.endsWith("/src/tmath/editor.ts")) return code + "\nwindow.fixtureMonaco = monaco.editor;";
     },
     configureServer(s) {
       s.middlewares.use("/__editor_font__", (_rq, rs) => {
@@ -47,6 +48,7 @@ try {
     await import("/src/app.css");
     await import("/src/tmath/tmath.css");
     await import("/src/tmath/solve.css");
+    await import("/src/tmath/solve.ts");
     const [{ createEditor }, prefs] = await Promise.all([
       import("/src/tmath/editor.ts"), import("/src/tmath/preferences.ts"),
     ]);
@@ -196,6 +198,150 @@ try {
   assert.equal(await page.evaluate(() => window.fontListeners.size), 0);
   assert.deepEqual(errors, [], "font completion after disposal must not access a retired editor");
   console.log("Monaco: initial/late font geometry, continued typing, middle edits, undo and disposed pending-font ownership passed.");
+  await page.evaluate(async () => {
+    const store = new Map();
+    window.runRequests = [];
+    window.__TAURI_INTERNALS__ = { invoke: async (cmd, payload) => {
+      if (cmd === "secure_get") return store.get(payload.name) ?? null;
+      if (cmd === "secure_put") {
+        if (payload.name === "submission-intents" && window.rotateOnSave) window.fixturePart++;
+        store.set(payload.name, payload.plaintext);
+        return;
+      }
+      if (cmd === "cph_detect") return [{ lang_key: "python", binary: "python", label: "Python", version: "3" }];
+      if (cmd !== "cph_run") throw Error(cmd);
+      const req = payload.req;
+      window.runRequests.push(structuredClone(req));
+      if (window.runFailure === "bridge") throw Error("fixture unavailable");
+      if (window.runFailure) return { compile_ok: window.runFailure !== "compile", compile_log: "fixture log",
+        cancelled: window.runFailure === "cancel", sandboxed: false, results: [] };
+      const failed = window.runRequests.length === 2;
+      return { compile_ok: true, compile_log: "", sandboxed: true, results: req.cases.map(c => ({
+        id: c.id, verdict: failed ? "RE" : c.expected ? "AC" : "RAN", stdout: failed ? "" : "24\n",
+        stderr: failed ? "Traceback <tag>\n" + "line\n".repeat(80) : "", time_ms: 5, exit_code: failed ? 1 : 0,
+      })) };
+    }};
+    const { mountSolve } = await import("/src/tmath/solve.ts");
+    const { savePendingSubmissionIntent } = await import("/src/lib/submission-intents.ts");
+    const { loadPreferences, applyPreferences } = await import("/src/tmath/preferences.ts");
+    const { api } = await import("/src/lib/api.ts");
+    const auth = await import("/src/lib/auth.ts");
+    auth.seed({ access_token: "offline-fixture", refresh_token: "offline-fixture" });
+    api.contestSubmissionIntent = () => new Promise(resolve => { window.finishLookup = resolve; });
+    api.submitContestRecovering = async () => { window.posted = true; return { submission_id: 19 }; };
+    window.fixturePart = 5;
+    api.submissions = async () => [];
+    applyPreferences({ ...loadPreferences(), theme: "dark", locale: "vi-VN" });
+    await savePendingSubmissionIntent({ id: crypto.randomUUID(), owner: "tester", participationId: 5,
+      contestKey: "contest", problemCode: "A", languageKey: "PY3", source: "print(1)", createdAt: Date.now() });
+    await savePendingSubmissionIntent({ id: crypto.randomUUID(), owner: "tester", participationId: 5,
+      contestKey: "contest", problemCode: "A", languageKey: "OLD", source: "print(1)", createdAt: Date.now() });
+    document.querySelector("#app").innerHTML = '<div class="tm-shell"><main class="tm-content tm-main"></main></div>';
+    window.disposeSolve = mountSolve(document.querySelector("main"), {
+      code: "A", username: "tester", contestKey: "contest", get participationId() { return window.fixturePart; }, preferences: loadPreferences(),
+      onSubmissions() { window.lateRedirect = true; },
+      loadDetail: async () => ({ code: "A", name: "Test", statement: "Calculate the sum.",
+        time_limit: 1, memory_limit: 65536, io_method: {method: "standard"},
+        allowed_languages: ["PY3", "CPP17"], can_submit: true, forbidden_words: "aa aa [x]" })
+    });
+  });
+  const submit = page.locator("[data-submit]");
+  await page.waitForSelector("[data-monaco] .monaco-editor");
+  assert.equal(await page.locator(".tm-contest-editor-actions [data-language-menu]").count(), 1);
+  assert.equal(await page.locator(".tm-contest-editor-actions [data-submit]").count(), 1);
+  assert.equal(await page.locator(".tm-contest-editor-actions").evaluate(el => getComputedStyle(el).position), "sticky");
+  assert.equal(await submit.innerText(), "Nộp lần mới");
+  const changeSource = code => page.evaluate(async code => {
+    const editor = window.fixtureMonaco;
+    editor.getModels()[0].setValue(code);
+    return editor.getModelMarkers({ owner: "forbidden-words" }).map(m => m.startColumn).sort();
+  }, code);
+  assert.deepEqual(await changeSource("aaa [x]"), [1, 2, 5]);
+  assert.ok(await submit.isDisabled());
+  assert.ok(await page.locator("[data-forbidden-error]").isVisible());
+  assert.ok(await page.locator("[data-io-tab]").evaluateAll(tabs => tabs.every(el => el.scrollHeight <= el.clientHeight + 1)));
+  await page.waitForFunction(() => document.querySelector(".squiggly-error"));
+  if (process.env.DELCC_UI_SHOTS) await page.screenshot({path: process.env.DELCC_UI_SHOTS + "/solver.png"});
+  assert.deepEqual(await changeSource("AA x"), []);
+  assert.ok(await submit.isEnabled());
+  await page.locator('[data-run="stdin"]').click({timeout: 5000});
+  await page.waitForFunction(() => window.runRequests.length === 1);
+  assert.equal(await page.evaluate(() => window.runRequests[0].fileIo), undefined);
+  await submit.click();
+  assert.match(await page.locator("[data-confirm-submit]").innerText(), /biên nhận/);
+  await page.locator('[data-confirm="back"]').click();
+  const pending = page.locator(".tm-pending-intent-row");
+  assert.ok(await pending.filter({hasText:"OLD"}).locator("button").last().isDisabled());
+  await pending.filter({hasText:"PY3"}).locator("button").first().click();
+  assert.ok(await submit.isDisabled());
+  await page.evaluate(async () => {
+    window.disposeSolve();
+    window.finishLookup({ submission_id: 17 });
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  assert.equal(await page.evaluate(() => !!window.lateRedirect), false);
+  assert.deepEqual(errors, []);
+  await page.evaluate(async () => {
+    const { mountSolve } = await import("/src/tmath/solve.ts");
+    const { loadPreferences } = await import("/src/tmath/preferences.ts");
+    window.disposeSolve = mountSolve(document.querySelector("main"), {
+      code: "JSON02", username: "tester", contestKey: "contest", get participationId() { return window.fixturePart; },
+      preferences: loadPreferences(), onSubmissions() { throw Error("unexpected submission"); },
+      loadDetail: async () => ({
+        code: "JSON02", name: "JSON", time_limit: 1, memory_limit: 65536, allowed_languages: ["PY3"],
+        io_method: { method: "file", input: "JSON02.INP", output: "JSON02.OUT" },
+        statement: '<div class="tmath-samples" data-tmath-component="samples" data-tmath-version="1"><div class="tmath-sample" data-sample-index="0"><div class="tmath-sample-input"><pre><code>{"scores":[8,4,9,3]}\n</code></pre></div><div class="tmath-sample-output"><pre><code>24\n</code></pre></div></div></div>'
+      })
+    });
+  });
+  await page.waitForSelector("[data-monaco] .monaco-editor");
+  await changeSource('print(open("JSON02.INP").read())');
+  const sample = page.locator(".tm-sample-run");
+  const log = page.locator("[data-manual-stdout]");
+  await sample.click();
+  await page.waitForSelector("[data-manual-stdout] .tm-result-pill.bad", { timeout: 5000 });
+  assert.match(await log.textContent(), /^RE\nstderr:\nTraceback <tag>/);
+  assert.equal(await log.locator("pre, tag").count(), 0, "one console, escaped stderr");
+  assert.ok(await page.locator('[data-run="stdin"]').isEnabled());
+  assert.equal(await page.locator("[data-case-select] option").count(), 0);
+  await sample.click();
+  await page.waitForSelector("[data-manual-stdout] .tm-result-pill.ok");
+  assert.match(await log.textContent(), /^AC\n24/);
+  await page.locator('[data-io-tab="input"]').click();
+  await page.locator("[data-manual-stdin]").fill("manual");
+  await page.locator('[data-run="stdin"]').click();
+  await page.locator('[data-action="toggle-cph-options"]').click();
+  await page.locator("[data-import-samples]").click();
+  await page.locator('[data-run="case"]').click();
+  await page.locator('[data-run="all"]').click();
+  await page.waitForFunction(() => window.runRequests.length === 6);
+  const requests = await page.evaluate(() => window.runRequests.slice(1));
+  for (const req of requests) assert.deepEqual(req.fileIo, { input: "JSON02.INP", output: "JSON02.OUT" });
+  assert.deepEqual(requests.map(req => req.cases[0].input), [0, 1, 2, 3, 4].map(i => i === 2 ? "manual" : '{"scores":[8,4,9,3]}\n'));
+  assert.ok(requests[0].cases[0].expected === "24\n");
+  assert.ok(await page.locator("[data-case-count].accepted").count());
+  for (const failure of ["bridge", "compile", "cancel", "missing"]) {
+    await page.evaluate(f => { window.runFailure = f; }, failure);
+    await page.locator('[data-run="case"]').click();
+    await page.waitForSelector('[data-run="case"]:enabled');
+    assert.equal(await page.locator("[data-case-count].accepted").count(), 0);
+    assert.doesNotMatch(await page.locator("[data-case-select]").innerText(), /\bAC\b/);
+    assert.ok((await log.innerText()).trim());
+    if (failure === "compile") assert.equal(await log.innerText(), "fixture log");
+    if (failure === "bridge") assert.match(await log.innerText(), /fixture unavailable/);
+    assert.ok(await sample.isEnabled());
+  }
+  await changeSource('print("JSON02.INP JSON02.OUT")');
+  await page.evaluate(() => { window.rotateOnSave = true; });
+  await submit.click();
+  await page.locator('[data-confirm="yes"]').click();
+  await page.waitForFunction(() => window.fixturePart > 5 && !document.querySelector("[data-submit]").disabled);
+  assert.equal(await page.evaluate(() => !!window.posted), false);
+  assert.equal(await page.locator(".tm-pending-intent-row").count(), 0);
+  await page.evaluate(() => window.disposeSolve());
+  assert.deepEqual(errors, []);
+  console.log("File I/O: statement retry, runtime errors, manual and CPH runs passed.");
+  console.log("Contest toolbar, pending receipt warning, literal forbidden words and overlapping markers passed.");
 } finally {
   await browser?.close();
   await server.close();

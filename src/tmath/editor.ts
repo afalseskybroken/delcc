@@ -53,6 +53,25 @@ export function createEditor(host: HTMLElement, value: string, language: string,
   }
   return {
     getValue: () => model.getValue(),
+    markForbidden: (words: readonly string[], message: string) => {
+      if (disposed) return;
+      const markers: monaco.editor.IMarkerData[] = [];
+      const code = model.getValue();
+      // Match literal, overlapping substrings. Only rendering is capped; the
+      // solver checks the entire source independently of editor availability.
+      for (const word of words) {
+        if (!word) continue;
+        for (let i = code.indexOf(word); i !== -1; i = code.indexOf(word, i + 1)) {
+          const start = model.getPositionAt(i), end = model.getPositionAt(i + word.length);
+          markers.push({ severity: monaco.MarkerSeverity.Error, message: message + ": " + word,
+            startLineNumber: start.lineNumber, startColumn: start.column,
+            endLineNumber: end.lineNumber, endColumn: end.column });
+          if (markers.length >= 500) break;
+        }
+        if (markers.length >= 500) break;
+      }
+      monaco.editor.setModelMarkers(model, "forbidden-words", markers);
+    },
     runAction: (action: "undo" | "redo" | "findReplace") => {
       if (disposed || !editor) return;
       editor.focus();

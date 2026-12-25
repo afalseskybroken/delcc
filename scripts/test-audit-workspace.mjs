@@ -177,12 +177,15 @@ try {
 
   await test('contest clock starts on server time and deadline extension cancels pending expiry', async page => {
     const result = await page.evaluate(async () => {
-      const initial = { contest: { key: 'c1', name: 'Contest' }, participation: { id: 7 }, problems: [], server_time: new Date(h.now - 60_000).toISOString(), deadline_at: new Date(h.now - 30_000).toISOString() };
+      const initial = { contest: { key: 'c1', name: 'Contest', is_exam_contest: true }, participation: { id: 7 }, problems: [], server_time: new Date(h.now - 60_000).toISOString(), deadline_at: new Date(h.now - 30_000).toISOString() };
       const pending = [], calls = [];
       const api = { workspace() { calls.push('workspace'); if (calls.length === 1) return Promise.resolve(initial); const d = h.defer(); pending.push(d); return d.promise; }, contestProblems: async () => [] };
       const app = { contest: null, part: null, host: { querySelector: () => h.host }, shell() {}, go: (...args) => h.navigations.push(args), disposeView: null };
       await h.make('workspace', { api }).call(app, h.host, new URLSearchParams('contest=c1'), () => true);
       const initialClock = h.host.querySelector('[data-clock]').textContent;
+      const toggle = h.host.querySelector('[data-exam-toggle]');
+      toggle.click();
+      const collapsed = toggle.getAttribute('aria-expanded') === 'false' && toggle.classList.contains('danger');
       h.now += 30_000; h.fire(h.timer(1000)[0]);
       const expired = Boolean(h.timer(1500));
       const poll = h.timer(20_000)[0]; h.fire(poll); h.fire(poll);
@@ -190,9 +193,10 @@ try {
       pending.shift().resolve({ participation_id: 8, server_time: new Date(h.now).toISOString(), deadline_at: new Date(h.now + 120_000).toISOString() }); await h.flush();
       const renewed = { part: app.part, clock: h.host.querySelector('[data-clock]').textContent, expiry: Boolean(h.timer(1500)) };
       app.disposeView();
-      return { initialClock, expired, during, renewed, timers: h.timers.size, navigations: h.navigations };
+      return { initialClock, collapsed, expired, during, renewed, timers: h.timers.size, navigations: h.navigations };
     });
     assert.equal(result.initialClock, '00:00:30'); assert.equal(result.expired, true);
+    assert.equal(result.collapsed, true);
     assert.equal(result.during, 2, 'slow workspace poll prevents another dispatch');
     assert.deepEqual(result.renewed, { part: 8, clock: '00:02:00', expiry: false });
     assert.equal(result.timers, 0); assert.deepEqual(result.navigations, []);
@@ -392,11 +396,11 @@ try {
     });
     assert.deepEqual(result, { overlap: 1, followup: 2, hiddenCalls: 2, calls: 4, paints: [[1], [2], [3]], closes: 1, timers: 0, refreshCallable: 'function' });
   });
-  await test('contest history refresh retains has_more and avoids own-row streams or polling', async page => {
+  await test('contest history refresh retains has_more and only refreshes pending history, without participation streams', async page => {
     const result = await page.evaluate(async () => {
       const calls = [], totals = [], pendingPayloads = [
-        { items: [{ submission_id: 41 }], has_more: true },
-        { items: [{ submission_id: 42 }], has_more: false },
+        { items: [{ submission_id: 41, is_terminal: false }], has_more: true },
+        { items: [{ submission_id: 42, is_terminal: true }], has_more: false },
       ]; let opens = 0, starts = 0, stops = 0, disposed = false;
       const env = { alive: () => !disposed, isContestScope: true, contestKey: 'fixture', scopeRaw: 'contest:fixture', page: 2, pageSize: 20,
         serverScope: '', serverProblem: '', serverUser: '', result: '', historyWanted: true, historyHasMore: true,
@@ -410,12 +414,16 @@ try {
       const app = { contest: { key: 'different' }, part: 7, pager: (_host, _page, _visible, _params, _size, total) => totals.push(total), disposeView: null };
       const actions = new Function(...Object.keys(scope), body)(...Object.values(scope)).call(app);
       await h.flush(); await actions.quietRefresh(); await h.flush();
-      h.now += 1500; await actions.quietRefresh(); await h.flush();
+      const timer = h.timer(15_000);
+      const participationPoll = !!h.timer(10_000);
+      h.now += 15_000; h.fire(timer[0]); await h.flush();
+      const rescheduled = !!h.timer(15_000);
       disposed = true; app.disposeView?.();
-      return { calls, totals, opens, starts, stops };
+      return { calls, totals, opens, participationPoll, rescheduled };
     });
     assert.deepEqual(result.calls, [['fixture', { page: 2, page_size: 20 }], ['fixture', { page: 2, page_size: 20 }]]);
-    assert.deepEqual(result.totals, [41, 41, 40]); assert.equal(result.opens, 0); assert.equal(result.starts, 0); assert.equal(result.stops, 0);
+    assert.deepEqual(result.totals, [41, 41, 40]); assert.equal(result.opens, 0);
+    assert.equal(result.participationPoll, false); assert.equal(result.rescheduled, false);
   });
   await test('fast sequential stream bursts preserve trailing state and bound request starts', async page => {
     const result = await page.evaluate(async () => {

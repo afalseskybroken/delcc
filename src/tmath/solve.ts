@@ -18,6 +18,7 @@ export interface SolveArgs {
   code: string;
   contestKey: string | null;
   participationId: number | null;
+  beforeDeadline?: () => boolean;
   username: string;
   preferences: Preferences;
   onSubmissions: () => void;
@@ -78,6 +79,9 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     const kb = Number((problem as {memory_limit?: unknown})?.memory_limit);
     return Number.isFinite(kb) && kb > 0 ? Math.max(16, Math.min(4096, Math.round(kb / 1024))) : 256;
   };
+  // The judge names the files; only the case text supplies their data. Keep
+  // this off the saved/imported case pool and out of the submission payload.
+  let fileIo: cph.CphFileIo | undefined;
   const caseStorageKey = `cph-tc:${args.code}`;
   let cases: cph.CphCase[] = [];
   let activeCaseId = "";
@@ -104,7 +108,14 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     el.hidden = !msg; el.textContent = msg; el.classList.toggle("tm-error", tone === "error");
   };
   let pendingBusy = false;
-  let pendingIntent: PendingSubmissionIntent | null = null;
+  const contestMode = !!args.contestKey && !args.submit;
+  const contestEligible = () => !contestMode || ((args.participationId ?? 0) > 0
+    && Number.isSafeInteger(args.participationId) && args.beforeDeadline?.() !== false);
+  let pendingLoading = contestMode && !!args.username?.trim();
+  let unresolved = false;
+  let forbidden: string[] = [];
+  let blocked = false;
+  const violates = (code: string) => forbidden.some(word => code.includes(word));
   const pendingOwner = String(args.username ?? "").trim();
   const pendingHost = (): HTMLElement | null => host.querySelector<HTMLElement>("[data-pending-intents]");
   // Official only enables resend while the same participation is still active and
@@ -114,18 +125,28 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     const currentParticipation = args.participationId;
     const canSubmit = !!problem && (!("can_submit" in problem) || problem.can_submit !== false)
       && (!("statement_hidden" in problem) || !problem.statement_hidden);
-    return Number.isSafeInteger(currentParticipation) && currentParticipation === row.participationId && canSubmit;
+    return contestEligible() && currentParticipation === row.participationId && canSubmit
+      && Array.isArray(problem.allowed_languages) && problem.allowed_languages.includes(row.languageKey)
+      && !violates(row.source);
   };
   const paintPending = async (): Promise<void> => {
     const pane = pendingHost();
-    if (!pane || !pendingOwner || !args.contestKey) return;
+    if (!pane || !pendingOwner || !args.contestKey || !contestMode) return;
+    pendingLoading = true;
+    controls();
     let rows: PendingSubmissionIntent[];
     try { rows = (await listPendingSubmissionIntents(pendingOwner)).filter(x => x.contestKey === args.contestKey && x.problemCode === args.code); }
     catch (error) {
+      unresolved = true; // A failed lookup cannot rule out a duplicate.
+      pendingLoading = false;
+      controls();
       if (!disposed && pane.isConnected) { pane.hidden = false; pane.textContent = t("problem.pendingNotConfirmed") + " " + (error instanceof Error ? error.message : String(error)); }
       return;
     }
-    if (disposed || !pane.isConnected) return;
+    if (disposed || !ownsSession() || !pane.isConnected) return;
+    unresolved = rows.length > 0;
+    pendingLoading = false;
+    controls();
     pane.replaceChildren(); pane.hidden = rows.length === 0;
     if (!rows.length) return;
     const title = document.createElement("strong"); title.textContent = t("problem.pendingTitle"); pane.append(title);
@@ -136,9 +157,9 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       const retry = document.createElement("button"); retry.type = "button"; retry.className = "tm-button"; retry.textContent = t("problem.pendingRetry");
       retry.disabled = !canRetryPending(row);
       const act = async (resend: boolean): Promise<void> => {
-        if (pendingBusy || disposed || !ownsSession()) return;
+        if (pendingBusy || submitting || pendingLoading || (resend && !canRetryPending(row)) || disposed || !ownsSession()) return;
         if (resend && !window.confirm(t("problem.pendingRetryConfirm"))) return;
-        pendingBusy = true; lookup.disabled = true; retry.disabled = true;
+        pendingBusy = true; lookup.disabled = true; retry.disabled = true; controls();
         try {
           const result = resend
             ? await api.retryContestSubmissionIntent(token(), row.contestKey, row.problemCode, row.languageKey, row.source, row.participationId, row.id)
@@ -146,12 +167,14 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
           if (!Number.isSafeInteger(result?.submission_id) || result.submission_id <= 0) throw new Error(t("errors.invalid"));
           let removed = true;
           try { await acknowledgePendingSubmissionIntent(row.id, pendingOwner); } catch { removed = false; }
+          if (disposed || !ownsSession() || !pane.isConnected) return;
           note(t("problem.pendingConfirmed") + " #" + result.submission_id + (removed ? "" : " " + t("problem.pendingNotRemoved")));
           if (removed) args.onSubmissions(); else await paintPending();
         } catch (error) {
+          if (disposed || !ownsSession()) return;
           if (error instanceof SubmissionOutcomeUncertainError) note(t("problem.submitUncertain"), "error");
           else if (!disposed && ownsSession()) note(t("problem.pendingNotConfirmed") + " " + (error instanceof Error ? error.message : String(error)), "error");
-        } finally { pendingBusy = false; if (lookup.isConnected) { lookup.disabled = false; retry.disabled = !canRetryPending(row); } }
+        } finally { pendingBusy = false; controls(); if (lookup.isConnected) { lookup.disabled = false; retry.disabled = !canRetryPending(row); } }
       };
       lookup.onclick = () => void act(false); retry.onclick = () => void act(true);
       item.append(label, lookup, retry); pane.append(item);
@@ -264,9 +287,17 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     if (ok) dirty = false;
     if (!disposed) { const status = $("[data-draft]"); if (status) { status.textContent = ok ? t("problem.draftSaved") : t("problem.unsaved"); status.className = ok ? "tm-muted" : "tm-error"; } const sb = $('[data-action="save-now"]'); if (sb) sb.textContent = ok ? t("problem.saveNow") : t("problem.retrySave"); }
   };
+  function validateWords(): void {
+    if (!forbidden.length) return;
+    const next = violates(source());
+    editor?.markForbidden(forbidden, t("problem.forbidden"));
+    $("[data-forbidden-error]").hidden = !next;
+    if (blocked !== next) { blocked = next; controls(); }
+  }
   const changed = () => {
     if (disposed || switchingLanguage) return;
     dirty = true; revision++;
+    validateWords();
     const status = $("[data-draft]"); if (status) status.textContent = "";
     if (draftTimer) clearTimeout(draftTimer);
     draftTimer = setTimeout(saved,200);
@@ -277,14 +308,15 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   function controls(): void {
     if (disposed || !ownsSession() || !fallback) return;
     const canSubmit = !("can_submit" in problem) || problem.can_submit !== false;
-    $("[data-submit]").toggleAttribute("disabled", submitting || debugging || debugBusy || !language || !canSubmit || ("statement_hidden" in problem && !!problem.statement_hidden));
+    $("[data-submit]").toggleAttribute("disabled", submitting || pendingLoading || pendingBusy || blocked || debugging || debugBusy || !language || !canSubmit || !contestEligible() || ("statement_hidden" in problem && !!problem.statement_hidden));
+    $("[data-submit]").textContent = t(submitting ? "problem.submitting" : unresolved ? "problem.newSubmit" : "problem.submit");
     paintDrafts(); // pass #103: the drafts bar follows the busy states
     // pass #58: the language pill can't take the disabled attribute — a lock class drives
     // the styling and switchLanguage() re-checks the same conditions
     const langMenu = $("[data-language-menu]");
     if (langMenu) langMenu.classList.toggle("tm-locked", submitting || running || debugging || debugBusy || !language);
     const available = !!language && cph.cphSupported(cph.cphLangKey(language)) && !!cph.toolchainFor(cph.cphLangKey(language));
-    host.querySelectorAll<HTMLButtonElement>("[data-run]").forEach(b => b.disabled = running || debugging || debugBusy || !available || !canRunHere());
+    host.querySelectorAll<HTMLButtonElement>("[data-run], .tm-sample-run").forEach(b => b.disabled = running || debugging || debugBusy || !available || !canRunHere());
     const compileBtn = host.querySelector<HTMLButtonElement>('[data-action="compile"]');
     if (compileBtn) compileBtn.disabled = running || debugging || debugBusy || !available;
     const compileLabel = host.querySelector<HTMLElement>("[data-compile-label]");
@@ -691,6 +723,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   // official iE: submit goes through a confirm dialog (Radix Dialog; Esc / outside click = back)
   function confirmSubmit(): void {
     if (submitting || debugging || debugBusy || disposed || !ownsSession() || switchingLanguage || !language) return;
+    if (pendingLoading || pendingBusy || violates(source()) || !contestEligible()) return;
     if (host.querySelector("dialog[data-confirm-submit]")) return;
     // pass #99 (1.1.0 parity): file-I/O problems require the source to reference the
     // judge's input/output file names before submit — official blocks the submit; so
@@ -705,7 +738,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     }
     const dlg = document.createElement("dialog");
     dlg.className = "tm-confirm"; dlg.setAttribute("data-confirm-submit", ""); dlg.setAttribute("aria-labelledby", "tm-confirm-title");
-    dlg.innerHTML = `<h2 id="tm-confirm-title">${text("problem.confirmTitle")}</h2><p>${text("problem.confirmBody", { name: String(problem.name ?? args.code) })}</p><div class="tm-confirm-actions"><button type="button" class="tm-button" data-confirm="back">${text("common.back")}</button><button type="button" class="tm-button primary" data-confirm="yes">${text("problem.confirmYes")}</button></div>`;
+    dlg.innerHTML = `<h2 id="tm-confirm-title">${text(unresolved ? "problem.newConfirm" : "problem.confirmTitle")}</h2>${unresolved ? `<p class="tm-error">${text("problem.newWarning")}</p>` : ""}<p>${text("problem.confirmBody", { name: String(problem.name ?? args.code) })}</p><div class="tm-confirm-actions"><button type="button" class="tm-button" data-confirm="back">${text("common.back")}</button><button type="button" class="tm-button primary" data-confirm="yes">${text(unresolved ? "problem.newSubmit" : "problem.confirmYes")}</button></div>`;
     host.appendChild(dlg);
     dlg.addEventListener("close", () => dlg.remove());
     dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
@@ -733,39 +766,44 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     running = true; controls(); paintSandboxTag(); // pass #55: busy lives in the Output tab, not a flashing status box
     // single-run modes (stdin / current TC) own the console; Run-all never clots it
     const single = manual || mode === "case";
-    if (single) { showOutput(); $("[data-manual-stdout]").innerHTML = `<span class="tm-run-dot"></span>${esc(t("cph.busy"))}`; }
+    const manualOut = $("[data-manual-stdout]");
+    if (single) {
+      showOutput();
+      manualOut.textContent = t("cph.busy");
+      manualOut.scrollTop = 0;
+    }
     $("[data-compile]").textContent = "";
     runMarks.clear(); lastResults.clear(); lastScore = null;
+    paintCases();
+    controls();
     try {
-      const result = await cph.runAll(lang,source(),selected.map(c=>({...c})),limit,memLimit,stdFor(language));
+      const result = await cph.runAll(lang,source(),selected.map(c=>({...c})),limit,memLimit,stdFor(language),fileIo);
       if (disposed || !ownsSession()) return;
       paintSandboxTag(result.sandboxed);
       $("[data-compile]").textContent = result.compile_log;
       const scored = selected.filter(c => typeof c.expected === "string" && c.expected.trim().length > 0);
       const passed = result.results.filter(r=>r.verdict === "AC").length;
-      if (scored.length) lastScore = { passed, total: scored.length }; // rides the count pill
+      const complete = result.compile_ok && !result.cancelled && selected.every(c => result.results.some(r => r.id === c.id));
+      if (complete && scored.length) lastScore = { passed, total: scored.length };
       // pass #58: the status line carries only anomalies — score rides the count pill,
       // per-case actuals live in each Output tab, so an all-clear run notes NOTHING
       const bits: string[] = [];
-      if (!result.compile_ok) bits.push("CE");
       if (result.cancelled) bits.push(t("cph.cancelled"));
+      else if (!result.compile_ok) bits.push("CE");
+      else if (!complete) bits.push(t("cph.failed"));
       if (startRevision !== revision) bits.push(t("cph.stale"));
       note(bits.join(" · "), "error");
       runMarks.clear();
       // RAN is noise (audit #34): unscored cases carry only their time in the title
-      for (const r of result.results) if (r.id !== "tm-manual-stdin") {
+      for (const r of result.results) if (!manual) {
         runMarks.set(r.id, r.verdict === "RAN" ? `${r.time_ms} ms` : `${r.verdict} · ${r.time_ms} ms`);
         lastResults.set(r.id, { stdout: r.stdout, stderr: r.stderr, time_ms: r.time_ms, exit_code: r.exit_code });
       }
-      const manualOut = $("[data-manual-stdout]");
       if (single) {
-        if (!result.compile_ok) manualOut.textContent = [result.compile_log.trim() || "CE", result.cancelled ? t("cph.cancelled") : ""].filter(Boolean).join("\n\n");
-        else {
-          const rows = mode === "stdin"
-            ? (result.results.some(r => r.id === "tm-manual-stdin") ? [result.results.find(r => r.id === "tm-manual-stdin")!] : [])
-            : result.results.filter(r => r.id !== "tm-manual-stdin");
-          manualOut.textContent = rows.length ? rows.map(r => fmtResult({ verdict: r.verdict, stdout: r.stdout, stderr: r.stderr, time_ms: r.time_ms, exit_code: r.exit_code })).join("\n\n") : result.cancelled ? t("cph.cancelled") : "";
-        }
+        const row = result.results.find(r => r.id === selected[0].id);
+        manualOut.textContent = result.cancelled ? t("cph.cancelled")
+          : !result.compile_ok ? result.compile_log.trim() || "CE"
+          : row ? fmtResult(row) : t("cph.failed");
       }
       paintCases();
       if (disposed) return;
@@ -781,20 +819,38 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     if (!source().trim()) { note(t("problem.emptySource"), "error"); return; }
     const lang = cph.cphLangKey(language);
     if (!cph.cphSupported(lang) || !cph.toolchainFor(lang)) { note(t("problem.runUnavailable"), "error"); return; }
+    const startRevision = revision;
     const one = { ...cph.newCase(), id: "tm-sample-run", input: sample.input, expected: sample.output, enabled: true };
     running = true; controls(); paintSandboxTag();
-    showOutput();
+    showOutput(); note("");
+    $("[data-compile]").textContent = "";
     const out = $("[data-manual-stdout]");
+    out.scrollTop = 0;
     out.innerHTML = `<span class="tm-run-dot"></span>${esc(t("cph.busy"))}`;
     try {
-      const result = await cph.runAll(lang, source(), [one], problemTlMs(), problemMemMb(), stdFor(language));
+      const result = await cph.runAll(lang, source(), [one], problemTlMs(), problemMemMb(), stdFor(language), fileIo);
       if (disposed || !ownsSession()) return;
       paintSandboxTag(result.sandboxed);
+      $("[data-compile]").textContent = result.compile_log;
+      if (startRevision !== revision) note(t("cph.stale"));
       const r = result.results.find(x => x.id === "tm-sample-run");
-      if (!result.compile_ok) out.textContent = result.compile_log.trim() || "CE";
-      else if (result.cancelled) out.textContent = t("cph.cancelled");
-      else if (!r) out.textContent = "";
-      else out.innerHTML = `${r.verdict === "AC" ? `<span class="tm-result-pill ok">AC</span>` : `<span class="tm-result-pill bad">${esc(r.verdict)}</span>`}\n<pre class="tm-output-box">${markedOutput(r.stdout, sample.output)}</pre>${r.stderr ? `<pre class="tm-output-box">${esc(r.stderr)}</pre>` : ""}<span class="tm-muted">${r.time_ms} ms · ${t("problem.expected")}: ${esc(sample.output.split("\n")[0] ?? "")}</span>`;
+      if (result.cancelled) out.textContent = t("cph.cancelled");
+      else if (!result.compile_ok) out.textContent = result.compile_log.trim() || "CE";
+      else if (!r) out.textContent = t("cph.failed");
+      else {
+        // This is already a scrollable <pre>. Nested output boxes reserved
+        // an empty viewport for stdout and hid runtime errors below the fold.
+        const pill = '<span class="tm-result-pill ' + (r.verdict === "AC" ? "ok" : r.verdict === "RAN" ? "" : "bad") + '">' + esc(r.verdict) + '</span>';
+        const expected = r.verdict === "WA" ? t("problem.expected") + ":\n" + sample.output : "";
+        out.innerHTML = [
+          pill,
+          r.stdout && markedOutput(r.stdout, r.verdict === "WA" ? sample.output : null),
+          r.stderr && "stderr:\n" + esc(r.stderr),
+          esc(expected),
+          esc([r.time_ms + " ms", exitLine(r.exit_code)].filter(Boolean).join(" · ")),
+        ].filter(Boolean).join("\n");
+      }
+      out.scrollTop = 0;
     } catch (e) {
       if (!disposed && ownsSession()) { const m = e instanceof Error ? e.message : String(e); logError(`cph sample run: ${m}`); out.textContent = m; }
     } finally { await finishLocal(); }
@@ -803,43 +859,51 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   async function submit(): Promise<void> {
     if (submitting || debugging || debugBusy || disposed || !ownsSession() || switchingLanguage || !language) return;
     const code = source();
+    if (pendingLoading || pendingBusy || violates(code) || !contestEligible()) return;
     if (!code.trim()) { note(t("problem.emptySource"), "error"); return; }
     if (("can_submit" in problem && !problem.can_submit) || ("statement_hidden" in problem && problem.statement_hidden)) return;
     submitting = true; saved(); controls();
     note(t("problem.submitting"));
+    let savedIntentId: string | undefined;
     try {
       let result: SubmitResponse;
-      const intentKey = !args.submit && args.contestKey && Number.isSafeInteger(args.participationId) && (args.participationId ?? 0) > 0
+      // The workspace can rotate this getter during the durable write. Never
+      // post a different participation than the one saved for recovery.
+      const participationId = args.participationId;
+      const intentKey = contestMode && Number.isSafeInteger(participationId) && (participationId ?? 0) > 0
         ? newSubmissionIntentKey() : undefined;
       // Read credentials before publishing a recovery record. A logged-out or
       // expired session must not leave a pending item for a request that never ran.
       const submitToken = args.submit ? null : token();
       // Persist the exact retry payload before sending. If durable storage is
       // unavailable or capped, fail closed rather than risk an unrecoverable POST.
-      if (intentKey && args.contestKey && args.participationId) {
+      if (intentKey && args.contestKey && participationId) {
         await savePendingSubmissionIntent({
           id: intentKey, owner: args.username, contestKey: args.contestKey,
-          problemCode: args.code, languageKey: language, participationId: args.participationId,
+          problemCode: args.code, languageKey: language, participationId,
           source: code, createdAt: Date.now(),
         });
-      }
-      if (intentKey && pendingOwner && args.contestKey && args.participationId) {
-        pendingIntent = { id: intentKey, owner: pendingOwner, contestKey: args.contestKey, problemCode: args.code, participationId: args.participationId, languageKey: language, source: code, createdAt: Date.now() };
+        savedIntentId = intentKey;
+        if (disposed || !ownsSession() || !contestEligible() || args.participationId !== participationId) {
+          await acknowledgePendingSubmissionIntent(intentKey, pendingOwner);
+          throw new Error(t("problem.submitDenied"));
+        }
       }
       result = args.submit
         ? await args.submit(language, code)
-        : args.contestKey && intentKey && args.participationId
-          ? await api.submitContestRecovering(submitToken!,args.contestKey,args.code,language,code,args.participationId,intentKey)
+        : args.contestKey && intentKey && participationId
+          ? await api.submitContestRecovering(submitToken!,args.contestKey,args.code,language,code,participationId,intentKey)
           : args.contestKey
             ? await api.submitContest(submitToken!,args.contestKey,args.code,language,code,args.participationId)
             : await api.submitPublic(submitToken!,args.code,language,code);
       if (disposed || !ownsSession()) return;
       if (!Number.isSafeInteger(result.submission_id) || result.submission_id <= 0) throw new Error(t("errors.invalid"));
-      if (pendingIntent) {
+      if (savedIntentId) {
         // A receipt was returned; local acknowledgement is safe only now. If cleanup
         // fails, keep the record visible for another receipt read instead of masking success.
-        try { await acknowledgePendingSubmissionIntent(pendingIntent.id, pendingOwner); pendingIntent = null; }
+        try { await acknowledgePendingSubmissionIntent(savedIntentId, pendingOwner); }
         catch { note(t("problem.pendingNotRemoved")); }
+        if (disposed || !ownsSession()) return;
       }
       submittedHere++; // official decrements the counter on an accepted submission
       // pass #92: remember the language for the next problem's default (the user's own
@@ -856,8 +920,8 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
         // Session changes, malformed success payloads and transport failures keep
         // it available because the judge may already have accepted the POST.
         const definiteFailure = e instanceof ApiError && e.status !== 408 && e.status < 500;
-        if (definiteFailure && pendingIntent) {
-          try { await acknowledgePendingSubmissionIntent(pendingIntent.id, pendingOwner); pendingIntent = null; } catch { /* retain */ }
+        if (definiteFailure && savedIntentId) {
+          try { await acknowledgePendingSubmissionIntent(savedIntentId, pendingOwner); } catch { /* retain */ }
         }
         if (!disposed && ownsSession()) { const el = $("[data-solve-status]"); el.hidden = false; el.classList.add("tm-error"); el.innerHTML = errorBox(e); await paintPending(); }
       }
@@ -876,6 +940,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       const created = createEditor($("[data-monaco]"),value,language,args.preferences,changed);
       if (disposed) { created.dispose(); return; }
       editor = created;
+      validateWords();
       fallback!.hidden = true; $("[data-editor-message]").replaceChildren();
     } catch {
       if (!disposed && ownsSession()) {
@@ -1024,9 +1089,13 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       // an HTML paragraph; the statement render below stays statementSource untouched.
       const transferSource = `<p><b>${text("problem.timeLimit")}:</b> ${limitCell(problem.time_limit, text("problem.seconds"))} | <b>${text("problem.memoryLimit")}:</b> ${limitCell(problem.memory_limit, "KB")} | <b>${text("problem.ioInput")}:</b> ${ioCell("input")} | <b>${text("problem.ioOutput")}:</b> ${ioCell("output")}</p>\n${statementSource}`;
       const modeLabel = text(args.contestKey ? "problem.modeContest" : "problem.modePractice");
-      // honest file-I/O note: the local runner speaks stdin only; file-method problems get the hint line
-      const ioMethod = problem.io_method as { method?: unknown } | null | undefined;
-      const fileMethodHint = ioMethod?.method === "file" ? `<p class="tm-muted">${text("cph.fileUnsupported")}</p>` : "";
+      const io = problem.io_method as { method?: unknown; input?: unknown; output?: unknown } | null;
+      if (io?.method === "file") {
+        const input = typeof io.input === "string" ? io.input.trim() : "";
+        const output = typeof io.output === "string" ? io.output.trim() : "";
+        fileIo = { input: input || undefined, output: output || undefined };
+      }
+      const fileMethodHint = fileIo ? `<small class="tm-muted" data-file-io>${text("cph.fileSimulated")}</small>` : "";
       const fileName = (key: string): string => { const k = (key || "").toUpperCase(); return /^PY|^PYPY/.test(k) ? "main.py" : /^JAVA/.test(k) ? "Main.java" : /^(PAS|FPC)/.test(k) ? "main.pas" : "main.cpp"; };
       // official c_ display-name map (carve langName): menu shows "C++17", value stays the key.
       const langLabel = (l: string) => LANG_DISPLAY[l] ?? l;
@@ -1045,13 +1114,21 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
         : `<div class="tm-page-title"><div><div class="tm-eyebrow">${text("problem.solveEyebrow")}</div><h1>${esc(problem.name ?? args.code)}</h1><p class="tm-muted">${esc(args.code.toUpperCase())} · ${esc(typeof problem.points === "number" ? String(problem.points) : "—")} ${text("problem.pointsSuffix")}</p></div><div class="tm-page-title-actions"><button type="button" class="tm-button" data-action="problems-list">${text("problems.backToList")}</button><button type="button" class="tm-button" data-action="my-subs">${text("problems.mySubs")}</button></div></div>`;
       // pass #130 (He): the step slider's persisted start value (tolerant read, 1..20).
       const dbgStepsInit = (() => { try { return Math.max(1, Math.min(20, parseInt(localStorage.getItem("delcc-debug-steps") || "1", 10) || 1)); } catch { return 1; } })();
-      host.innerHTML = `<section class="tm-solve-view">${titleBlock}<div class="tm-solve" data-split><section class="tm-pane"><header class="tm-pane-header"><span>${text("problem.statement")}</span><details class="tm-menu"><summary aria-label="${text("problem.options")}">${text("problem.options")}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div class="tm-menu-body"><button class="tm-button ghost" type="button" data-math aria-pressed="${!rawMath}">${text(rawMath ? "problem.mathRaw" : "problem.mathRendered")}</button>${button("problem.copy","copy-statement")}${button("problem.saveStatement","save-statement")}${button("subs.title","submissions")}</div></details></header><div class="tm-pane-body"><dl class="tm-problem-limits" aria-label="${text("problem.limitsIo")}"><div class="tm-limit-cell"><dt>${text("problem.timeLimit")}</dt><dd>${limitCell(problem.time_limit, text("problem.seconds"))}</dd></div><div class="tm-limit-cell"><dt>${text("problem.memoryLimit")}</dt><dd>${limitCell(problem.memory_limit, "KB")}</dd></div><div class="tm-limit-cell"><dt>${text("problem.ioInput")}</dt><dd>${ioCell("input")}</dd></div><div class="tm-limit-cell"><dt>${text("problem.ioOutput")}</dt><dd>${ioCell("output")}</dd></div></dl><div class="tm-statement" data-statement></div></div></section><div class="tm-splitter" data-splitter role="separator" tabindex="0" aria-label="${text("problem.resize")}" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-controls="tm-solve-editor"></div><section class="tm-pane" id="tm-solve-editor"><div class="tm-drafts-bar"><select class="tm-drafts-select" data-drafts-select aria-label="${text("drafts.title")}"></select><span class="tm-muted" data-drafts-count></span><button type="button" class="tm-button ghost" data-action="draft-save-as">${text("drafts.saveAs")}</button><button type="button" class="tm-button ghost" data-action="draft-rename">${text("drafts.rename")}</button><button type="button" class="tm-button ghost" data-action="draft-delete">${text("drafts.delete")}</button><span data-draft class="tm-muted" role="status" aria-live="polite"></span></div><header class="tm-pane-header tm-editor-header"><div class="tm-editor-title"><span class="tm-editor-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg></span><span class="tm-editor-filename" data-filename>${esc(fileName(language))}</span>${langMenu}</div><div class="tm-editor-actions"><button type="button" class="tm-button" data-action="open-tools">${text("tools.open")}</button><button type="button" class="tm-icon-button" data-action="editor-undo" aria-label="${text("problem.undo")}" title="${text("problem.undo")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></button><button type="button" class="tm-icon-button" data-action="editor-redo" aria-label="${text("problem.redo")}" title="${text("problem.redo")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button><button type="button" class="tm-icon-button" data-action="editor-find" aria-label="${text("problem.findReplace")}" title="${text("problem.findReplace")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg></button><button type="button" class="tm-icon-button" data-action="editor-save" aria-label="${text("problem.saveSource")}" title="${text("problem.saveSource")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg></button></div></header><div class="tm-editor-container"><div class="tm-editor" data-monaco aria-label="${text("problem.source")}" hidden></div><textarea class="tm-source-fallback" data-source aria-label="${text("problem.source")}" spellcheck="false"></textarea></div><div class="tm-mono-grip" data-mono-grip role="separator" aria-orientation="horizontal" tabindex="0" aria-label="${text("problem.resize")}" aria-valuemin="140" aria-valuemax="900"></div><div data-editor-message></div><div class="tm-mode-strip"><span class="tm-tag tm-mode-label">${modeLabel}</span><span data-draft class="tm-muted" role="status" aria-live="polite"></span><button type="button" class="tm-button ghost" data-action="save-now">${text("problem.saveNow")}</button></div><section class="tm-io-first"><div class="tm-io-head"><div class="tm-case-tabs tm-io-tabs" role="tablist" aria-label="${text("cph.stdinLabel")}"><button type="button" role="tab" aria-selected="true" data-io-tab="input">Input</button><button type="button" role="tab" aria-selected="false" data-io-tab="output">Output</button></div><button type="button" class="tm-button" data-action="toggle-cph-options" aria-expanded="false" aria-controls="tm-cph-options">${text("problem.options")}</button></div>${fileMethodHint}<div data-io-pane="input"><textarea data-manual-stdin spellcheck="false" maxlength="65536" aria-label="${text("cph.stdinLabel")}" placeholder="${text("cph.stdinPlaceholder")}"></textarea></div><div data-io-pane="output" hidden><pre data-manual-stdout class="tm-output-box" role="log" tabindex="0">${text("cph.notRun")}</pre></div><div class="tm-io-strip"><button type="button" class="tm-button" data-action="compile"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg> <span data-compile-label>${text("cph.compile")}</span></button><button type="button" class="tm-button primary" data-run="stdin" title="${text("debug.hintRun")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg> ${text("cph.runStdin")}</button><button type="button" class="tm-button" data-action="stop" disabled><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/></svg> ${text("cph.stop")}</button><button type="button" class="tm-button primary" data-submit>${text("problem.submit")}</button></div><div class="tm-debug" data-debug-panel hidden><div class="tm-debug-head"><span class="tm-tag">${text("debug.title")}</span><span class="tm-muted" data-debug-status role="status" aria-live="polite"></span><label class="tm-debug-steps" title="${esc(t("debug.stepCountHint"))}">${text("debug.stepCount")} <input type="range" min="1" max="20" step="1" data-debug-steps value="${dbgStepsInit}" aria-label="${esc(t("debug.stepCount"))}"><b data-debug-steps-val>×${dbgStepsInit}</b></label></div><div class="tm-io-strip"><button type="button" class="tm-button" data-debug-step="over">${text("debug.stepOver")}</button><button type="button" class="tm-button" data-debug-step="into">${text("debug.stepInto")}</button><button type="button" class="tm-button" data-debug-step="out">${text("debug.stepOut")}</button><button type="button" class="tm-button primary" data-debug-step="continue">${text("debug.continue")}</button><button type="button" class="tm-button" data-action="debug-stop">${text("cph.stop")}</button></div><div class="tm-debug-grid"><div><div class="tm-debug-label">${text("debug.locals")}</div><pre data-debug-locals class="tm-output-box" role="log" tabindex="0"></pre></div><div><div class="tm-debug-label">${text("debug.output")}</div><pre data-debug-output class="tm-output-box" role="log" tabindex="0"></pre></div></div><p class="tm-muted">${text("debug.sessionNote")} ${text("debug.unsandboxed")}</p></div><p class="tm-muted" data-run-hint role="status" hidden></p><p class="tm-muted" data-sandbox-tag role="status" hidden></p><p class="tm-muted" data-solve-status role="status" aria-live="polite" hidden></p><p class="tm-muted" data-submissions-left role="status" hidden></p></section><details class="tm-runner" id="tm-cph-options"><summary><b>${text("cph.title")}</b></summary><div class="tm-toolbar"><button type="button" class="tm-button" data-run="case"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg> ${text("cph.runCase")}</button><button type="button" class="tm-button primary" data-run="all"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg> ${text("cph.runAll")}</button></div><div class="tm-toolbar"><button type="button" class="tm-button" data-import-samples>${text("cph.importSamples")}</button><button type="button" class="tm-button" data-add-case>${text("problem.addTest")}</button><button type="button" class="tm-button" data-remove-case>${text("problem.removeTest")}</button><button type="button" class="tm-button" data-action="export-cases">${text("cph.exportCases")}</button><button type="button" class="tm-button" data-action="import-cases">${text("cph.importCases")}</button><input type="file" accept=".json,application/json" hidden data-pool-file aria-hidden="true" tabindex="-1"></div><div data-cases></div><details class="tm-compile"><summary>${text("cph.compileLog")}</summary><pre data-compile></pre></details></details></section></div></section>`;
+      const words = problem.forbidden_words;
+      forbidden = [...new Set((typeof words === "string" ? words.split(/\s+/) : Array.isArray(words) ? words : [])
+        .filter((word): word is string => typeof word === "string" && word.length > 0))];
+      const restriction = forbidden.length ? `<div class="tm-forbidden"><strong>${text("problem.forbidden")}:</strong> ${forbidden.map(word => `<code>${esc(word)}</code>`).join(" ")}
+        <p data-forbidden-error role="alert" hidden>${text("problem.removeForbidden")}</p></div>` : "";
+      const actions = `${contestMode ? langMenu : ""}<button type="button" class="tm-button" data-action="compile"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg> <span data-compile-label>${text("cph.compile")}</span></button><button type="button" class="tm-button primary" data-run="stdin" title="${text("debug.hintRun")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg> ${text("cph.runStdin")}</button><button type="button" class="tm-button" data-action="stop" disabled><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/></svg> ${text("cph.stop")}</button><button type="button" class="tm-button primary" data-submit disabled>${text("problem.submit")}</button>`;
+      const toolbar = contestMode ? `<div class="tm-io-strip tm-contest-editor-actions" role="group" aria-label="${text("problem.actions")}">${actions}</div>` : "";
+      host.innerHTML = `<section class="tm-solve-view">${titleBlock}${restriction}${toolbar}<div class="tm-solve" data-split><section class="tm-pane"><header class="tm-pane-header"><span>${text("problem.statement")}</span><details class="tm-menu"><summary aria-label="${text("problem.options")}">${text("problem.options")}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div class="tm-menu-body"><button class="tm-button ghost" type="button" data-math aria-pressed="${!rawMath}">${text(rawMath ? "problem.mathRaw" : "problem.mathRendered")}</button>${button("problem.copy","copy-statement")}${button("problem.saveStatement","save-statement")}${button("subs.title","submissions")}</div></details></header><div class="tm-pane-body"><dl class="tm-problem-limits" aria-label="${text("problem.limitsIo")}"><div class="tm-limit-cell"><dt>${text("problem.timeLimit")}</dt><dd>${limitCell(problem.time_limit, text("problem.seconds"))}</dd></div><div class="tm-limit-cell"><dt>${text("problem.memoryLimit")}</dt><dd>${limitCell(problem.memory_limit, "KB")}</dd></div><div class="tm-limit-cell"><dt>${text("problem.ioInput")}</dt><dd>${ioCell("input")}</dd></div><div class="tm-limit-cell"><dt>${text("problem.ioOutput")}</dt><dd>${ioCell("output")}</dd></div></dl><div class="tm-statement" data-statement></div></div></section><div class="tm-splitter" data-splitter role="separator" tabindex="0" aria-label="${text("problem.resize")}" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-controls="tm-solve-editor"></div><section class="tm-pane" id="tm-solve-editor"><div class="tm-drafts-bar"><select class="tm-drafts-select" data-drafts-select aria-label="${text("drafts.title")}"></select><span class="tm-muted" data-drafts-count></span><button type="button" class="tm-button ghost" data-action="draft-save-as">${text("drafts.saveAs")}</button><button type="button" class="tm-button ghost" data-action="draft-rename">${text("drafts.rename")}</button><button type="button" class="tm-button ghost" data-action="draft-delete">${text("drafts.delete")}</button><span data-draft class="tm-muted" role="status" aria-live="polite"></span></div><header class="tm-pane-header tm-editor-header"><div class="tm-editor-title"><span class="tm-editor-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg></span><span class="tm-editor-filename" data-filename>${esc(fileName(language))}</span>${contestMode ? "" : langMenu}</div><div class="tm-editor-actions"><button type="button" class="tm-button" data-action="open-tools">${text("tools.open")}</button><button type="button" class="tm-icon-button" data-action="editor-undo" aria-label="${text("problem.undo")}" title="${text("problem.undo")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg></button><button type="button" class="tm-icon-button" data-action="editor-redo" aria-label="${text("problem.redo")}" title="${text("problem.redo")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button><button type="button" class="tm-icon-button" data-action="editor-find" aria-label="${text("problem.findReplace")}" title="${text("problem.findReplace")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg></button><button type="button" class="tm-icon-button" data-action="editor-save" aria-label="${text("problem.saveSource")}" title="${text("problem.saveSource")}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg></button></div></header><div class="tm-editor-container"><div class="tm-editor" data-monaco aria-label="${text("problem.source")}" hidden></div><textarea class="tm-source-fallback" data-source aria-label="${text("problem.source")}" spellcheck="false"></textarea></div><div class="tm-mono-grip" data-mono-grip role="separator" aria-orientation="horizontal" tabindex="0" aria-label="${text("problem.resize")}" aria-valuemin="140" aria-valuemax="900"></div><div data-editor-message></div><div class="tm-mode-strip"><span class="tm-tag tm-mode-label">${modeLabel}</span><span data-draft class="tm-muted" role="status" aria-live="polite"></span><button type="button" class="tm-button ghost" data-action="save-now">${text("problem.saveNow")}</button></div><section class="tm-io-first"><div class="tm-io-head"><div class="tm-case-tabs tm-io-tabs" role="tablist" aria-label="${text("cph.stdinLabel")}"><button type="button" role="tab" aria-selected="true" data-io-tab="input">${contestMode ? text("problem.runInput") : "Input"}</button><button type="button" role="tab" aria-selected="false" data-io-tab="output">${contestMode ? text("problem.localOutput") : "Output"}</button></div><button type="button" class="tm-button" data-action="toggle-cph-options" aria-expanded="false" aria-controls="tm-cph-options">${text("problem.options")}</button></div>${fileMethodHint}<div data-io-pane="input"><textarea data-manual-stdin spellcheck="false" maxlength="65536" aria-label="${text("cph.stdinLabel")}" placeholder="${text(contestMode ? "problem.runPlaceholder" : "cph.stdinPlaceholder")}"></textarea></div><div data-io-pane="output" hidden><pre data-manual-stdout class="tm-output-box" role="log" tabindex="0">${text("cph.notRun")}</pre></div>${contestMode ? "" : `<div class="tm-io-strip">${actions}</div>`}<div class="tm-debug" data-debug-panel hidden><div class="tm-debug-head"><span class="tm-tag">${text("debug.title")}</span><span class="tm-muted" data-debug-status role="status" aria-live="polite"></span><label class="tm-debug-steps" title="${esc(t("debug.stepCountHint"))}">${text("debug.stepCount")} <input type="range" min="1" max="20" step="1" data-debug-steps value="${dbgStepsInit}" aria-label="${esc(t("debug.stepCount"))}"><b data-debug-steps-val>×${dbgStepsInit}</b></label></div><div class="tm-io-strip"><button type="button" class="tm-button" data-debug-step="over">${text("debug.stepOver")}</button><button type="button" class="tm-button" data-debug-step="into">${text("debug.stepInto")}</button><button type="button" class="tm-button" data-debug-step="out">${text("debug.stepOut")}</button><button type="button" class="tm-button primary" data-debug-step="continue">${text("debug.continue")}</button><button type="button" class="tm-button" data-action="debug-stop">${text("cph.stop")}</button></div><div class="tm-debug-grid"><div><div class="tm-debug-label">${text("debug.locals")}</div><pre data-debug-locals class="tm-output-box" role="log" tabindex="0"></pre></div><div><div class="tm-debug-label">${text("debug.output")}</div><pre data-debug-output class="tm-output-box" role="log" tabindex="0"></pre></div></div><p class="tm-muted">${text("debug.sessionNote")} ${text("debug.unsandboxed")}</p></div><p class="tm-muted" data-run-hint role="status" hidden></p><p class="tm-muted" data-sandbox-tag role="status" hidden></p><p class="tm-muted" data-solve-status role="status" aria-live="polite" hidden></p><p class="tm-muted" data-submissions-left role="status" hidden></p></section><details class="tm-runner" id="tm-cph-options"><summary><b>${text("cph.title")}</b></summary><div class="tm-toolbar"><button type="button" class="tm-button" data-run="case"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg> ${text("cph.runCase")}</button><button type="button" class="tm-button primary" data-run="all"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg> ${text("cph.runAll")}</button></div><div class="tm-toolbar"><button type="button" class="tm-button" data-import-samples>${text("cph.importSamples")}</button><button type="button" class="tm-button" data-add-case>${text("problem.addTest")}</button><button type="button" class="tm-button" data-remove-case>${text("problem.removeTest")}</button><button type="button" class="tm-button" data-action="export-cases">${text("cph.exportCases")}</button><button type="button" class="tm-button" data-action="import-cases">${text("cph.importCases")}</button><input type="file" accept=".json,application/json" hidden data-pool-file aria-hidden="true" tabindex="-1"></div><div data-cases></div><details class="tm-compile"><summary>${text("cph.compileLog")}</summary><pre data-compile></pre></details></details></section></div></section>`;
       const pendingPane = document.createElement("div"); pendingPane.dataset.pendingIntents = ""; pendingPane.className = "tm-pending-intents"; pendingPane.hidden = true;
       host.querySelector(".tm-io-first")?.prepend(pendingPane);
       fallback = $<HTMLTextAreaElement>("[data-source]"); fallback.value = activeDraft().source; fallback.oninput = changed;
+      validateWords();
       // pass #58: the initial submit-denied / no-languages message lives on the status line
       note(!allowed.length ? text("problem.noLanguages") : !canSubmit ? text("problem.submitDenied") : "", !allowed.length || !canSubmit ? "error" : "muted");
-      const render = () => { statement?.dispose(); statement = renderStatement($("[data-statement]"), statementSource, {rawMath, onRunSample: sample => void runSample(sample)}); };
+      const render = () => { statement?.dispose(); statement = renderStatement($("[data-statement]"), statementSource, {rawMath, onRunSample: sample => void runSample(sample)}); controls(); };
       render();
       const menu = $<HTMLDetailsElement>("details.tm-menu");
       menu.querySelectorAll("button").forEach(b => b.addEventListener("click", () => { menu.open = false; }));
@@ -1117,7 +1194,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
           $<HTMLButtonElement>('[data-action="retry-editor"]').onclick = () => void mountEditor();
         } finally { switchingLanguage = false; switchingSource = null; }
         if (disposed) return;
-        revision++; saved(); controls(); paintLangMenu();
+        revision++; validateWords(); saved(); controls(); paintLangMenu();
         const st = $("[data-solve-status]"); if (st && !st.hidden) note(t("cph.stale"));
       };
       host.querySelectorAll<HTMLButtonElement>(".tm-lang-option").forEach(b => b.onclick = () => {
@@ -1152,7 +1229,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
         language = next; fallback!.value = target.source;
         if (removeId) draftsStore.drafts = draftsStore.drafts.filter(d => d.id !== removeId);
         draftsStore.active = target.id;
-        revision++; saved(); controls(); paintLangMenu();
+        revision++; validateWords(); saved(); controls(); paintLangMenu();
         if (lastResults.size || lastScore || $("[data-manual-stdout]")?.textContent) note(t("cph.stale"));
       };
       const switchDraft = (id: string): void => {

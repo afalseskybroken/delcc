@@ -40,7 +40,7 @@ export const date = (value: unknown) => {
 };
 export const button = (key: DictKey, action: string, primary = false) => `<button type="button" class="tm-button${primary ? " primary" : ""}" data-action="${action}">${text(key)}</button>`;
 export const empty = (key: DictKey = "common.empty") => `<div class="tm-empty">${text(key)}</div>`;
-export const loading = () => `<div class="tm-empty" role="status">${text("common.loading")}</div>`;
+export const loading = (key: DictKey = "common.loading") => `<div class="tm-empty" role="status">${text(key)}</div>`;
 export function errorText(error: unknown): string {
   if (error instanceof ApiError) {
     const keys: Record<number, DictKey> = {401:"errors.unauthorized",403:"errors.forbidden",404:"errors.notFound",409:"errors.conflict",410:"errors.expired",422:"errors.invalid",426:"errors.updateRequired",429:"errors.rateLimited",503:"errors.unavailable"};

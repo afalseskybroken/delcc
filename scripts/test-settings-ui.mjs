@@ -195,6 +195,8 @@ function settingsHarness() {
     cphSupported: () => true,
     toolchainOverride: key => overrides[key] ?? '',
     setToolchainOverride: (key, value) => { overrides[key] = value.trim(); },
+    cphSetOverride: async (key, path) => files.apply(key, path),
+    compileOnly: async (...args) => files.check(...args),
     CPH_LANGS: [{ key: 'cpp', label: 'C++' }, { key: 'python', label: 'Python' }, { key: 'rust', label: 'Rust' }],
     detectOnce: () => initial.promise,
     forceRedetect: () => rescan.promise,
@@ -267,6 +269,32 @@ await test('A rescan refreshes summaries, placeholders, and all language status 
   assert.equal(rust.placeholder, 'C:/Rust/rustc.exe');
   assert.equal(h.get('[data-tc-state="rust"]').textContent, 'settings.tcAutoDetected:C:/Rust/rustc.exe');
   h.dispose();
+});
+
+await test('manual paths require Apply; standards checks are explicit, serial and stop on disposal', async () => {
+  const h = settingsHarness(), checked = [], applied = [];
+  h.initial.resolve([{ lang_key: 'cpp', binary: 'auto' }]);
+  h.files.apply = async (...args) => applied.push(args);
+  h.files.check = async (key, code, std) => {
+    checked.push(std);
+    return { compile_ok: std !== 'c++20' };
+  };
+  await settle();
+  const path = h.byId('tm-tc-cpp'), check = h.get('[data-tc-check="cpp"]');
+  path.value = 'manual'; path.oninput();
+  assert.equal(check.disabled, true);
+  assert.deepEqual(applied, []);
+  await h.get('[data-tc-apply="cpp"]').onclick();
+  assert.deepEqual(applied, [['cpp', 'manual']]);
+  assert.equal(h.overrides.cpp, 'manual');
+  assert.equal(check.disabled, false);
+  assert.deepEqual(checked, []);
+  await check.onclick();
+  assert.deepEqual(checked, ['c++03','c++11','c++14','c++17','c++20']);
+  assert.match(h.get('[data-tc-result="cpp"]').textContent, /C\+\+20: settings.tcFail/);
+  const pending = check.onclick();
+  h.dispose(); await pending;
+  assert.equal(checked.length, 6);
 });
 
 console.log(`\n${checks} Settings UI checks passed.`);
