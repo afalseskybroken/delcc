@@ -35,7 +35,7 @@
     "@hexcanvas/element": "0.2.0",
     "@tauri-apps/api": "^2.12.4",
     "dompurify": "^3.5.0",
-    "katex": "^0.19.1",
+    "katex": "^0.19.4",
     "marked": "^15.0.12",
     "monaco-editor": "0.47.0",
     "react": "^18.3.1",
