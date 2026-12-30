@@ -2,7 +2,7 @@
 // login → contests → workspace → problem → submit → verdict poll.
 // Layout toggle: "baseplate" (tabs, stable for v0.1.0a) vs "wip" (home grid) vs
 // "tmath" boots its independent shell in ./tmath; baseplate/wip stay here.
-import { api, humanError, ApiError, SessionChangedError, syncClientVersion, clientVersion } from "./lib/api";
+import { api, humanError, ApiError, SessionChangedError, syncClientVersion } from "./lib/api";
 import * as auth from "./lib/auth";
 import { getLayout, openExternal } from "./lib/transport";
 import { checkForUpdate, recordDownload } from "./lib/updater";
@@ -23,7 +23,7 @@ const S: {
   part: number | null;
   layout: "baseplate" | "wip" | "tmath";
 } = {
-  contest: null, problem: null, mode: null, part: null, layout: "baseplate",
+  contest: null, problem: null, mode: null, part: null, layout: "tmath",
 };
 
 // F09 view ownership: every open-problem/open-contest/logout bumps the generation;
@@ -322,7 +322,6 @@ function render() {
 
 // ---------- Wiring ----------
 function wire() {
-  const tok = () => auth.accessToken();
   wireAuth();
   ($("logout") as HTMLButtonElement).onclick = () => doLogout();
   ($("reloadC") as HTMLButtonElement).onclick = () => { cpage = 1; loadContests(); };
@@ -1176,7 +1175,6 @@ function resetLegacyLists() {
   clockTimer = null;
 }
 
-const ROW_HEAD = `<tr><th>code</th><th>name · group</th><th>types</th><th>pts</th><th>solvers</th></tr>`;
 
 function rowHtml(p: any, i: number, list: any[]): string {
   const types = Array.isArray(p.types) ? p.types.slice(0, 4).join(", ") : "";
@@ -1525,7 +1523,7 @@ function initializeLocalStores(): Promise<Profile[]> {
 // boot: learn the compile-time layout (friends can't opt into WIP by accident),
 // then the newest official client version, then resume any stored session.
 void (async () => {
-  try { S.layout = (await getLayout()) as "baseplate" | "wip" | "tmath"; } catch { S.layout = "baseplate"; }
+  try { S.layout = (await getLayout()) as "baseplate" | "wip" | "tmath"; } catch { S.layout = "tmath"; }
   // pass #78: the token/profile stores move to the DPAPI secure store before anything
   // reads them (idempotent; plain-browser dev keeps the documented localStorage fallback)
   profiles = await initializeLocalStores();

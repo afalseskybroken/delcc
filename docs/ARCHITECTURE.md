@@ -2,7 +2,7 @@
 
 *Tiếng Việt: [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).*
 Read [README.md](../README.md), then [SECURITY.md](SECURITY.md). Source paths
-below are relative to the repository root. This describes 0.3.62-alpha source;
+below are relative to the repository root. This describes 0.3.63-alpha source;
 dated pass notes do not establish current live end-to-end verification.
 
 ## Big picture
@@ -18,6 +18,10 @@ View and tool lifetimes have explicit disposal paths.
 
 DELCC_LAYOUT selects a compile-time layout: baseplate is the original tab UI,
 wip the earlier home grid, and tmath the current parity lane in src/tmath/.
+The default is tmath; the older layouts require explicit selection. Profile
+content and external link handling live in profile-content.ts and profile-links.ts.
+Native regression suites live separately from their production modules in
+cph_tests.rs, debug_tests.rs and network_tests.rs. Module names remain stable.
 Browser fetch can set custom headers when the server permits CORS. Browsers lack
 the Tauri native proxy, DPAPI and CPH; custom headers alone do not require Tauri.
 
@@ -34,6 +38,8 @@ cancellation tears down reader/request. Native registry/idle bounds are separate
 Synthetic transport tests do not prove live server behavior or actual Tauri IPC.
 Avatar profile reads and update checks have separate native commands; SECURITY.md
 also inventories remote images and embeds.
+Optional automatic updates use src/lib/app-updates.ts and src-tauri/src/updates.rs.
+See [AUTOMATIC-UPDATES.md](AUTOMATIC-UPDATES.md) for consent, signing and exit lifecycle.
 
 ## API — src/lib/api.ts
 
@@ -107,3 +113,5 @@ Keep contracts/source, synthetic tests, live IPC/network and released-binary
 provenance separate. Record corrections beside historical claims. One passing
 gate does not prove the others. See [RELEASE-VERIFICATION.md](RELEASE-VERIFICATION.md)
 for unsigned binary and source/build evidence limits.
+
+See [automatic updates](AUTOMATIC-UPDATES.md) for the opt-in setting, signed portable assets and exit-time installation.

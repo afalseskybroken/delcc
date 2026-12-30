@@ -105,12 +105,14 @@ That is all. Concretely absent:
 - CPH orchestration (`src-tauri/src/cph.rs`) makes no judge/coordinator network
   calls. It compiles and runs your code locally; compiled/debugged/job code may
   use the host network, and the restricted Run token is not a firewall. pass #144 (W8-L18) states a
-  platform boundary plainly: the native confirm-once dialogs (planted toolchains,
-  PATH debuggers) are a WINDOWS mechanism — on a non-Windows development build
-  there is no dialog to host, both gates answer true, and the consent records
-  never engage. The shipped and documented target is Windows (DPAPI, Job Objects,
-  the native MessageBoxW); a non-Windows build's consent boundaries are exactly
-  the ones the page could have anyway
+  platform boundary plainly: the native confirm-once dialogs for toolchain and
+  debugger executable paths are Windows mechanisms. On non-Windows development
+  builds those path checks still approve without a dialog. Source-execution
+  approval is a separate boundary: every Windows debugger session requires native
+  approval before compilation, and production non-Windows debugging refuses when
+  that approval cannot be obtained. Automated tests explicitly use noninteractive
+  approval; they do not establish a production consent dialog. Windows remains the
+  shipped target, with DPAPI, Job Objects and native dialogs.
 - **Pass #159/#160 — the run-path sandbox (amended pass #163, wave-12 W12-01/02/08)**:
   the RUN of untrusted contest code executes under a RESTRICTED token via delcc's
   own launcher — the intermediate lowers its OWN token (privileges are removed except
@@ -139,11 +141,12 @@ That is all. Concretely absent:
   The COMPILE step (trusted, allowlisted toolchains) and the
   debug lane are NOT launcher-wrapped; they run at the caller's medium integrity,
   the historical posture. Pass #166 (wave-10 S1) states the consequence plainly: the
-  debug lane (`debug_start`) is an **unsandboxed execution path reachable by the page
-  at the user's full rights** — it compiles and runs the debuggee unwrapped. The
+  debug lane (`debug_start`) is an **unsandboxed execution path at the user's full
+  rights**. Each session now requires native source-execution approval before
+  compilation. Production non-Windows builds refuse where that approval is unavailable. The
   restricted-token sandbox is therefore **Run-only defense-in-depth, NOT a
   page-compromise boundary**: a compromised page does not need to defeat it, because
-  it can simply ask for the debug lane instead. The page boundary (CSP, the
+  it can request a native approval prompt for the debug lane. The page boundary (CSP, the
   sanitizers, the boot gate) remains the real wall. Pass #163 restored this
   boundary: #159–#161 had
   inadvertently wrapped the compile step too, which broke C++/Rust compilation — a
@@ -488,3 +491,25 @@ first and ask for a private channel. The fastest self-audit remains
    file in the same commit.
 2. No undocumented behavior: nothing ships that a source reader cannot see.
 3. Gaps are documented, never hidden.
+
+See [automatic updates](AUTOMATIC-UPDATES.md) for the opt-in setting, signed portable assets and exit-time installation.
+
+## 30 December 2026 assessment corrections
+
+Profile images use a proxy-disabled client so checked DNS addresses determine
+the connection. Networks requiring a system proxy may not load remote profile
+images. Public-site avatar reads accept only normalized `/user/` paths. Profile
+links show their destination and require a native confirmation before opening
+arbitrary HTTPS hosts in the system browser; OAuth and installer links retain
+their narrower host allowlist. Existing profile media still loads automatically;
+click-to-load remains an optional future feature and third parties can observe IPs.
+
+Each debugging session requires native source-execution approval before compile
+or execution. The compiler and debugger still have full user permissions.
+Production debugging refuses outside Windows when native approval is unavailable;
+test builds use an explicit noninteractive implementation. Windows Run limits
+file writes, not file reads or network access. Its inherited environment is
+restricted to named runtime/path variables; compile and debug retain their
+ordinary environment. These limits do not provide AppContainer containment.
+New saved-password and lock records use 600,000 PBKDF2-SHA256 iterations; bounded
+older records retain their stored iteration count for backward-compatible reads.

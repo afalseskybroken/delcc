@@ -41,11 +41,12 @@ full GitHub source SHA with persisted checkout credentials disabled, runs its
 listed source gates/native checks, builds Windows tmath, and uploads an artifact
 containing delcc.exe, delcc.zip, hash.txt, checks.json, toolchain.txt and
 build-evidence.json. The default build job only reads repository contents and uploads CI artifacts;
-it does not request OIDC, publish a release, or sign Windows binaries. Dispatch
-input attest_provenance defaults to false. Explicitly selecting true enables a
+it does not request OIDC or publish a release. If the maintainer has provisioned
+the updater secret, it also produces `delcc.exe.sig`; this is not Authenticode.
+Dispatch input attest_provenance defaults to true. Keeping it enabled runs a
 separate dependent GitHub provenance job; only that job has contents:read,
 id-token:write and attestations:write. It uses the immutable actions/attest
-revision pinned in the workflow and create-storage-record:false. That optional
+revision pinned in the workflow and create-storage-record:false. That separate
 job publishes GitHub attestation metadata, uses no code-signing secret and still
 does not publish a release. A release never automatically dispatches this flow.
 The default unsigned Windows workflow completed successfully on the hosted runner
@@ -82,9 +83,10 @@ Check that the verified repository, source SHA and workflow identity match the
 intended build-evidence.yml run; a valid attestation from a different workflow
 is not the claimed build. GitHub provenance binds artifact digests to a GitHub
 workflow identity. It does not provide a Windows Authenticode publisher signature,
-SmartScreen reputation or independent reproducibility. A default dispatch has no
-attestation, so verification should fail rather than be described as supported.
-The optional path is staged only and its first actual run remains unverified.
+SmartScreen reputation or independent reproducibility. Disabling provenance
+produces no attestation, so verification of those outputs should fail. The new
+default does not retroactively attest older builds; the first successful enabled
+run and its verification still need an actual receipt.
 
 ## What remains unproved
 
@@ -98,3 +100,5 @@ clearance, a host's trust store or live network behavior. To claim reproducibili
 perform independent builds with the same source, tools, target, features and inputs,
 then compare artifact bytes and explain any difference. Do not infer that result
 from two source hashes or matching version labels.
+
+See [automatic updates](AUTOMATIC-UPDATES.md) for the opt-in setting, signed portable assets and exit-time installation.

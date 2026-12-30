@@ -228,6 +228,10 @@ pub fn self_restrict() -> Result<(), String> {
 /// capture assembled. Restricts the current process, spawns the child, waits, exits
 /// with the child's exit code — or exit code 3 with the reason on stderr.
 pub fn restricted_child_main(child_line: &str) -> i32 {
+    // Compilers keep their environment; submitted programs receive only runtime paths.
+    for (key, _) in std::env::vars_os() {
+        if !runtime_environment_key(&key.to_string_lossy()) { std::env::remove_var(key); }
+    }
     if let Err(e) = self_restrict() {
         eprintln!("delcc restricted child: {e}");
         return 3;
@@ -275,6 +279,14 @@ pub fn restricted_child_main(child_line: &str) -> i32 {
         CloseHandle(pi.hProcess);
         code as i32
     }
+}
+
+fn runtime_environment_key(key: &str) -> bool {
+    matches!(key.to_ascii_uppercase().as_str(),
+        "SYSTEMROOT" | "WINDIR" | "SYSTEMDRIVE" | "PATH" | "PATHEXT"
+        | "TEMP" | "TMP" | "COMSPEC" | "USERPROFILE" | "HOMEDRIVE" | "HOMEPATH"
+        | "APPDATA" | "LOCALAPPDATA" | "JAVA_HOME" | "GOROOT" | "GOPATH"
+        | "RUSTUP_HOME" | "CARGO_HOME")
 }
 
 /// pass #186: creates `path` with a LOW mandatory label AT CREATION TIME — the

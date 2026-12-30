@@ -149,7 +149,7 @@ function settingsHarness() {
     if (!elements.has(selector)) elements.set(selector, {
       id: selector.startsWith('#') ? selector.slice(1) : '',
       value: '', checked: false, textContent: '', innerHTML: '', placeholder: '',
-      disabled: false, style: {}, files: null, onclick: null, onchange: null, addEventListener() {},
+      disabled: false, style: {}, files: null, onclick: null, onchange: null, addEventListener() {}, append() {}, closest() { return this; }, matches() { return false; },
     });
     return elements.get(selector);
   };
@@ -209,7 +209,8 @@ function settingsHarness() {
     resetWindowIdentity: async () => files.reset(),
     FOOTER_NOTE_KEY: 'delcc-footer-note', WINDOW_TITLE_KEY: 'delcc-window-title',
     manifest: { version: '0.3.63-alpha' }, navigator: { userAgent: 'Windows' }, window: {},
-    document: { querySelector: () => null },
+    document: { querySelector: () => null, createElement: () => ({ innerHTML: '', className: '' }) },
+    mountUpdateSettings: () => () => {},
   });
   const dispose = render(host, prefs, () => {});
   return { host, get, byId, initial, rescan, saved, overrides, prefs, files, dispose };

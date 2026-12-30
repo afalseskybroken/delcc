@@ -16,9 +16,9 @@ distributed under it (see README §License).
 
 ## Layouts
 
-`DELCC_LAYOUT` selects the compile-time UI lane: `baseplate` (default, stable
-tab UI), `wip` (reference iteration), `tmath` (the parity lane users actually
-run — mirror of the official client's structure). All three must keep passing
+`DELCC_LAYOUT` selects the compile-time UI lane: `tmath` (default, the parity
+lane users run), `baseplate` (original tab UI), or `wip` (reference iteration).
+All three must keep passing
 gates; the i18n dictionaries are shared across lanes. Build order matters:
 **frontend (`vite build`) before cargo** — the Rust `generate_context!` macro
 embeds `../dist` and fails confusingly if it is absent or mid-write.
@@ -28,6 +28,11 @@ embeds `../dist` and fails confusingly if it is absent or mid-write.
 ```
 node scripts/check-runtime.mjs
 npx tsc --noEmit
+npm run lint
+npm run format:check
+node --test scripts/test-app-updates.mjs
+node scripts/test-legacy-ui.mjs
+node scripts/test-settings-ui.mjs
 node scripts/lint-i18n.mjs
 node scripts/lint-versions.mjs
 node --experimental-vm-modules scripts/test-tmath-md.mjs
@@ -40,6 +45,8 @@ node scripts/test-audit-frontend-graph.mjs
 npx vite build
 node scripts/test-dist-closure.mjs
 node scripts/test-tmath-statement.mjs   # browser, offline fixture, system Chrome
+node scripts/test-profile-ui.mjs        # profile links and opt-in update settings
+node scripts/test-audit-workspace.mjs   # workspace, homework and community state
 node scripts/test-tmath-boot.mjs        # browser, real boot path
 node scripts/test-tmath-editor.mjs      # browser, font loading and typing geometry
 node scripts/test-audit-mermaid.mjs    # Mermaid math + Excalidraw conversion, offline
@@ -47,7 +54,7 @@ node scripts/test-tmath-tools.mjs       # browser, the tools panel (5 blocks)
 npm audit --omit=dev --audit-level=high  # block production high/critical; service failure is failure
 # then, for Rust changes:
 cargo test --locked -j 2                         # in src-tauri/
-cargo clippy --locked -j 2 -- -D warnings        # warnings are failures
+cargo clippy --locked -j 2 --all-targets -- -D warnings  # warnings are failures
 ```
 
 Never trust a piped exit code (`cmd | tail; echo $?` reports *tail's* status).
@@ -81,8 +88,8 @@ One concern per commit when practical. Prefixes:
 1. **Honesty over polish**: no fake buttons, no stubbed flows, no silent
    truncation; a feature that cannot be finished honestly is left out and
    listed as a limitation.
-2. **The user's machine is the user's**: the in-app run path is sandboxed (a
-   restricted LOW-integrity token, #159/#160) and says so; compile/debug and the
+2. **The user's machine is the user's**: the Windows Run path uses a restricted
+   LOW-integrity token to limit writes; file reads and network remain possible. Compile/debug and the
    distributed worker run at the user's own privilege; nothing phones home
    except the judge API, public judge profiles, gravatar.com (validated public
    avatars), GitHub Releases (update checks), and the images/embeds inventoried
@@ -109,9 +116,12 @@ them — annotate instead (see README §Contract for the pattern).
 
 A release is the maintainer's call. The mechanical pattern: tag
 `vX.Y.Za-alpha` targeting the release commit by its **full SHA** (the short
-form is rejected by the API), with three assets — `delcc.exe` (the release
+form is rejected by the API), with release assets — `delcc.exe` (the release
 build), `delcc-vX.Y.Za-alpha.zip` (the same binary zipped, for hosts that
 block raw executables), and `hash.txt` (`delcc.exe SHA256=<UPPERCASE HEX>`).
+Automatic updates also require `delcc.exe.sig`; see
+[AUTOMATIC-UPDATES.md](docs/AUTOMATIC-UPDATES.md). Provenance defaults on in the
+manual build-evidence workflow. Keep the signing key outside source.
 A post-release defect ships as the next version; fix-forward is only for
 unreleased versions.
 

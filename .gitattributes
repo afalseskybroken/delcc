@@ -1,2 +1,5 @@
 # vendored third-party artifacts must keep upstream-exact bytes (no EOL normalization)
 public/age/** -text
+# Update verification fixtures are signed bytes on every checkout platform.
+tests/fixtures/updater-message.txt -text
+tests/fixtures/updater-message.txt.sig -text

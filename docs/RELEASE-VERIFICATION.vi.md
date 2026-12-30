@@ -37,9 +37,10 @@ Không ghi đè bản hash cũ bằng hash của build khác nhưng giữ nguyê
 full source SHA của GitHub, tắt persisted checkout credential, chạy các source gate/
 native check ghi trong workflow, build Windows tmath rồi upload artifact gồm
 delcc.exe, delcc.zip, hash.txt, checks.json, toolchain.txt và build-evidence.json.
-Job build mặc định chỉ đọc repo và upload artifact CI, không xin OIDC, publish
-release hay ký binary Windows. Input attest_provenance mặc định false. Chọn true
-mới bật job GitHub provenance phụ thuộc riêng; chỉ job đó có contents:read,
+Job build mặc định chỉ đọc repo và upload artifact CI, không xin OIDC hay publish
+release. Nếu maintainer đã cấu hình secret updater, job còn tạo `delcc.exe.sig`;
+đây không phải Authenticode. Input attest_provenance mặc định true. Giữ true
+sẽ chạy job GitHub provenance phụ thuộc riêng; chỉ job đó có contents:read,
 id-token:write, attestations:write. Job dùng immutable revision actions/attest
 đã pin trong workflow và create-storage-record:false. Nó publish metadata
 attestation GitHub, không dùng secret code-signing và không publish release.
@@ -76,9 +77,9 @@ gh attestation verify ./build-evidence.json --repo afalseskybroken/delcc
 build-evidence.yml. Attestation hợp lệ từ workflow khác không phải build đang
 được khẳng định. GitHub provenance gắn digest với workflow GitHub; không phải
 chữ ký publisher Authenticode, reputation SmartScreen hay independent
-reproducibility. Dispatch mặc định không có attestation: verify phải fail, không
-được mô tả là có hỗ trợ. Nhánh optional mới được stage, lần chạy thật đầu tiên
-vẫn chưa xác minh.
+reproducibility. Tắt provenance thì artifact không có attestation và verify phải
+fail. Mặc định mới không tạo attestation cho build cũ; lần chạy thành công đầu
+tiên có bật provenance và việc verify vẫn cần receipt thực tế.
 
 ## Phần chưa được chứng minh
 
@@ -90,3 +91,5 @@ build, nguồn gốc binary cũ, object remote lịch sử còn fetch được, 
 hiện tại, trust store của host hay hành vi mạng live. Muốn kết luận reproducible,
 build độc lập cùng source/công cụ/target/feature/input, so byte artifact và giải thích
 khác biệt. Không suy ra kết luận đó từ hai source hash hoặc version giống nhau.
+
+Xem [cập nhật tự động](AUTOMATIC-UPDATES.vi.md) về tùy chọn mặc định tắt, chữ ký và cài khi thoát.

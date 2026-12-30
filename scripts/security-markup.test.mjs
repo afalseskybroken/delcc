@@ -38,7 +38,7 @@ console.log('PASS F04 I/O metadata escaping: '+checked+' production-function cas
 function makeAboutContext(purifyStub) {
   const src = 'const logError = (m) => { globalThis.__lastLog = String(m); };\n'
     + 'const purify = __purifyStub;\n'
-    + declaration('src/tmath/app.ts','sanitizeAbout')
+    + declaration('src/tmath/profile-content.ts','sanitizeAbout')
     + '\nglobalThis.sanitizeAbout = sanitizeAbout;';
   const context=vm.createContext({ __purifyStub: purifyStub });
   vm.runInContext(ts.transpileModule(src,{compilerOptions:{target:ts.ScriptTarget.ES2021}}).outputText, context);

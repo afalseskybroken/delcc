@@ -4,13 +4,15 @@ import { serverTimeNow } from "../lib/server-clock";
 import * as auth from "../lib/auth";
 import { activeId, initProfiles, loadProfiles, saveProfiles, setActiveId, upsertProfile } from "../lib/profiles";
 import { googleLogin, GoogleAbort } from "../lib/google";
-import { openExternal, fetchAsset, updateCheck } from "../lib/transport";
+import { openExternal, updateCheck } from "../lib/transport";
 import manifest from "../../package.json";
-import DOMPurify from "dompurify";
 import { getLocale, t, type DictKey } from "../i18n";
-import { applyPreferences, debugFieldsOn, hour12Opt, loadPreferences, savePreferences, read, write, applyIdentity, FOOTER_NOTE_KEY, type Preferences } from "./preferences";
+import { applyPreferences, debugFieldsOn, hour12Opt, loadPreferences, read, write, applyIdentity, FOOTER_NOTE_KEY, type Preferences } from "./preferences";
 import { button, date, empty, errorBox, errorText, esc, list, loading, text, textBr, sanitizeFooterNote } from "./ui";
 import { mdInline as mdInlineRender } from "./md";
+import { sanitizeAbout, wireAboutImages } from "./profile-content";
+import { wireProfileLinks } from "./profile-links";
+import { startAppUpdates } from "../lib/app-updates";
 import { cachedAvatar, hydrateAvatars } from "./avatars";
 import { logError, logInfo } from "../lib/applog";
 import { phIcon, type PhName } from "./phosphor";
@@ -24,47 +26,6 @@ import { mountHomework } from "./homework";
 import { mountCommunity } from "./community";
 import "./tmath.css";
 
-// About renders markdown FIRST (md.ts, scheme-allow-listed), then the RESULT goes through
-// DOMPurify so raw HTML elements in About text also render (what the web client does;
-// official strips them). XSS guard stays two-layer: md escapes + allow-lists URLs,
-// DOMPurify sanitizes the final structure; iframes survive ONLY for YouTube embed origins.
-// Pass #78 (Sonnet S7): the iframe hook registers ONCE at module scope — addHook mutates a
-// module-global list, so the old per-call re-registration made every hook fire N times
-// after N About renders — and the guard fails CLOSED: a sanitizer crash renders the pane
-// empty and logs, never returns unsanitized HTML.
-const purify: any = (DOMPurify as any).default ?? DOMPurify;
-purify?.addHook?.("uponSanitizeElement", (node: any, data: any) => {
-  if (data?.tagName === "iframe") {
-    const src = String(node.getAttribute?.("src") ?? "");
-    if (!/^https:\/\/(www\.)?(youtube|youtube-nocookie)\.com\/embed\/[A-Za-z0-9_-]+/.test(src)) node.remove?.();
-  }
-});
-const sanitizeAbout = (html: string): string => {
-  try {
-    return String(purify.sanitize(html, {
-      // pass #83: img restored (He: isolate, don't cripple) — remote srcs are swapped
-      // for shell-fetched data: URLs by wireAboutImages; a failed fetch degrades to a link
-      ALLOWED_TAGS: ["p","br","strong","em","b","i","u","ul","ol","li","blockquote","code","pre","a","img","iframe","span","div","center","h1","h2","h3","h4","h5","h6","table","thead","tbody","tr","td","th","font","small","sub","sup","hr"],
-      ALLOWED_ATTR: ["href","src","alt","title","target","rel","class","loading","allowfullscreen","width","height","color","align","colspan","rowspan"],
-    }));
-  } catch (e) {
-    logError(`sanitizeAbout: sanitizer failed — rendering empty (${e instanceof Error ? e.message : String(e)})`);
-    return "";
-  }
-};
-// pass #83: About images are fetched by the SHELL (asset_fetch: https-only, public hosts
-// per redirect hop, image-only, 2 MiB, no credentials — see main.rs) and swapped in as
-// data: URLs, so the webview CSP stays pinned and no third party is contacted by the
-// page itself. Memory cache, FIFO-capped; max 8 remote images per pane.
-const assetCache = new Map<string, string>();
-const IMAGE_CAP = 8;
-// pass #141 (wave-8 W8-L03): the cache used to be COUNT-capped only — sixty near-2 MiB
-// data URLs could pin ~160 MiB of characters before anything evicted. Byte-budgeted now
-// (~24 MiB of data-URL text, the encoded ≈4/3 of the image bytes), oldest evicted first,
-// overwrites accounted. pass #143 (self-sweep F1): hits refresh recency (LRU), so the
-// eviction order tracks actual use, not insertion order.
-const IMAGE_CACHE_BYTES = 24 * 1024 * 1024;
-let assetCacheBytes = 0;
 // pass #162 (He: "Truncated? maybe we can make our own tooltip implementation...
 // DebugMode would allow me to see way more details"): the native title tooltip
 // truncated the payload, so the Debug Mode runs its OWN panel — a floating,
@@ -89,62 +50,6 @@ function zipDebug(scope: ParentNode, selector: string, objects: unknown[]): void
 // refresh racing the binding (a 401-triggered rotation or the scheduled timer
 // during /me) wrote account B's rotated tokens into the still-active profile A.
 let boundOwner: string | null = null;
-const cacheAsset = (src: string, du: string): void => {
-  assetCacheBytes -= assetCache.get(src)?.length ?? 0;
-  assetCache.set(src, du);
-  assetCacheBytes += du.length;
-  while (assetCache.size > 60 || assetCacheBytes > IMAGE_CACHE_BYTES) {
-    const oldest = assetCache.keys().next().value as string | undefined;
-    if (oldest === undefined) break;
-    assetCacheBytes -= assetCache.get(oldest)!.length;
-    assetCache.delete(oldest);
-  }
-};
-const wireAboutImages = (root: HTMLElement): void => {
-  const all = [...root.querySelectorAll("img")];
-  // pass #96 (adjudication finding): images beyond the cap used to keep their remote src
-  // and break silently under the pinned CSP (img-src has no such hosts). Honesty doctrine:
-  // degrade them to links, the same path a failed fetch takes, and say so in the log.
-  const overflow = all.slice(IMAGE_CAP);
-  for (const img of overflow) {
-    const src = img.getAttribute("src") ?? "";
-    if (!/^https?:\/\//i.test(src)) continue;
-    const a = document.createElement("a");
-    a.href = src; a.textContent = src; a.rel = "noreferrer noopener"; a.target = "_blank";
-    img.replaceWith(a);
-  }
-  if (overflow.length) logInfo(`about images: ${overflow.length} beyond the ${IMAGE_CAP}-image cap rendered as links`);
-  for (const img of all.slice(0, IMAGE_CAP)) {
-    const src = img.getAttribute("src") ?? "";
-    if (!/^https:\/\//i.test(src)) continue;
-    if (assetCache.has(src)) {
-      // pass #143 (self-sweep F1): LRU, not FIFO — a cache HIT refreshes recency
-      // (delete + re-set moves the entry to the eviction tail), so a hot image
-      // survives while stale ones go first.
-      const du = assetCache.get(src)!;
-      assetCache.delete(src);
-      assetCache.set(src, du);
-      img.src = du;
-      continue;
-    }
-    img.removeAttribute("src");
-    img.classList.add("tm-about-img-pending");
-    img.alt = img.alt || "image";
-    void fetchAsset(src).then(du => {
-      if (!du) {
-        const a = document.createElement("a");
-        a.href = src; a.textContent = src; a.rel = "noreferrer noopener"; a.target = "_blank";
-        img.replaceWith(a);
-        return;
-      }
-      cacheAsset(src, du);
-      if (!img.isConnected) return;
-      img.src = du;
-      img.classList.remove("tm-about-img-pending");
-    });
-  }
-};
-
 type Route = "contests" | "problems" | "workspace" | "submissions" | "rankings" | "homework" | "share" | "community" | "account" | "settings";
 const titles: Record<Route, DictKey> = { contests:"contests.title", problems:"problems.title", workspace:"app.workspace", submissions:"subs.title", rankings:"rankings.title", homework:"homework.title", share:"share.title", community:"community.title", account:"account.title", settings:"settings.title" };
 // Official icon mapping — the route→icon pairs are carve-observed from the 1.0.9 client
@@ -337,6 +242,7 @@ export class TmathApp {
   private bannerDismissed = false;
   private updateState: "unknown" | "ok" | "stale" = "unknown"; // pass #134: the footnote dot
   private updateChecked = false;
+  private stopAppUpdates: (() => void) | null = null;
   // pass #141 (wave-8 W8-L09): the F11 handler is an instance field so destroy() can
   // remove it — the boot path used to add an anonymous capture listener that survived
   // destroy(), so every remount (bootTmath re-entry) stacked one more toggle per press.
@@ -483,9 +389,12 @@ export class TmathApp {
     void this.syncContestState();
     // pass #134 (He): the footnote update dot — one boot-time check, the shell is up.
     void this.checkUpdates();
+    this.stopAppUpdates ??= startAppUpdates();
   }
 
   destroy(): void {
+    this.stopAppUpdates?.();
+    this.stopAppUpdates = null;
     this.stopped = true; this.generation++; this.disposeView?.(); this.oauth?.abort();
     if (this.serverClockTicker != null) window.clearInterval(this.serverClockTicker);
     this.serverClockTicker = null;
@@ -3023,7 +2932,6 @@ export class TmathApp {
     const rateStats = `<div class="tm-rating-stats"><div><small>${text("account.ratingNow")}</small>${rateCell(currentRate)}</div><div><small>${text("account.ratingBest")}</small>${rateCell(bestRate)}</div><div><small>${text("account.ratingLast")}</small>${rateCell(lastDelta, true)}</div></div>`;
     const rateTag = `<span class="tm-rate-count tm-muted">${esc(fmtN(rated.length) ?? "0")} ${text("account.ratedCount")}</span>`;
 
-    let chartDims = { W: 660, H: 230 };
     const ratedRows = [...rated].reverse(); // official list: newest first
     const rateSection = (withChart: boolean): string => {
       const head = `<header class="tm-rating-head"><h2><svg class="tm-rate-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 7h6v6"/><path d="m22 7-8.5 8.5-5-5L2 17"/></svg>${text("account.ratingChartTitle")}</h2>${rateTag}</header><p class="tm-muted">${text("account.ratingChartDesc")}</p>`;
@@ -3031,7 +2939,6 @@ export class TmathApp {
       if (!withChart) return `<section class="tm-card tm-card-body">${head}${rateStats}<div class="tm-rating-empty"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg><p>${text("account.ratingEmpty")}</p><p class="tm-muted">${text("account.ratingEmptyHint")}</p></div></section>`;
       // official recharts look: y grid + band tint + segmented colored line + dot tooltips
       const W = 660, H = 230, LGUT = 46, RGUT = 12, TOP = 10, BOT = 28;
-      chartDims = { W, H };
       const vals = rated.map(c => c.rating as number);
       const lo0 = Math.min(...vals), hi0 = Math.max(...vals);
       const stepRaw = [1250, 625, 250, 125, 50, 25].find(s => (hi0 - lo0) / s <= 4.5) ?? 25;
@@ -3146,7 +3053,12 @@ export class TmathApp {
     // pass #83: About images load through the isolated shell fetch (asset_fetch) —
     // failures degrade to the plain-link form the fenced pass shipped
     const aboutRoot = host.querySelector<HTMLElement>(".tm-about-card .tm-md");
-    if (aboutRoot) wireAboutImages(aboutRoot);
+    if (aboutRoot) {
+      wireAboutImages(aboutRoot);
+      const stopLinks = wireProfileLinks(aboutRoot);
+      const previous = this.disposeView;
+      this.disposeView = () => { previous?.(); stopLinks(); };
+    }
     // avatar via the public profile page (pass #27; audit: also covers the OWN view
     // when /me ships no hash — same bytes the site shows everyone, cached once)
     {

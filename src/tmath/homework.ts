@@ -4,7 +4,7 @@
 // no new stream (the spec has none), no local status invention (state / progress /
 // submit_blocked_reason are rendered SERVER-VERBATIM), escape-first everywhere.
 import {
-  api, type HomeworkProblem, type HomeworkProblemDetail, type HomeworkSubmission, type HomeworkSubmissionDetail,
+  api, type HomeworkProblem, type HomeworkSubmission, type HomeworkSubmissionDetail,
   type ProblemDetail, type ContestProblemDetail, type SubmitResponse,
 } from "../lib/api";
 import * as auth from "../lib/auth";

@@ -12,6 +12,23 @@ export type Locale = "en-US" | "vi-VN" | "zh-CN";
 // One nested object type; each language file fills the same shape. tsc enforces
 // that every language defines every key.
 export interface Dict {
+  "updates.title": string;
+  "updates.enable": string;
+  "updates.hint": string;
+  "updates.check": string;
+  "updates.off": string;
+  "updates.idle": string;
+  "updates.checking": string;
+  "updates.ready": string;
+  "updates.current": string;
+  "updates.error": string;
+  "updates.unsupported": string;
+  "updates.saveFailed": string;
+  "profile.linkTitle": string;
+  "profile.openLink": string;
+  "profile.copyLink": string;
+  "profile.linkHint": string;
+
   "app.topbar.logout": string;
   "app.skip": string;
   "app.loadingPage": string;

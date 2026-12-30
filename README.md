@@ -6,8 +6,8 @@
 Not TMATH's work. delcc is an independent desktop client for the TMATH
 competitive programming judge (`oj.tmathcoding.vn`), built because the official
 client is closed-source and some of its users wanted one they could read, audit,
-and fix. It talks only to the judge's documented API — no telemetry, no
-analytics, no undocumented behavior. Every network call it can make is listed
+and fix. Judge operations use the documented API; additional requests support
+profile media and GitHub updates. There is no telemetry or analytics. Every network call is listed
 in [SECURITY.md](docs/SECURITY.md); that list is the contract.
 
 *Người dùng Việt Nam? Xem [README.vi.md](README.vi.md).*
@@ -44,6 +44,10 @@ npm run dev          # frontend only, plain browser
 npm run tauri dev    # full desktop shell (needs Rust — see BUILDING.md)
 npm run tauri build  # release bundle (MSI/NSIS on Windows)
 ```
+
+The default layout is `tmath`. The older `baseplate` and `wip` layouts require
+an explicit `DELCC_LAYOUT` selection. Settings offers optional
+[automatic updates](docs/AUTOMATIC-UPDATES.md), disabled by default.
 
 Browser fetch supports custom headers within server CORS policy. The desktop
 shell adds the native proxy, DPAPI storage and local CPH runner. Full gates/build

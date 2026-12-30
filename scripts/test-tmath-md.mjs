@@ -220,4 +220,18 @@ ok('heading content stays escape-first (no raw html, no attribute injection)', (
   assert.ok(heading.includes('&lt;img') && heading.includes('&gt;'), heading);
 });
 
+ok('generated attributes never pass through later Markdown replacements', () => {
+  const h = mdInline('<iframe src="https://www.youtube.com/embed/a ![i](http://e.example/width=4000/height=4000)"></iframe>');
+  assert.equal((h.match(/<iframe /g) || []).length, 1);
+  assert.equal((h.match(/<img /g) || []).length, 0);
+  assert.equal(/<iframe[^>]*\swidth=/.test(h), false, h);
+  const link = mdInline('[**name**](https://example.invalid/`path`)');
+  assert.ok(link.includes('href="https://example.invalid/`path`"'), link);
+  assert.ok(!link.includes('href="https://example.invalid/<code>'), link);
+  assert.ok(link.includes('<strong>name</strong></a>'), link);
+  const multiline = mdInline('![first\n# second](https://example.invalid/image.png)');
+  assert.ok(multiline.includes('alt="first\n# second"'), multiline);
+  assert.ok(!multiline.includes('<h1>') && !multiline.includes('<br>'), multiline);
+});
+
 console.log(`Q01/F29 md renderer: ${n}/${n} passed`);

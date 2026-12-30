@@ -856,7 +856,6 @@ function wireCalc(root: HTMLElement): void {
   // a wheel notch, and reset. The x-min/x-max inputs stay the source of truth.
   const zoomStep = (f: number): void => {
     if (plotPanel.hidden || !plotSamples.length) return;
-    const span = plotView.xmax - plotView.xmin;
     const cx = (plotView.xmin + plotView.xmax) / 2;
     const xmin = cx - (cx - plotView.xmin) * f, xmax = cx + (plotView.xmax - cx) * f;
     if (!(xmax - xmin > 1e-9) || xmax - xmin > 1e12) return;

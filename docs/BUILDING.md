@@ -91,12 +91,12 @@ boots whichever layout the shell reports:
 
 ```
 DELCC_LAYOUT=tmath npm run tauri dev      # parity lane (the one users run)
-DELCC_LAYOUT=baseplate npm run tauri dev  # original stable tab UI (default)
+DELCC_LAYOUT=baseplate npm run tauri dev  # original tab UI (explicit selection)
 DELCC_LAYOUT=wip npm run tauri dev        # early original-UI iteration
 ```
 
 Same for release builds: `DELCC_LAYOUT=tmath npm run tauri build`. Omitting the
-variable builds **baseplate**. PowerShell form: `$env:DELCC_LAYOUT="tmath"` before
+variable builds **tmath**. PowerShell form: `$env:DELCC_LAYOUT="tmath"` before
 the build. The default `tmath` window title is `delcc`. Other layouts use
 `delcc — custom frontend`. A custom title takes precedence.
 
@@ -105,6 +105,9 @@ the build. The default `tmath` window title is `delcc`. Other layouts use
 | Suite | Command |
 |---|---|
 | Type check | `npx tsc --noEmit` |
+| Source lint and incremental formatting | `npm run lint` and `npm run format:check` |
+| Automatic update lifecycle | `node --test scripts/test-app-updates.mjs` |
+| Profile links and opt-in update settings | `node scripts/test-profile-ui.mjs` — offline Vite fixture, system Chrome |
 | Node runtime | `node scripts/check-runtime.mjs` |
 | Infrastructure regressions | `node --test scripts/test-audit-infra.mjs` |
 | Shared auth/storage/streams | `node --experimental-vm-modules scripts/test-audit-shared.mjs` |
@@ -157,13 +160,16 @@ $env:DELCC_TEST_PYTHON = 'C:\path\to\python.exe'
 cargo test --locked cph::tests::production_ -- --ignored --test-threads=1
 cargo test --locked production_pdb_locals_wire_boundaries_smoke -- --ignored --test-threads=1
 cargo test --locked native_debugger_consent_cancel_smoke -- --ignored --test-threads=1
+cargo test --locked restricted_run_environment_smoke -- --ignored --test-threads=1
 ```
 
 The first command includes isolated idle/active GDB/PDB shutdown fixtures. They
 exercise the same helper called by application Exit, observing process death,
 directory cleanup and ownership release; they do not deliver a GUI exit event.
 The final command briefly displays and automatically dismisses an owned Windows
-consent prompt. Run it on an interactive desktop. Producer regressions are also
+consent prompt; run that command on an interactive desktop. The environment smoke
+checks that a restricted Python child loses a synthetic secret while retaining
+SYSTEMROOT, and that the parent environment remains intact. Producer regressions are also
 available from the repo root with Python 3.12+:
 `python tools/audit-pdb-repros-2026-12-02.py`. CI runs that producer suite and
 the Rust producer/consumer smoke on Windows and Linux; hosted success must be
@@ -207,3 +213,5 @@ and all-target Clippy. A successful hosted run proves those commands for that ru
 editing CI on Windows does not establish Linux execution or broader Unix sandbox
 behavior. See
 RELEASE-VERIFICATION.md for the manual unsigned evidence job.
+
+See [automatic updates](AUTOMATIC-UPDATES.md) for the opt-in setting, signed portable assets and exit-time installation.

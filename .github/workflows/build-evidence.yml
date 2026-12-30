@@ -1,13 +1,13 @@
-# Manual artifact production. Optional provenance is separate from code signing.
+# Manual artifact production. Provenance and update signatures do not sign a Windows publisher.
 name: unsigned-build-evidence
 on:
   workflow_dispatch:
     inputs:
       attest_provenance:
-        description: Generate optional GitHub build provenance (not Windows signing)
+        description: Generate GitHub build provenance (not Windows publisher signing)
         type: boolean
         required: false
-        default: false
+        default: true
 permissions:
   contents: read
 jobs:
@@ -51,6 +51,10 @@ jobs:
           }
           Check 'node' @('scripts/check-runtime.mjs')
           Check 'npx' @('tsc', '--noEmit')
+          Check 'npm' @('run', 'lint')
+          Check 'npm' @('run', 'format:check')
+          Check 'node' @('--test', 'scripts/test-app-updates.mjs')
+          Check 'node' @('scripts/test-settings-ui.mjs')
           Check 'node' @('scripts/lint-i18n.mjs')
           Check 'node' @('scripts/lint-versions.mjs')
           Check 'node' @('--experimental-vm-modules', 'scripts/test-tmath-md.mjs')
@@ -90,6 +94,19 @@ jobs:
           } | Set-Content -Encoding utf8 out/hash.txt
           node scripts/write-build-evidence.mjs out/build-evidence.json out/checks.json out/toolchain.txt out/delcc.exe out/delcc.zip
           if ($LASTEXITCODE -ne 0) { throw 'build evidence failed' }
+      - name: sign the portable update when the maintainer key is configured
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.DELCC_UPDATER_SIGNING_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            Write-Output 'No updater key configured. Evidence artifacts remain unsigned and cannot auto-install.'
+            exit 0
+          }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version $version out/delcc.exe
+          if ($LASTEXITCODE -ne 0) { throw 'portable update signing failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: delcc-unsigned-evidence-${{ github.sha }}
@@ -97,7 +114,7 @@ jobs:
           if-no-files-found: error
 
   # This job alone can request OIDC and publish GitHub attestation metadata.
-  # Default dispatch skips it; no release upload or Authenticode signing occurs.
+  # No release upload or Authenticode signing occurs.
   provenance:
     if: ${{ inputs.attest_provenance }}
     needs: windows-evidence
@@ -115,11 +132,5 @@ jobs:
         # Official actions/attest v4.2.2 immutable revision; no code-signing key.
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
-          subject-path: |
-            out/delcc.exe
-            out/delcc.zip
-            out/build-evidence.json
-            out/checks.json
-            out/toolchain.txt
-            out/hash.txt
+          subject-path: out/*
           create-storage-record: false

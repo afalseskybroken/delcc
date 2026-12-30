@@ -141,7 +141,7 @@ export async function siteGet(path: string): Promise<TransportResponse> {  const
 export async function getLayout(): Promise<string> {
   const inv = await invoke();
   if (inv) return inv("get_layout", {}) as Promise<string>;
-  return "baseplate";
+  return "tmath";
 }
 
 // Open an https URL in the system browser (Rust `open_url`); plain-browser dev uses window.open.
@@ -168,9 +168,9 @@ export interface CphRunResponse {
   compile_log: string;
   results: CphCaseResult[];
   cancelled?: boolean;
-  /** pass #172 (He's call): the Run sandbox's honest flag — Rust sets it false when the
-   * LOW-integrity launcher could not arm (fail-open, disclosed since #159). The UI
-   * surfaces it; it is telemetry, never a gate. */
+  /** Reports whether this platform uses the restricted Run launcher. Windows
+   * launcher setup failures refuse execution; this flag is not proof of a
+   * successful run or of file-read/network isolation. */
   sandboxed?: boolean;
 }
 export interface CphCompileResponse { compile_ok: boolean; compile_log: string; exit_code: number | null; time_ms: number; cancelled: boolean }

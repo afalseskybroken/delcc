@@ -8,7 +8,7 @@
 // against a remote timing attacker, which doesn't exist in this threat model.
 import type { Profile } from "./profiles";
 
-const PBKDF2_ITERATIONS = 150_000; // WebCrypto PBKDF2-SHA256, interactive-login cost — not moralized, just the number
+const PBKDF2_ITERATIONS = 600_000;
 
 function b64(buf: ArrayBuffer | Uint8Array): string {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);

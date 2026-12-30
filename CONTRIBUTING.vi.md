@@ -16,9 +16,9 @@ phối dưới giấy phép đó (xem README §giấy phép).
 
 ## Các layout
 
-`DELCC_LAYOUT` chọn lane UI lúc biên dịch: `baseplate` (mặc định, UI tab ổn
-định), `wip` (bản thử nghiệm tham chiếu), `tmath` (nhánh đồng bộ chính thức —
-nhánh người dùng đang chạy). Cả ba phải qua gate; từ điển i18n dùng chung cho
+`DELCC_LAYOUT` chọn lane UI lúc biên dịch: `tmath` (mặc định, nhánh người dùng
+đang chạy), `baseplate` (UI tab gốc), hoặc `wip` (bản thử nghiệm tham chiếu).
+Cả ba phải qua gate; từ điển i18n dùng chung cho
 mọi lane. Thứ tự build quan trọng: **frontend (`vite build`) trước cargo** —
 macro Rust `generate_context!` nhúng `../dist`, và sẽ lỗi khó hiểu nếu thư mục
 đó vắng mặt hoặc đang ghi dở.
@@ -28,6 +28,11 @@ macro Rust `generate_context!` nhúng `../dist`, và sẽ lỗi khó hiểu nế
 ```
 node scripts/check-runtime.mjs
 npx tsc --noEmit
+npm run lint
+npm run format:check
+node --test scripts/test-app-updates.mjs
+node scripts/test-legacy-ui.mjs
+node scripts/test-settings-ui.mjs
 node scripts/lint-i18n.mjs
 node scripts/lint-versions.mjs
 node --experimental-vm-modules scripts/test-tmath-md.mjs
@@ -40,6 +45,8 @@ node scripts/test-audit-frontend-graph.mjs
 npx vite build
 node scripts/test-dist-closure.mjs
 node scripts/test-tmath-statement.mjs   # browser, fixture ngoại tuyến, Chrome hệ thống
+node scripts/test-profile-ui.mjs        # link profile và cài đặt cập nhật tự nguyện
+node scripts/test-audit-workspace.mjs   # trạng thái workspace, bài tập và cộng đồng
 node scripts/test-tmath-boot.mjs        # browser, đường boot thật
 node scripts/test-tmath-editor.mjs      # browser, tải font và vị trí caret khi gõ
 node scripts/test-audit-mermaid.mjs    # math Mermaid + chuyển Excalidraw, ngoại tuyến
@@ -47,7 +54,7 @@ node scripts/test-tmath-tools.mjs       # browser, panel công cụ (5 khối)
 npm audit --omit=dev --audit-level=high  # chặn high/critical production; lỗi dịch vụ là thất bại
 # với thay đổi Rust:
 cargo test --locked -j 2                         # trong src-tauri/
-cargo clippy --locked -j 2 -- -D warnings        # warning là lỗi
+cargo clippy --locked -j 2 --all-targets -- -D warnings  # warning là lỗi
 ```
 
 Tuyệt đối đừng tin exit code sau đường ống (`cmd | tail; echo $?` trả về exit
@@ -80,8 +87,8 @@ Một vấn đề mỗi commit khi có thể. Prefix:
 1. **Thẳng thắn hơn bóng bẩy**: không nút giả, không luồng dựng phông, không
    cắt ngắn im lặng; tính năng không hoàn thành nổi một cách trung thực thì
    để ngoài và ghi vào phần hạn chế.
-2. **Máy của người dùng là của người dùng**: đường run trong app được sandbox
-   (token LOW-integrity hạn chế, #159/#160) và nói rõ như vậy; compile/debug và
+2. **Máy của người dùng là của người dùng**: Run trên Windows dùng token
+   LOW-integrity hạn chế ghi file; vẫn có thể đọc file và dùng mạng. Compile/debug và
    worker phân tán chạy với quyền của chính người dùng; không thứ gì gọi về nhà
    ngoài API của sàn, profile công khai của sàn, gravatar.com (avatar công khai
    đã validate), GitHub Releases (kiểm tra update), cùng ảnh/embed đã kê trong SECURITY.md. Mọi lượt gọi mạng mới đồng nghĩa cập nhật SECURITY.md

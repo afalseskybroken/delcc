@@ -1,10 +1,7 @@
 import DOMPurify from "dompurify";
 import katex from "katex";
 import "katex/dist/katex.min.css";
-// Monaco 0.47.0 already ships this MIT-licensed Markdown parser. Keep the
-// dependency local and pinned with Monaco; its internal module has no .d.ts.
-// @ts-expect-error Monaco's bundled marked module has no declaration file.
-import { parse } from "monaco-editor/esm/vs/base/common/marked/marked.js";
+import { parse } from "marked";
 import { t } from "../i18n";
 import { fetchAsset } from "../lib/transport";
 import "./statement.css";
@@ -147,9 +144,8 @@ export function renderStatement(host: HTMLElement, rawSource: string, options: S
   const statementTruncated = source.length > STATEMENT_PARSE_CAP;
   if (statementTruncated) source = source.slice(0, STATEMENT_PARSE_CAP) + "\n\n…";
   const protectedMath = protectMath(source);
-  const parseMarkdown = parse as (text: string, options: Record<string, unknown>) => string;
-  const html = parseMarkdown(protectedMath.markdown, {
-    gfm: true, breaks: false, headerIds: false, mangle: false,
+  const html = parse(protectedMath.markdown, {
+    gfm: true, breaks: false, async: false,
   });
   // Same content boundary as the official client: no scripts, event handlers,
   // embedded frames or styles. Images are fetched through the shell's capped

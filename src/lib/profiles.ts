@@ -8,7 +8,7 @@
 // shell) keeps the documented localStorage behavior. `delcc-active-profile` stays in
 // localStorage (a pointer, not a secret).
 import type { TokenPair } from "./api";
-import { logError, logInfo } from "./applog";
+import { logError } from "./applog";
 import { secureGet, securePut } from "./secure";
 import { isLockHash, isEncBlob, migrateProfiles } from "./vault";
 import { shellInvoke } from "./transport";

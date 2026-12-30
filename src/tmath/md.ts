@@ -1,16 +1,5 @@
-// src/tmath/md.ts — About-pane Markdown subset (account "Giới thiệu" card).
-// Doctrine: escape FIRST, then emit only our own tags. Q01: every href the
-// renderer emits passes an explicit scheme allow-list — another user's About text
-// can never plant javascript:/data:/file: navigation through here. Explicit video
-// embeds stay narrow: authored <iframe> or ![](…), YouTube embed origins only
-// (F29: the authored-iframe form matches the ESCAPED quote, so real embeds render).
-// Pass #78 (Sonnet S3) fenced remote images to links; pass #83+#86 UNFENCE them (He:
-// "isolate it better instead of crippling a feature we once delivered"): safe http(s)
-// image syntax emits a real <img> again — the WEBVIEW never fetches it (the CSP's
-// img-src stays pinned, so a raw src cannot load); src/tmath/app.ts wireAboutImages
-// swaps every remote src for a shell-fetched data: URL via asset_fetch (https-only,
-// public hosts per hop, image-only, 2 MiB, no credentials — see main.rs), degrading to
-// a plain link on refusal. Unsafe schemes stay inert right here.
+// Profile Markdown is escaped before rendering; generated tags stay outside
+// subsequent replacements. Remote images load through the native asset bridge.
 
 // mirrors ui.ts esc — kept local so this module stays dependency-free (testable solo)
 const esc = (value: unknown): string => String(value ?? "").replace(/[&<>"']/g,
@@ -35,6 +24,11 @@ const htmlPass = (s: string): string => s
   .replace(/<iframe\s[^>]*?src=["']([^"']+)["'][^>]*>\s*<\/iframe>/gi, (m, src) =>
     embedOk(src) ? `<iframe src="${src}"></iframe>` : m);
 
+const emphasis = (value: string): string => value
+  .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+  .replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>")
+  .replace(/`([^`]+)`/g, "<code>$1</code>");
+
 export function mdInline(s: string): string {
   // sentinel control chars are ours alone (audit B2): strip any that arrive in raw
   // input so crafted \u0000N\u0000 / \u0001N\u0001 text can never ride the restore
@@ -49,31 +43,26 @@ export function mdInline(s: string): string {
   const preEscaped = htmlPass(src).replace(/<center>([\s\S]*?)<\/center>/gi,
     (_m, inner: string) => `\u0001${centered.push(inner) - 1}\u0001`);
   let h = esc(preEscaped);
+  const shelved: string[] = [];
+  const shelve = (text: string) => `\u0000${shelved.push(text) - 1}\u0000`;
   h = h.replace(/&lt;iframe\b[^&]*?src=&quot;([^&]*)&quot;[\s\S]*?&gt;\s*&lt;\/iframe&gt;/gi,
-    (m, url) => embedOk(url) ? `<iframe class="tm-md-embed" src="${url}" title="embed" loading="lazy" allowfullscreen></iframe>` : m);
+    (m, url) => shelve(embedOk(url) ? `<iframe class="tm-md-embed" src="${url}" title="embed" loading="lazy" allowfullscreen></iframe>` : m));
   // nested image inside a link FIRST (banner SVGs wrapped in a youtu.be link — what the
   // web client renders and the official client butchers). A construct that fails the
   // allow-list is consumed into a sentinel so the later plain passes cannot partially
   // render its inner image/link — the whole thing stays escaped text. Pass #86: the
   // inner image renders again as a real <img> inside the outer link (the src is swapped
   // for a shell-fetched data URL by wireAboutImages; the webview CSP blocks the raw src).
-  const shelved: string[] = [];
-  const shelve = (text: string) => `\u0000${shelved.push(text) - 1}\u0000`;
-  h = h.replace(/\[!\[([^\]]*)\]\(([^)\s]+)\)\]\(([^)\s]+)\)/g, (m, alt, img, url) =>
+  h = h.replace(/\[!\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (m, alt, img, url) =>
     safeUrl(img) && safeUrl(url)
-      ? `<a href="${url}" target="_blank" rel="noopener noreferrer"><img src="${img}" alt="${alt || "image"}" loading="lazy"></a>`
+      ? shelve(`<a href="${url}" target="_blank" rel="noopener noreferrer"><img src="${img}" alt="${alt || "image"}" loading="lazy"></a>`)
       : shelve(m));
   h = h.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, alt, url) =>
-    embedOk(url) ? `<iframe class="tm-md-embed" src="${url}" title="${alt || "embed"}" loading="lazy" allowfullscreen></iframe>`
-    : safeUrl(url) ? `<img src="${url}" alt="${alt || "image"}" loading="lazy">` : m);
+    embedOk(url) ? shelve(`<iframe class="tm-md-embed" src="${url}" title="${alt || "embed"}" loading="lazy" allowfullscreen></iframe>`)
+    : safeUrl(url) ? shelve(`<img src="${url}" alt="${alt || "image"}" loading="lazy">`) : shelve(m));
   h = h.replace(/\[([^\]]*)\]\(([^)\s]+)\)/g, (m, txt, url) =>
-    safeUrl(url) ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${txt || url}</a>` : m);
-  h = h.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>").replace(/`([^`]+)`/g, "<code>$1</code>");
-  // restore shelved (rejected) constructs as the escaped text they already are
-  h = h.replace(/\u0000(\d+)\u0000/g, (_m, i) => shelved[Number(i)] ?? "");
-  // unwrap centered blocks: their payload already ran the full pipeline (nested
-  // recursion terminates — every level consumes at least one <center> pair)
-  h = h.replace(/\u0001(\d+)\u0001/g, (_m, i) => `<div class="tm-md-center">${mdInline(centered[Number(i)] ?? "")}</div>`);
+    safeUrl(url) ? shelve(`<a href="${url}" target="_blank" rel="noopener noreferrer">${emphasis(txt || url)}</a>`) : shelve(m));
+  h = emphasis(h);
   // ATX headings (pass #52): a line starting with 1-6 '#' + one space is a heading.
   // Runs LAST, on the fully rendered line, so links/bold inside headings keep working
   // (the web client renders them; our About pane showed the raw '#' before). `#tag`
@@ -88,5 +77,10 @@ export function mdInline(s: string): string {
     out.push(line);
     prevBlock = false;
   }
-  return out.join("");
+  // Restore generated tags only after block formatting, which must not inspect
+  // newlines inside an image label or an embed attribute. Centered source runs
+  // the same escape-first pipeline; each recursion consumes a center pair.
+  return out.join("")
+    .replace(/\u0000(\d+)\u0000/g, (_m, i) => shelved[Number(i)] ?? "")
+    .replace(/\u0001(\d+)\u0001/g, (_m, i) => `<div class="tm-md-center">${mdInline(centered[Number(i)] ?? "")}</div>`);
 }

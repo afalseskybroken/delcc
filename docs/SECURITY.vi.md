@@ -91,8 +91,12 @@ Hết. Cụ thể là KHÔNG có:
   (wave-10 S1) nói rõ hệ quả: debug lane (`debug_start`) là **đường thực thi KHÔNG
   sandbox mà page chạm tới được với toàn quyền của user**; sandbox restricted-token
   chỉ là **defense-in-depth riêng cho Run, KHÔNG phải ranh giới chống page bị chiếm**
-  — page bị chiếm không cần đánh bại sandbox, nó chỉ cần gọi debug lane. Ranh giới
-  page (CSP, các sanitizer, boot gate) mới là bức tường thật
+  — đây là tư thế lịch sử trước đợt sửa ngày 30-12-2026. Hiện mỗi phiên debug trên
+  Windows cần xác nhận native trước khi biên dịch source. Production trên nền tảng
+  khác từ chối debug khi không lấy được xác nhận này; test tự động dùng chế độ đồng ý
+  không tương tác tường minh. Xác nhận đường dẫn toolchain/debugger là cổng riêng và
+  vẫn tự đồng ý trên bản development không phải Windows. CSP, sanitizer và boot gate
+  tiếp tục bảo vệ page; Run hạn chế quyền không phải ranh giới chống page bị chiếm.
 
 JSON API dùng src/lib/transport.ts (proxy Rust trước, fetch browser khi không
 có bridge). Stream ở src/lib/substream.ts dùng lệnh native và fallback browser
@@ -404,3 +408,24 @@ mô hình **trust-on-first-use, theo chuỗi đường dẫn**. Giới hạn c�
   `*stopped` trước khi nó được tiêu thụ; wait khi đó timeout trung thực (một step lỗi,
   không phải desync). Hàng đợi theo byte-budget nằm trong hàng đợi. Mô hình đe doạ xuyên
   suốt là một debugger đã được approve — tin cậy để chạy code của bạn.
+
+Xem [cập nhật tự động](AUTOMATIC-UPDATES.vi.md) về tùy chọn mặc định tắt, chữ ký và cài khi thoát.
+
+## Điều chỉnh sau đánh giá ngày 30/12/2026
+
+Bộ tải ảnh hồ sơ tắt proxy tự động để kết nối đúng địa chỉ DNS đã kiểm tra.
+Mạng bắt buộc proxy có thể không tải ảnh. Đọc avatar qua trang công khai chỉ
+nhận đường dẫn `/user/` sau chuẩn hóa. Liên kết hồ sơ hiện đầy đủ địa chỉ,
+cần xác nhận hệ thống trước khi mở máy chủ HTTPS bất kỳ trong trình duyệt.
+Liên kết OAuth và bộ cài vẫn giữ danh sách máy chủ riêng. Nội dung đa phương
+tiện hồ sơ vẫn tải tự động, bên thứ ba có thể thấy IP; tải theo thao tác người
+dùng còn là tính năng tùy chọn chưa triển khai.
+
+Mỗi phiên gỡ lỗi cần xác nhận hệ thống trước khi biên dịch hoặc chạy. Bộ biên
+dịch và gỡ lỗi vẫn có toàn quyền người dùng. Bản chạy thật ngoài Windows từ
+chối nếu không có xác nhận hệ thống; kiểm thử dùng triển khai không tương tác
+riêng. Run Windows hạn chế ghi tệp, vẫn đọc tệp và truy cập mạng được. Chỉ
+truyền các biến môi trường phục vụ runtime và đường dẫn đã nêu; biên dịch và
+gỡ lỗi giữ môi trường thường. Đây không phải AppContainer. Bản ghi mật khẩu
+và khóa mới dùng 600.000 vòng PBKDF2-SHA256; bản ghi cũ hợp lệ dùng số vòng
+đã lưu để duy trì tương thích.

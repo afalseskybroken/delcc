@@ -12,7 +12,6 @@ import { read, write } from "./preferences";
 import { siteGet } from "../lib/transport";
 import { logError } from "../lib/applog";
 
-const SITE = "https://oj.tmathcoding.vn";
 const CACHE_KEY = "delcc-gravatar-map";
 const CACHE_CAP = 6000; // FIFO beyond this — bounds a long session's leaderboard walk
 const HASH = /^[a-f0-9]{32,64}$/;

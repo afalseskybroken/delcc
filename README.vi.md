@@ -8,8 +8,8 @@
 Đây **không phải** sản phẩm của TMATH. delcc là một client desktop độc lập cho
 sàn lập trình thi đấu TMATH (`oj.tmathcoding.vn`), ra đời vì client chính thức
 là closed-source và một bộ phận người dùng muốn có thứ gì đó họ đọc được, kiểm
-toán được, tự sửa được. delcc chỉ nói chuyện với API công khai đã được tài liệu
-hoá của sàn — không telemetry, không analytics, không hành vi ẩn. Toàn bộ các
+toán được, tự sửa được. Thao tác với sàn dùng API công khai đã được tài liệu
+hoá; các yêu cầu khác phục vụ nội dung hồ sơ và cập nhật GitHub. Không có telemetry hay analytics. Toàn bộ các
 lượt gọi mạng mà delcc có thể thực hiện được liệt kê trong
 [SECURITY.md](docs/SECURITY.md); danh sách đó chính là lời cam kết.
 
@@ -159,3 +159,5 @@ Required Notice: Copyright afalseskybroken and delcc contributors (https://githu
     Cargo từ chối thẳng `0.2.1a-alpha`; một build "thành công" với chuỗi đó là
     false positive do exit code bị pipe nuốt mất.
 - Sổ cái release nằm ở `todo.md` (pass entry) và `../ship-staging/`.
+
+Xem [cập nhật tự động](docs/AUTOMATIC-UPDATES.vi.md) về tùy chọn mặc định tắt, chữ ký và cài khi thoát.

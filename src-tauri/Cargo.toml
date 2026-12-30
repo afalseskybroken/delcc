@@ -17,8 +17,6 @@ tauri = { version = "2", features = [] }
 # must focus the running window, never fork a second instance racing the CPH
 # registry, the debug lanes and (at wire-up) the contest-device-key store.
 tauri-plugin-single-instance = "2"
-# Phase 3 [claude] lane: tauri-plugin-updater + pubkey + endpoints.
-# deliberately unwired here — the check binary must boot with zero config.
 reqwest = { version = "0.13", features = ["json", "stream"] }
 # pass #164: the submission SSE pump rides tokio's Notify/select (tauri::async_runtime
 # IS tokio) and futures-util's StreamExt for bytes_stream. Both are already in the
@@ -28,6 +26,8 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
+minisign-verify = "0.3"
+sha2 = "0.10"
 
 # Windows APIs are also used by the always-built launcher and URL opener.
 # Feature flags select behavior, not availability of the Windows API dependency.

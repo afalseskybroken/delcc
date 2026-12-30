@@ -86,12 +86,12 @@ shell báo:
 
 ```
 DELCC_LAYOUT=tmath npm run tauri dev      # nhánh parity (bản người dùng đang chạy)
-DELCC_LAYOUT=baseplate npm run tauri dev  # UI tab gốc ổn định (mặc định)
+DELCC_LAYOUT=baseplate npm run tauri dev  # UI tab gốc (chọn rõ)
 DELCC_LAYOUT=wip npm run tauri dev        # bản thử nghiệm UI gốc sớm
 ```
 
 Build release cũng vậy: `DELCC_LAYOUT=tmath npm run tauri build`. Bỏ qua biến thì
-ra **baseplate**. PowerShell: `$env:DELCC_LAYOUT="tmath"` trước khi build.
+ra **tmath**. PowerShell: `$env:DELCC_LAYOUT="tmath"` trước khi build.
 Tiêu đề mặc định của cửa sổ `tmath` là `delcc`. Các layout khác dùng
 `delcc — custom frontend`. Tiêu đề tùy chỉnh được ưu tiên.
 
@@ -100,6 +100,9 @@ Tiêu đề mặc định của cửa sổ `tmath` là `delcc`. Các layout khá
 | Bộ | Lệnh |
 |---|---|
 | Type check | `npx tsc --noEmit` |
+| Lint source và định dạng tăng dần | `npm run lint` và `npm run format:check` |
+| Vòng đời cập nhật tự động | `node --test scripts/test-app-updates.mjs` |
+| Link profile và cài đặt cập nhật tự nguyện | `node scripts/test-profile-ui.mjs` — fixture Vite offline, Chrome hệ thống |
 | Node runtime | `node scripts/check-runtime.mjs` |
 | Hồi quy hạ tầng | `node --test scripts/test-audit-infra.mjs` |
 | Auth/storage/stream dùng chung | `node --experimental-vm-modules scripts/test-audit-shared.mjs` |
@@ -151,12 +154,15 @@ $env:DELCC_TEST_PYTHON = 'C:\path\to\python.exe'
 cargo test --locked cph::tests::production_ -- --ignored --test-threads=1
 cargo test --locked production_pdb_locals_wire_boundaries_smoke -- --ignored --test-threads=1
 cargo test --locked native_debugger_consent_cancel_smoke -- --ignored --test-threads=1
+cargo test --locked restricted_run_environment_smoke -- --ignored --test-threads=1
 ```
 
 Lệnh đầu gồm fixture GDB/PDB idle/active trong process riêng, gọi cùng helper
 với app Exit và kiểm process chết, dọn thư mục, giải phóng owner; không phát
-GUI exit event thật. Lệnh cuối hiện ngắn rồi tự đóng hộp consent Windows của
-fixture; cần desktop tương tác. Từ root repo, chạy producer regression bằng
+GUI exit event thật. Lệnh native_debugger_consent_cancel_smoke hiện ngắn rồi tự
+đóng hộp consent Windows; cần desktop tương tác. Smoke môi trường kiểm tra Python
+bị hạn chế không nhận secret giả, vẫn nhận SYSTEMROOT và không đổi môi trường
+tiến trình cha. Từ root repo, chạy producer regression bằng
 Python 3.12+: `python tools/audit-pdb-repros-2026-12-02.py`. CI chạy suite
 producer và smoke Rust producer/consumer trên Windows/Linux; kết quả Windows
 local không thay thế lần chạy hosted.
@@ -198,3 +204,5 @@ desktop Tauri rõ trong workflow rồi chạy build, unit test và Clippy all-ta
 sửa workflow trên Windows local không chứng minh Linux chạy được hay sandbox Unix
 ở phạm vi rộng hơn đúng. Xem
 RELEASE-VERIFICATION.vi.md cho job chứng cứ unsigned.
+
+Xem [cập nhật tự động](AUTOMATIC-UPDATES.vi.md) về tùy chọn mặc định tắt, chữ ký và cài khi thoát.

@@ -18,6 +18,13 @@ import { createServer } from "vite";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const server = await createServer({
+  cacheDir: "node_modules/.vite-tools-test",
+  // Load every package used by the lazy tools before the fixture boots. Late
+  // optimizer discoveries reload the page and invalidate already-mounted tools.
+  optimizeDeps: {
+    noDiscovery: true,
+    include: ["react", "react/jsx-runtime", "react/jsx-dev-runtime", "react-dom/client", "@excalidraw/excalidraw", "@hexcanvas/core", "@hexcanvas/element"],
+  },
   server: { host: "127.0.0.1", port: 0 }, logLevel: "error",
   plugins: [{ name: "tools-test-fixture", configureServer(s) {
     s.middlewares.use("/__tmath_tools_test__", (_rq, rs) => {

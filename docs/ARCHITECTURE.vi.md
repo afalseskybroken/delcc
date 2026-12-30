@@ -2,7 +2,7 @@
 
 Bản EN: [ARCHITECTURE.md](ARCHITECTURE.md). Đọc [README.vi.md](../README.vi.md)
 và [SECURITY.vi.md](SECURITY.vi.md). Đường dẫn source tính từ gốc repo. Tài liệu
-mô tả source 0.3.62-alpha; ghi chú pass có ngày không chứng minh mọi đường chạy
+mô tả source 0.3.63-alpha; ghi chú pass có ngày không chứng minh mọi đường chạy
 hiện tại đã được kiểm tra live đầu-cuối.
 
 ## Bức tranh lớn
@@ -98,3 +98,5 @@ Tách contract/source, test giả lập, IPC/mạng live và nguồn gốc binar
 Ghi correction cạnh khẳng định lịch sử. Một gate pass không chứng minh các phần
 còn lại. Xem [RELEASE-VERIFICATION.vi.md](RELEASE-VERIFICATION.vi.md) cho giới hạn
 của binary unsigned và chứng cứ source/build.
+
+Xem [cập nhật tự động](AUTOMATIC-UPDATES.vi.md) về tùy chọn mặc định tắt, chữ ký và cài khi thoát.

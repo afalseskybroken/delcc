@@ -7,6 +7,7 @@ import { logSnapshot, clearLog, onLog, formatEntries } from "../lib/applog";
 import { esc, text, button, errorBox, empty, copyText, sanitizeFooterNote } from "./ui";
 import { clamp, read, write, savePreferences, isHexColor, defaultBackgroundColor, defaultAccentColor, type Preferences, WINDOW_TITLE_KEY, FOOTER_NOTE_KEY, setWindowTitle, setWindowIcon, resetWindowIdentity } from "./preferences";
 import manifest from "../../package.json";
+import { mountUpdateSettings } from "./update-settings";
 
 const REPO_URL = "https://github.com/afalseskybroken/delcc";
 
@@ -49,11 +50,17 @@ export function renderSettings(host: HTMLElement, prefs: Preferences, onChange: 
     <details class="tm-settings-extra"><summary>${text("settings.advanced")} · delcc</summary>
     <section class="tm-card tm-settings-section"><h2>${text("settings.identity")}</h2><p class="tm-muted">${text("settings.identityHint")}</p><div class="tm-field"><label for="tm-win-title">${text("settings.winTitle")}</label><input id="tm-win-title" spellcheck="false" maxlength="120" placeholder="${text("settings.winTitlePlaceholder")}" value="${esc(read(WINDOW_TITLE_KEY))}"><small class="tm-muted">${text("settings.winTitleHint")}</small></div><div class="tm-field"><label for="tm-win-icon">${text("settings.winIcon")}</label><input id="tm-win-icon" type="file" accept="image/png,image/x-icon,image/vnd.microsoft.icon,image/jpeg,image/webp"><small class="tm-muted">${text("settings.winIconHint")}</small><div data-icon-state class="tm-muted" role="status" aria-live="polite"></div></div><div class="tm-field"><label for="tm-footer-note">${text("settings.footerNote")}</label><input id="tm-footer-note" spellcheck="false" maxlength="240" placeholder="${text("app.independent")}" value="${esc(read(FOOTER_NOTE_KEY))}"><small class="tm-muted">${text("settings.footerNoteHint")}</small></div>${button("settings.identityReset", "identity-reset")}</section><section class="tm-card tm-settings-section"><h2>${text("settings.advanced")}</h2><label class="tm-check"><input id="tm-debug-fields" type="checkbox"${prefs.debugServerFields ? " checked" : ""}>${text("settings.debugFields")}</label><small class="tm-muted">${text("settings.debugFieldsHint")}</small></section><section class="tm-card tm-settings-section"><h2>${text("settings.versions")}</h2><dl class="tm-versions"><div><dt>${text("app.clientVersion")}</dt><dd><button type="button" class="tm-button" data-action="open-releases" title="${text("app.releasesTap")}"><b>delcc</b> ${esc(manifest.version)}</button></dd></div><div><dt>${text("app.requiredVersion")}</dt><dd>${esc(clientVersion() || "—")}</dd></div><div><dt>${text("app.github")}</dt><dd>${button("app.github", "open-github")}</dd></div></dl><p class="tm-muted">${text("app.independent")}</p></section>
     <section class="tm-card tm-settings-section"><h2>${text("settings.logs")}</h2><pre class="tm-log-view" data-log-view>${esc(formatEntries(logSnapshot()))}</pre><div class="tm-toolbar">${button("settings.logsCopy", "log-copy")}${button("settings.logsClear", "log-clear")}</div><p class="tm-muted">${text("settings.logsHint")}</p></section></details></div></div>`;
+  const updateSection = document.createElement("div");
+  updateSection.className = "tm-update-settings";
+  updateSection.innerHTML = `<h2>${text("updates.title")}</h2><label class="tm-check"><input data-auto-update type="checkbox" disabled>${text("updates.enable")}</label><p class="tm-muted">${text("updates.hint")}</p><p data-auto-update-status role="status" aria-live="polite">${text("common.loading")}</p><button type="button" class="tm-button" data-auto-update-check disabled>${text("updates.check")}</button>`;
+  host.querySelector('[data-action="open-releases"]')!.closest("section")!.append(updateSection);
+  const stopUpdates = mountUpdateSettings(updateSection);
   const initialLocale = prefs.locale;
   const statementSize = host.querySelector<HTMLInputElement>("#tm-statement-size")!;
   const editorSize = host.querySelector<HTMLInputElement>("#tm-editor-size")!;
   const editorPreview = host.querySelector<HTMLElement>(".tm-preview pre")!;
   host.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input,select").forEach(control => {
+    if (control.matches("[data-auto-update]")) return;
     if (control.id.startsWith("tm-tc-")) return; // toolchain overrides wire separately
     control.onchange = () => {
       const val = (id: string) => (host.querySelector(`#${id}`) as HTMLInputElement).value;
@@ -307,5 +314,5 @@ export function renderSettings(host: HTMLElement, prefs: Preferences, onChange: 
     winTitle.value = read(WINDOW_TITLE_KEY);
     finishIdentity(action, t(await pending === "applied" ? "settings.identityCleared" : "common.error"));
   };
-  return () => { disposed = true; unlog(); };
+  return () => { disposed = true; stopUpdates(); unlog(); };
 }

@@ -35,7 +35,7 @@ agent work mergeable. Human contributors: [CONTRIBUTING.md](CONTRIBUTING.md).
   [CI matrix](.github/workflows/ci.yml). Run the full affected battery on every
   pass that could touch it: runtime capability, TypeScript, i18n, seven-file
   versions, Markdown, session, semantic markup, infrastructure, shared,
-  frontend and graph regressions; then Vite, asset closure and all five offline
+  frontend and graph regressions; then Vite, asset closure and all seven offline
   browser suites. Native changes also require locked build/test/clippy and
   the relevant independent feature/platform checks. A local pass does not
   establish an unexecuted hosted or minimum-version check. New regression locks
@@ -58,8 +58,8 @@ agent work mergeable. Human contributors: [CONTRIBUTING.md](CONTRIBUTING.md).
   on purpose — never "fix" either into the other. Missing the lock files is
   the classic bump mistake (pass #151 hit it; lint-versions passing without
   them was the tell that the law had drifted).
-- Layouts: `DELCC_LAYOUT` env at compile time (`baseplate` default, `wip`,
-  `tmath`). i18n is shared: three locales (en-US, vi-VN, zh-CN) plus the
+- Layouts: `DELCC_LAYOUT` env at compile time (`tmath` default, `baseplate`,
+  `wip`). i18n is shared: three locales (en-US, vi-VN, zh-CN) plus the
   `Dict` interface must all agree (`lint-i18n`).
 
 ## Repo conventions
@@ -75,9 +75,11 @@ agent work mergeable. Human contributors: [CONTRIBUTING.md](CONTRIBUTING.md).
   historical allowance for `tools/claude11/...` bundle paths — deliberate,
   for old relay chunks).
 - Playwright-dependent suites run against an offline Vite fixture with
-  system Chrome (`channel: "chrome"` — no browser downloads). The canonical
-  five are CI gates: `test-tmath-statement.mjs`, `test-tmath-boot.mjs`,
-  `test-tmath-editor.mjs`, `test-tmath-tools.mjs` and `test-audit-mermaid.mjs`.
+  system Chrome (`channel: "chrome"` — no browser downloads). The seven CI browser
+  gates are `test-tmath-statement.mjs`, `test-tmath-boot.mjs`,
+  `test-tmath-editor.mjs`, `test-tmath-tools.mjs`, `test-audit-mermaid.mjs`,
+  `test-audit-workspace.mjs` and `test-profile-ui.mjs`. Run them sequentially
+  within a checkout so shared Vite state and fixture ports do not interfere.
   The editor suite checks font loading, typing geometry and disposal ownership.
   The old solve-view suite was
   dropped in #102 (frozen at a UI long gone) — do not resurrect it blindly.
@@ -102,9 +104,10 @@ agent work mergeable. Human contributors: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - A tag `vX.Y.Za-alpha` targets the release commit by its FULL SHA — the
   short form is rejected by the API (`Release.target_commitish is invalid`).
-- Three assets, the 45a pattern: `delcc.exe` (the release build),
+- Release assets: `delcc.exe` (the release build),
   `delcc-vX.Y.Za-alpha.zip` (the same binary zipped — for hosts that block
-  raw executables), `hash.txt` (`delcc.exe SHA256=<UPPERCASE HEX>`).
+  raw executables), `hash.txt` (`delcc.exe SHA256=<UPPERCASE HEX>`), plus
+  `delcc.exe.sig` for signed automatic updates. See `docs/AUTOMATIC-UPDATES.md`.
 - The release build: `CARGO_TARGET_DIR='C:\rust-target' DELCC_LAYOUT=tmath
   cargo build --release` from `src-tauri/` (the dev box needs
   `RUST_MIN_STACK=16777216`; normal machines do not).

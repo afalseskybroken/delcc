@@ -79,7 +79,17 @@ open-source libraries, credited here with their licenses.
   themes it through the documented `--hexcanvas-*` custom properties and feeds
   it a `MemoryBinaryBuffer`; the "Apply edits" button is delcc's own glue.
 
-Everything else in delcc's frontend is first-party. The other bundled runtime
+## Shared runtime and icon notices
+
+- React and ReactDOM (MIT), copyright Facebook, Inc. and its affiliates, are
+  bundled by the graph and sketch tools. [Full notice](licenses/react-MIT.txt).
+- Phosphor Icons (MIT) supplies the inline navigation and utility SVG glyphs in
+  `src/tmath/phosphor.ts`. Observing Official's icon selection does not change
+  their upstream attribution. [Full notice](licenses/phosphor-MIT.txt).
+- Marked (MIT), copyright its upstream contributors, is the direct statement
+  Markdown parser. [Full notice](licenses/marked-MIT.txt).
+
+The other bundled runtime
 dependencies (DOMPurify, KaTeX, Monaco, Tauri's JS API) are used unmodified per
 their own licenses (Apache-2.0 / MIT / MIT / MIT) and are declared in
 `package.json`.
