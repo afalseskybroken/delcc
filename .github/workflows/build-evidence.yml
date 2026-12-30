@@ -107,7 +107,7 @@ jobs:
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version $version out/delcc.exe
           if ($LASTEXITCODE -ne 0) { throw 'portable update signing failed' }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: delcc-unsigned-evidence-${{ github.sha }}
           path: out/
