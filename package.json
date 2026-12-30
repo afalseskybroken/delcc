@@ -18,16 +18,16 @@
     "format:check": "prettier --check src/lib/app-updates.ts src/tmath/update-settings.ts src/tmath/profile-links.ts src/tmath/profile-content.ts eslint.config.mjs"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.0.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/katex": "^0.16.8",
     "@types/react": "^18.3.31",
     "@types/react-dom": "^18.3.7",
     "eslint": "^10.17.0",
-    "playwright": "^1.64.1",
+    "playwright": "^1.66.1",
     "prettier": "^3.10.3",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.79.0",
-    "vite": "^6.4.6"
+    "vite": "^8.4.6"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",
