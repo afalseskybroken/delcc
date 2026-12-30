@@ -141,7 +141,7 @@ jobs:
         working-directory: src-tauri
         env:
           DELCC_LAYOUT: tmath
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: PDB producer and stream regressions
@@ -242,7 +242,7 @@ jobs:
         working-directory: src-tauri
         env:
           DELCC_LAYOUT: tmath
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: PDB producer and stream regressions
