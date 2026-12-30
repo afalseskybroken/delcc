@@ -769,7 +769,7 @@ dependencies = [
 name = "delcc-app"
 version = "0.3.63-alpha"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "futures-util",
  "minisign-verify",
  "reqwest",
