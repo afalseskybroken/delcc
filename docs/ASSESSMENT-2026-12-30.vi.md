@@ -68,3 +68,15 @@ Tự review phát hiện bước tách tệp test ban đầu làm mất thụt d
 Python nhúng. Đã khôi phục nguyên byte các fixture từ module gốc trước khi chạy
 integration thành công. Unit test thường qua không chứng minh các fixture
 production bị ignored vẫn chạy được.
+
+Lần Dependabot đầu trên hosted thử TypeScript 7 ngoài peer range của
+typescript-eslint hiện có nên không giải được dependency; nó còn đề xuất các
+nâng major độc lập. Cập nhật phiên bản npm/Cargo định kỳ nay loại nâng major,
+và React/ReactDOM cùng type nằm chung nhóm tương thích. Nâng major cần review
+riêng; dependency-health vẫn kiểm graph đã khóa. Không tự merge đề xuất bot.
+
+Receipt hosted của implementation `776c2a3bbe63c24415123f7a2215af49f6be9321`:
+[run 52761360870](https://github.com/afalseskybroken/delcc/actions/runs/52761360870)
+qua đủ chín job, gồm Rust 1.90 Windows/Linux, feature Windows độc lập, mọi suite
+browser và các kiểm tra I/O production chọn rõ. Thay đổi tài liệu/automation về
+sau có receipt đúng head riêng; không gán kết quả này cho source chưa được chạy.

@@ -112,6 +112,21 @@ security certification or claim that passing mocked tests proves live server
 compatibility. The original reported Linux test counts remain that assessment's
 receipts; fresh checks here are recorded separately.
 
+The initial hosted Dependabot run attempted TypeScript 7 against the installed
+typescript-eslint peer range and failed resolution. It also proposed unrelated
+major tool/runtime upgrades. Routine npm/Cargo version updates now exclude major
+migrations, and React/ReactDOM plus their types share a compatibility group.
+Major migrations remain a deliberate review task; dependency-health checks still
+report the locked graph. Existing bot proposals are not automatically merged.
+
+Hosted implementation receipt: commit `776c2a3bbe63c24415123f7a2215af49f6be9321`
+passed all nine CI jobs in
+[run 52761360870](https://github.com/afalseskybroken/delcc/actions/runs/52761360870).
+That includes Rust 1.90 on Windows/Linux, the independent Windows feature matrix,
+all browser suites and the explicit production-I/O checks. Later documentation or
+automation changes require their own exact-head receipt; this run identifies the
+implementation it actually tested.
+
 The claims about minimal permissions, no database, locked dependencies, profile
 storage and disclosed network destinations are descriptive. No contrary finding
 was identified in the touched scope. Assertions about all history having no secrets,
