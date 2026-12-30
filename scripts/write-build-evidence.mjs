@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { quietChild } from "./test-process.mjs";
 import { fileURLToPath } from "node:url";
 
 export function hashFile(file) {
@@ -40,7 +41,9 @@ export function validateChecks(value) {
 }
 
 export function writeBuildEvidence(root, output, artifacts, checksFile, toolchainFile) {
-  const git = (...args) => execFileSync("git", ["-c", "safe.directory=" + root, ...args], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).replace(/\r?\n$/, "");
+  const git = (...args) => execFileSync("git", ["-c", "safe.directory=" + root, ...args], {
+    ...quietChild(), cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  }).replace(/\r?\n$/, "");
   // Git otherwise walks up from an ordinary subdirectory and lists just that subtree.
   if (git("rev-parse", "--show-prefix")) throw new Error("build evidence requires the checkout root");
   // Inspect tracked worktree and index separately. A fresh CI checkout supplies source;
@@ -64,7 +67,7 @@ export function writeBuildEvidence(root, output, artifacts, checksFile, toolchai
   const record = {
     schemaVersion: 1, kind: "unsigned-local-build-evidence", createdAt: new Date().toISOString(),
     source: { commit, tree, trackedWorktreeClean: true, trackedFiles: source },
-    build: { platform: process.platform, architecture: process.arch, node: process.versions.node, layout: process.env.DELCC_LAYOUT ?? "baseplate", featureSelection: "Cargo default features (manual workflow)" },
+    build: { platform: process.platform, architecture: process.arch, node: process.versions.node, layout: process.env.DELCC_LAYOUT ?? "tmath", featureSelection: "Cargo default features (manual workflow)" },
     workflow: { repository: process.env.GITHUB_REPOSITORY ?? null, runId: process.env.GITHUB_RUN_ID ?? null, runAttempt: process.env.GITHUB_RUN_ATTEMPT ?? null },
     checks, toolchain, artifacts: products,
     limits: ["Unsigned; does not authenticate a publisher.", "Not an independent reproducible-build result.", "Only recorded commands and this job's tracked checkout/artifacts are covered.", "Dependencies are identified by committed locks; this is not an advisory clearance."],

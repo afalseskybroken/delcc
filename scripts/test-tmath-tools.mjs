@@ -12,11 +12,9 @@
 // Failures dump the captured page errors + console output + the AGE error surface.
 // Run: node scripts/test-tmath-tools.mjs  (PLAYWRIGHT_MODULE for an out-of-tree install)
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
+import { launchTestBrowser } from "./test-process.mjs";
 import { createServer } from "vite";
 
-const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const server = await createServer({
   cacheDir: "node_modules/.vite-tools-test",
   // Load every package used by the lazy tools before the fixture boots. Late
@@ -36,7 +34,7 @@ const server = await createServer({
 await server.listen();
 let browser;
 try {
-  browser = await chromium.launch({ channel: "chrome", headless: true });
+  browser = await launchTestBrowser();
   const page = await (await browser.newContext()).newPage();
   // pass #145 (the audit's flake report: "stack trace, cause not captured"): every
   // page error and console message is captured, and a failure prints them plus the

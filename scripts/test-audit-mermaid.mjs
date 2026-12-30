@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+import { launchTestBrowser } from "./test-process.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
 function packageFor(entry, name) {
   for (let dir = path.dirname(entry);;) {
@@ -74,7 +74,7 @@ const within = async (label, task, milliseconds) => {
 try {
   await server.listen();
   const origin = server.resolvedUrls.local[0].replace(/\/$/, "");
-  browser = await chromium.launch({ channel: "chrome", headless: true });
+  browser = await launchTestBrowser();
   const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
   page.on("pageerror", error => pageErrors.push(String(error)));

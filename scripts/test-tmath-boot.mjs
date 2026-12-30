@@ -15,11 +15,9 @@
 // Run: node scripts/test-tmath-boot.mjs  (PLAYWRIGHT_MODULE for an out-of-tree install)
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { launchTestBrowser } from "./test-process.mjs";
 import { createServer } from "vite";
 
-const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const tauriConf = JSON.parse(readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
 const CSP = tauriConf.app.security.csp;
 if (!CSP) throw new Error("no CSP at app.security.csp in tauri.conf.json");
@@ -36,7 +34,7 @@ const server = await createServer({
 await server.listen();
 let browser;
 try {
-  browser = await chromium.launch({ channel: "chrome", headless: true });
+  browser = await launchTestBrowser();
   const page = await (await browser.newContext()).newPage();
   await page.route("**/*", r => { const u = new URL(r.request().url()); return u.hostname === "127.0.0.1" ? r.continue() : r.abort(); });
   await page.goto(`${server.resolvedUrls.local[0]}__tmath_boot_test__`);

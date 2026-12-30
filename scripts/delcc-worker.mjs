@@ -47,7 +47,7 @@ const tl = Math.max(100, Math.min(60_000, Number(job.timeLimitMs) || 5000));
 const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "delcc-worker-"));
 
 const run = (cmd, args, input, timeoutMs) => new Promise((resolve) => {
-  const child = spawn(cmd, args, { cwd: workDir, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(cmd, args, { cwd: workDir, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
   let done = false;
   const stdout = createOutputCapture(), stderr = createOutputCapture();
   const timer = setTimeout(() => { if (!done) { done = true; child.kill("SIGKILL"); resolve({ kind: "timeout" }); } }, timeoutMs);

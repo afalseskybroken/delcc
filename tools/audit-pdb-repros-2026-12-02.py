@@ -128,6 +128,7 @@ def run_fixture(label, setup, entries, *, stream_probe=False, target_wire=None):
             timeout=15,
             cwd=directory,
             env=child_environment,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             check=False,
         )
         assert completed.returncode == 0, (

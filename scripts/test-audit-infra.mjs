@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
+import { spawnSync as spawnChildSync } from "node:child_process";
+import { quietChild } from "./test-process.mjs";
 import { createOutputCapture, outputPreview, OUTPUT_CAP, TRUNCATION_MARK } from "./worker-output.mjs";
 import { supportedNode, supportedRuntime, NODE_ENGINES } from "./check-runtime.mjs";
 import { assessAdvisories } from "./check-advisory-policy.mjs";
@@ -11,6 +12,21 @@ import { createProbeHarness } from "./probe-harness.mjs";
 import { hashFile, validateChecks, writeBuildEvidence } from "./write-build-evidence.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+function spawnSync(program, args, options = {}) {
+  return spawnChildSync(program, args, { ...options, ...quietChild(options.env) });
+}
+
+test("unattended children override interactive Git settings without losing fixture overrides", () => {
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: "1", GCM_INTERACTIVE: "always", GCM_GUI_PROMPT: "true", PYTHON: "fixture-python" };
+  const child = spawnSync(process.execPath, ["-e", `
+    const { GIT_TERMINAL_PROMPT, GCM_INTERACTIVE, GCM_GUI_PROMPT, PYTHON } = process.env;
+    console.log(JSON.stringify([GIT_TERMINAL_PROMPT, GCM_INTERACTIVE, GCM_GUI_PROMPT, PYTHON]));
+  `], { env, encoding: "utf8", timeout: 5000 });
+  assert.equal(child.status, 0, child.stderr);
+  assert.deepEqual(JSON.parse(child.stdout), ["0", "never", "false", "fixture-python"]);
+  assert.equal(env.GCM_INTERACTIVE, "always");
+});
+
 const temporary = fn => {
   const base = path.join(root, ".audit-fix-evidence", "tmp");
   fs.mkdirSync(base, { recursive: true });

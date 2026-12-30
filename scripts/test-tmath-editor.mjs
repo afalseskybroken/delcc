@@ -2,11 +2,9 @@
 // stays in an offline Vite fixture; the font bytes are already shipped by delcc.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { launchTestBrowser } from "./test-process.mjs";
 import { createServer } from "vite";
 
-const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const font = readFileSync(new URL("../public/age/JetBrainsMono-Regular.ttf", import.meta.url));
 const oldEditor = process.env.DELCC_EDITOR_NEGATIVE_CONTROL
   ? readFileSync(process.env.DELCC_EDITOR_NEGATIVE_CONTROL, "utf8") : null;
@@ -38,7 +36,7 @@ const server = await createServer({
 await server.listen();
 let browser;
 try {
-  browser = await chromium.launch({ channel: "chrome", headless: true });
+  browser = await launchTestBrowser();
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
   const errors = [];
   page.on("pageerror", e => errors.push(String(e)));

@@ -8,10 +8,9 @@
 // Usage: PLAYWRIGHT_MODULE="D:\\txploitd\\pw-standalone\\node_modules\\playwright" node scripts/probe-sketch.mjs
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { launchTestBrowser, quietChild } from "./test-process.mjs";
 import { createProbeHarness } from "./probe-harness.mjs";
 
-const PW = process.env.PLAYWRIGHT_MODULE;
 const PORT = process.env.PROBE_PORT ?? "5273";
 const OUT = "probe-out";
 mkdirSync(OUT, { recursive: true });
@@ -30,7 +29,7 @@ const harness = createProbeHarness(process.cwd(), `<!doctype html>
 
 const vite = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "--port", PORT, "--strictPort"], {
   cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"],
-  env: { ...process.env, DELCC_LAYOUT: "tmath" }, // the shipping persona layout is compile-time
+  ...quietChild({ ...process.env, DELCC_LAYOUT: "tmath" }),
 });
 const viteOut = [];
 vite.stdout.on("data", d => viteOut.push(String(d)));
@@ -50,10 +49,9 @@ try {
   if (!ready) throw new Error("vite dev server did not start:\n" + viteOut.join(""));
   console.log("[probe] vite up");
 
-  const { chromium } = await import(PW ? pathToFileURL(PW + "/index.mjs").href : "playwright");
   // the ms-playwright cache is empty on this box and Edge is absent — drive system
   // Chrome instead of downloading a pinned chromium (same engine, fine for a probe)
-  browser = await chromium.launch({ channel: process.env.PROBE_CHANNEL ?? "chrome" });
+  browser = await launchTestBrowser(process.env.PROBE_CHANNEL);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on("pageerror", e => errors.push("pageerror: " + e.message));
@@ -279,7 +277,7 @@ try {
   if (browser) await browser.close().catch(() => {});
   try { harness.remove(); } catch (error) { fail ||= String(error.message ?? error); }
   if (vite.pid && process.platform === "win32") {
-    spawn("taskkill", ["/PID", String(vite.pid), "/T", "/F"], { stdio: "ignore" });
+    spawn("taskkill", ["/PID", String(vite.pid), "/T", "/F"], { ...quietChild(), stdio: "ignore" });
   } else {
     vite.kill("SIGTERM");
     await sleep(300);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "vite";
-import { chromium } from "playwright";
+import { launchTestBrowser } from "./test-process.mjs";
 
 const server = await createServer({
   optimizeDeps: { noDiscovery: true, include: [] },
@@ -15,7 +15,7 @@ const server = await createServer({
 await server.listen();
 let browser;
 try {
-  browser = await chromium.launch({ channel: "chrome", headless: true });
+  browser = await launchTestBrowser();
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));

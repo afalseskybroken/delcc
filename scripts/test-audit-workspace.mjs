@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(path.join(repo, 'package.json'));
 const ts = require('typescript');
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+import { launchTestBrowser } from './test-process.mjs';
 const APP = 'src/tmath/app.ts';
 const compile = value => ts.transpileModule(value, { compilerOptions: {
   target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
@@ -46,7 +46,7 @@ code.community = moduleFactory('src/tmath/community.ts', 'mountCommunity');
   assert.ok(start >= 0, 'submission refresh lifecycle has ownership state');
   code.submissionRefresh = compile('return function () {' + statements.slice(start).map(s => s.getText(sf)).join('\n') + '\nreturn {quietRefresh}; };');
 }
-const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const browser = await launchTestBrowser();
 let checks = 0;
 const diagnostics = [];
 async function test(name, run) {
