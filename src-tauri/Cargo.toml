@@ -27,7 +27,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
 minisign-verify = "0.3"
-sha2 = "0.10"
+sha2 = "0.11"
 
 # Windows APIs are also used by the always-built launcher and URL opener.
 # Feature flags select behavior, not availability of the Windows API dependency.
