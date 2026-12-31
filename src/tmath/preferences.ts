@@ -7,6 +7,7 @@ export interface Preferences {
   backgroundColor: string;
   accentColor: string;
   animations: boolean;
+  manualMedia: boolean;
   locale: Locale;
   timeFormat: "auto" | "12h" | "24h";
   statementFont: string;
@@ -38,6 +39,7 @@ export function loadPreferences(): Preferences {
     backgroundColor: typeof p.backgroundColor === "string" && /^#[0-9a-f]{6}$/i.test(p.backgroundColor) ? p.backgroundColor : "",
     accentColor: typeof p.accentColor === "string" && /^#[0-9a-f]{6}$/i.test(p.accentColor) ? p.accentColor : "",
     animations: p.animations !== false,
+    manualMedia: p.manualMedia === true,
     locale: LOCALES.includes(locale) ? locale : "en-US",
     timeFormat: p.timeFormat === "12h" || p.timeFormat === "24h" ? p.timeFormat : "auto",
     statementFont: typeof p.statementFont === "string" ? p.statementFont : "__system__",
@@ -111,6 +113,7 @@ export function applyPreferences(p: Preferences): void {
   applyScheme("tmath", dark ? "dark" : "light");
   applyCustomColors(p);
   document.documentElement.toggleAttribute("data-reduce-motion", !p.animations);
+  document.documentElement.toggleAttribute("data-manual-media", p.manualMedia);
   setLocale(p.locale);
   document.documentElement.lang = p.locale;
   document.documentElement.style.setProperty("--tm-statement-font", resolveStatementFont(p.statementFont));

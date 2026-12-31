@@ -1,1 +1,1 @@
-delcc updater signature fixture
+MZ - inert delcc updater fixture, not a program

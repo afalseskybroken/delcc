@@ -1,5 +1,7 @@
 # Repository assessment adjudication — 30 December 2026
 
+Historical December 30 receipt. Current follow-up: [31 December / 31-12](ASSESSMENT-2026-12-31.md).
+
 Tiếng Việt: [ASSESSMENT-2026-12-30.vi.md](ASSESSMENT-2026-12-30.vi.md).
 
 The maintainer supplied an assessment of main at `c7a8e05`. This repair starts
@@ -18,7 +20,7 @@ Windows release. The assessment's security inferences are not reproduced exploit
 | Unused locals | Confirmed nine diagnostics at the newer source. Removed them and enabled noUnusedLocals. | Low / small |
 | S1 unrestricted debugger invocation | Confirmed independently of debugger executable approval. Added native source-execution approval before every session's compilation. | Medium / medium |
 | S2 Run restriction wording and environment | Confirmed partial restrictions. Product text explicitly permits reads/network; the restricted Windows child inherits only runtime/path variables. Compiler/debugger remain unrestricted. AppContainer is not claimed. | Medium / medium |
-| S3 unsigned releases and provenance | Confirmed. Provenance defaults on; portable update signatures are supported. Authenticode and independent reproducibility remain unperformed. Hosted signing needs an explicitly provisioned private-key secret. | Medium / medium |
+| S3 unsigned releases and provenance | Confirmed. Provenance defaults on; portable update signing is provisioned in a main-only environment. Authenticode and independent reproducibility remain unperformed. | Medium / medium |
 | S4 Vite development advisory | Confirmed locked version; patched to 6.4.6 and added critical development dependency checks. Full npm audit reported zero findings after the update. | Low / small |
 | S5 Rust advisory matches | Used actual cargo-audit instead of the assessment's custom matcher. Updated compatible vulnerable, unsound and yanked dependencies; remaining maintenance/platform notices stay disclosed. | Low / small |
 | S6 Markdown changes generated attributes | Confirmed. Generated links, images and embeds are shelved before later replacements. The reported input and nested malformed forms have regressions. | Low / medium |
@@ -40,9 +42,9 @@ embedded public key. A helper copied from the running app re-verifies and instal
 rollback copy and never restarts an active session. Opt-out prevents installation.
 See [AUTOMATIC-UPDATES.md](AUTOMATIC-UPDATES.md) for operation and release assets.
 
-The private signing key stays outside source. Configuring its GitHub Actions
-secret requires separate explicit approval; without it, hosted evidence builds
-remain usable but unsigned, and cannot be offered as automatic updates.
+The private signing key stays outside source. With maintainer approval, the
+GitHub Actions secret was provisioned in the `updater-signing` environment,
+restricted to the `main` branch. Unsigned builds cannot be offered as automatic updates.
 
 ## Deliberately retained work
 
@@ -58,7 +60,7 @@ remain usable but unsigned, and cannot be offered as automatic updates.
 - Optional click-to-load media, AppContainer, Linux secret storage and new
   debugger languages remain feature work, with their own scope and platform tests.
 - Commercial publisher signing, independent rebuild evidence and maintainer
-  signing-key backup/provisioning remain operational work. Update signatures and
+  signing-key backup remain operational work. Update signatures and
   default provenance do not imply those proofs.
 
 ## Local validation receipt
@@ -126,6 +128,9 @@ That includes Rust 1.90 on Windows/Linux, the independent Windows feature matrix
 all browser suites and the explicit production-I/O checks. Later documentation or
 automation changes require their own exact-head receipt; this run identifies the
 implementation it actually tested.
+
+The dependency automation follow-up `c570d2f` passed [all nine CI jobs](https://github.com/afalseskybroken/delcc/actions/runs/52763410219)
+and all four Dependabot runs. This receipt predates the test launcher and signing workflow changes.
 
 The claims about minimal permissions, no database, locked dependencies, profile
 storage and disclosed network destinations are descriptive. No contrary finding

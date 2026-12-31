@@ -38,8 +38,10 @@ full source SHA của GitHub, tắt persisted checkout credential, chạy các s
 native check ghi trong workflow, build Windows tmath rồi upload artifact gồm
 delcc.exe, delcc.zip, hash.txt, checks.json, toolchain.txt và build-evidence.json.
 Job build mặc định chỉ đọc repo và upload artifact CI, không xin OIDC hay publish
-release. Nếu maintainer đã cấu hình secret updater, job còn tạo `delcc.exe.sig`;
-đây không phải Authenticode. Input attest_provenance mặc định true. Giữ true
+release. Trên `main`, job riêng dùng môi trường hạn chế `updater-signing` để đối
+chiếu tệp thực thi với hồ sơ build và tải lên artifact chứa `delcc.exe.sig` nếu
+đã cấu hình secret trong môi trường đó. Dùng hai artifact cùng lần chạy. Đây
+không phải Authenticode. Input attest_provenance mặc định true. Giữ true
 sẽ chạy job GitHub provenance phụ thuộc riêng; chỉ job đó có contents:read,
 id-token:write, attestations:write. Job dùng immutable revision actions/attest
 đã pin trong workflow và create-storage-record:false. Nó publish metadata
@@ -93,3 +95,8 @@ build độc lập cùng source/công cụ/target/feature/input, so byte artifac
 khác biệt. Không suy ra kết luận đó từ hai source hash hoặc version giống nhau.
 
 Xem [cập nhật tự động](AUTOMATIC-UPDATES.vi.md) về tùy chọn mặc định tắt, chữ ký và cài khi thoát.
+
+31/12: job ký chạy Linux mới, chỉ tải module Tauri native theo lock và kiểm tra
+integrity. Secret chỉ có ở bước ký; thiếu khóa trên main khiến job lỗi. Cần dispatch
+thành công thật trước khi khẳng định ký/provenance; run unsigned cũ không chứng minh
+luồng mới.

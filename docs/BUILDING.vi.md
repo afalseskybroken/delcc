@@ -206,3 +206,15 @@ sửa workflow trên Windows local không chứng minh Linux chạy được hay
 RELEASE-VERIFICATION.vi.md cho job chứng cứ unsigned.
 
 Xem [cập nhật tự động](AUTOMATIC-UPDATES.vi.md) về tùy chọn mặc định tắt, chữ ký và cài khi thoát.
+
+## Định dạng áp dụng dần và thực thi source — 31/12/2026
+
+Chạy npm run format:rust:check sau khi cài rustfmt. Gate gồm updater, test
+của nó và module consent, không tuyên bố format cả cây. CI Windows/Linux cài
+rustfmt rõ ràng. Browser chạy --headless=new, tiến trình con ẩn console và Git
+test không hỏi credential; không đổi môi trường của người dùng.
+
+Run/Compile production cần đối thoại Windows trước khi xử lý source; nền tảng
+khác từ chối khi không có đối thoại. Fixture integration chỉ cấp quyền cho state
+test của chính nó. Smoke hủy consent native có hiện hộp thoại nên không chạy
+trong bộ test local không tương tác.

@@ -44,7 +44,7 @@ impl Default for Inner {
 }
 
 #[derive(Default)]
-pub(crate) struct UpdateState(Mutex<Inner>);
+pub(crate) struct UpdateState(Mutex<Inner>, tokio::sync::Mutex<()>);
 
 #[derive(Deserialize, Serialize)]
 struct Config {
@@ -76,8 +76,8 @@ fn read_local(path: &Path, cap: usize) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(any(windows, test))]
-fn install_verified_file(bytes: &[u8], pending: &Pending) -> Result<(), String> {
-    verify(bytes, &pending.signature, &pending.version)?;
+fn install_verified_file(bytes: &[u8], pending: &Pending, public_key: &str) -> Result<(), String> {
+    verify_executable(bytes, &pending.signature, &pending.version, public_key)?;
     let original = read_local(&pending.target, BINARY_CAP)?;
     if digest(&original) != pending.original_hash {
         return Err("update target changed; preserving newer executable".into());
@@ -107,9 +107,21 @@ fn install_verified_file(bytes: &[u8], pending: &Pending) -> Result<(), String> 
     result.map_err(|error| error.to_string())
 }
 
-fn verify(bytes: &[u8], signature: &str, version: &str) -> Result<(), String> {
+fn verify_executable(
+    bytes: &[u8],
+    signature: &str,
+    version: &str,
+    public_key: &str,
+) -> Result<(), String> {
+    if !bytes.starts_with(b"MZ") || !crate::version_gt(version, env!("CARGO_PKG_VERSION")) {
+        return Err("expected a newer Windows executable".into());
+    }
+    verify(bytes, signature, version, public_key)
+}
+
+fn verify(bytes: &[u8], signature: &str, version: &str, public_key: &str) -> Result<(), String> {
     let key = base64::engine::general_purpose::STANDARD
-        .decode(PUBLIC_KEY.trim())
+        .decode(public_key.trim())
         .map_err(|_| "update public key is invalid")?;
     let key = String::from_utf8(key).map_err(|_| "update public key is invalid")?;
     let public_key = minisign_verify::PublicKey::from_base64(
@@ -125,7 +137,7 @@ fn verify(bytes: &[u8], signature: &str, version: &str) -> Result<(), String> {
     public_key
         .verify(bytes, &signature, false)
         .map_err(|_| "update signature verification failed".to_string())?;
-    let normalized = version.trim_start_matches('v');
+    let normalized = version.strip_prefix('v').unwrap_or(version);
     let normalized = if let Some(core) = normalized.strip_suffix("a-alpha") {
         format!("{core}-alpha")
     } else if let Some(core) = normalized.strip_suffix("b-beta") {
@@ -147,6 +159,38 @@ fn supported() -> bool {
     cfg!(all(windows, target_arch = "x86_64"))
 }
 
+// The GUI has no console after exit. Write before launching the helper so a
+// crash, preparation error, timeout or refused replacement survives restart.
+const INSTALL_MARKER: &str = "install-incomplete";
+const READ_ONLY: &str = "readOnly";
+
+fn startup_phase(root: &Path, enabled: bool) -> &'static str {
+    if !enabled {
+        return "off";
+    }
+    match read_local(&root.join(INSTALL_MARKER), 32) {
+        Ok(bytes) if bytes == READ_ONLY.as_bytes() => READ_ONLY,
+        Ok(_) => "installFailed",
+        Err(_) => "idle",
+    }
+}
+
+fn check_destination(target: &Path) -> std::io::Result<()> {
+    use std::{fs, io};
+    if fs::metadata(target)?.permissions().readonly() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    // Probe the same directory as the atomic replacement; never touch an existing file.
+    let probe = target.with_extension(format!("delcc-probe-{}.tmp", std::process::id()));
+    drop(
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe)?,
+    );
+    fs::remove_file(probe)
+}
+
 impl UpdateState {
     pub(crate) fn initialize(&self, root: PathBuf) {
         let enabled = read_local(&root.join("config.json"), 1024)
@@ -165,9 +209,9 @@ impl UpdateState {
                 }
             }
         }
-        inner.root = Some(root);
         inner.enabled = enabled && supported();
-        inner.phase = if inner.enabled { "idle" } else { "off" }.into();
+        inner.phase = startup_phase(&root, inner.enabled).into();
+        inner.root = Some(root);
     }
 
     fn snapshot(&self) -> UpdateStatus {
@@ -193,6 +237,12 @@ impl UpdateState {
             use std::os::windows::process::CommandExt;
             // The running app supplies the helper. Downloaded bytes stay data
             // until the helper verifies them again after the parent exits.
+            let Some(root) = &inner.root else {
+                return;
+            };
+            if std::fs::write(root.join(INSTALL_MARKER), b"installFailed").is_err() {
+                return;
+            }
             let helper = dir.join("helper.exe");
             let prepared = (|| -> Result<(), String> {
                 let source = std::env::current_exe().map_err(|error| error.to_string())?;
@@ -234,12 +284,26 @@ pub(crate) fn app_update_status(state: tauri::State<'_, UpdateState>) -> UpdateS
 }
 
 #[tauri::command]
-pub(crate) fn app_update_configure(
+pub(crate) async fn app_update_configure(
     state: tauri::State<'_, UpdateState>,
     enabled: bool,
 ) -> Result<UpdateStatus, String> {
     if enabled && !supported() {
         return Err("automatic updates currently require Windows x64".into());
+    }
+    let _change = state
+        .1
+        .try_lock()
+        .map_err(|_| "an update preference change is pending")?;
+    let status = state.snapshot();
+    if status.enabled == enabled {
+        return Ok(status);
+    }
+    let approved = tauri::async_runtime::spawn_blocking(move || confirm_change(enabled))
+        .await
+        .map_err(|_| "update approval unavailable")?;
+    if !approved {
+        return Err("update-change-declined".into());
     }
     {
         let mut inner = state.0.lock().unwrap_or_else(|error| error.into_inner());
@@ -252,6 +316,7 @@ pub(crate) fn app_update_configure(
         )
         .map_err(|error| error.to_string())?;
         std::fs::rename(temporary, root.join("config.json")).map_err(|error| error.to_string())?;
+        let _ = std::fs::remove_file(root.join(INSTALL_MARKER));
         inner.enabled = enabled;
         inner.revision += 1;
         if !enabled {
@@ -272,6 +337,24 @@ pub(crate) fn app_update_configure(
         .into();
     }
     Ok(state.snapshot())
+}
+
+#[cfg(all(windows, not(test)))]
+fn confirm_change(enabled: bool) -> bool {
+    let question = if enabled {
+        "Enable automatic updates? delcc will download signed updates from GitHub and replace this portable app when you close it."
+    } else {
+        "Disable automatic updates? Any update waiting to install will be discarded."
+    };
+    crate::cph::confirm_dialog(
+        "delcc — automatic updates",
+        &format!("{question}\r\n\r\nOnly approve if you just changed this in Settings."),
+    )
+}
+
+#[cfg(any(not(windows), test))]
+fn confirm_change(_: bool) -> bool {
+    false
 }
 
 fn update_client() -> Result<reqwest::Client, String> {
@@ -369,16 +452,16 @@ async fn prepare_update(root: &Path) -> Result<Option<(String, PathBuf)>, String
     let Some((version, binary_url, signature_url)) = release_assets(release)? else {
         return Ok(None);
     };
-    let signature = String::from_utf8(download(&client, &signature_url, 16 * 1024).await?)
-        .map_err(|error| error.to_string())?;
-    let binary = download(&client, &binary_url, BINARY_CAP).await?;
-    verify(&binary, &signature, &version)?;
-    if !binary.starts_with(b"MZ") {
-        return Err("signed update is not a Windows executable".into());
-    }
     let target = std::env::current_exe()
         .and_then(|path| path.canonicalize())
         .map_err(|error| error.to_string())?;
+    if check_destination(&target).is_err() {
+        return Err(READ_ONLY.into());
+    }
+    let signature = String::from_utf8(download(&client, &signature_url, 16 * 1024).await?)
+        .map_err(|error| error.to_string())?;
+    let binary = download(&client, &binary_url, BINARY_CAP).await?;
+    verify_executable(&binary, &signature, &version, PUBLIC_KEY)?;
     let pending = Pending {
         original_hash: digest(&read_local(&target, BINARY_CAP)?),
         target,
@@ -432,6 +515,9 @@ pub(crate) async fn app_update_check(
         let mut inner = state.0.lock().unwrap_or_else(|error| error.into_inner());
         inner.busy = false;
         if inner.revision == revision && inner.enabled {
+            if result.is_ok() {
+                let _ = std::fs::remove_file(root.join(INSTALL_MARKER));
+            }
             match result {
                 Ok(Some((version, dir))) => {
                     inner.pending = Some(dir);
@@ -439,6 +525,10 @@ pub(crate) async fn app_update_check(
                     inner.phase = "ready".into();
                 }
                 Ok(None) => inner.phase = "current".into(),
+                Err(ref error) if error == READ_ONLY => {
+                    let _ = std::fs::write(root.join(INSTALL_MARKER), READ_ONLY);
+                    inner.phase = READ_ONLY.into();
+                }
                 Err(ref error) => {
                     inner.phase = "error".into();
                     eprintln!("delcc: automatic update: {error}");
@@ -495,7 +585,11 @@ pub(crate) fn apply_from_helper(parent_pid: u32) -> Result<(), String> {
             return Err("update parent did not exit".into());
         }
         let bytes = read_local(&dir.join("next.exe"), BINARY_CAP)?;
-        install_verified_file(&bytes, &pending)
+        install_verified_file(&bytes, &pending, PUBLIC_KEY)?;
+        if let Some(root) = dir.parent() {
+            let _ = std::fs::remove_file(root.join(INSTALL_MARKER));
+        }
+        Ok(())
     })();
     unsafe {
         CloseHandle(process);
@@ -504,68 +598,5 @@ pub(crate) fn apply_from_helper(parent_pid: u32) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn update_requires_opt_in_and_starts_disabled() {
-        let status = UpdateState::default().snapshot();
-        assert!(!status.enabled);
-        assert_eq!(status.phase, "off");
-    }
-
-    #[test]
-    fn unsigned_or_misdirected_assets_are_refused() {
-        let mut release = serde_json::json!({ "tag_name": "v9.0.0a-alpha", "assets": [] });
-        assert!(release_assets(&release).is_err());
-        release["assets"] = serde_json::json!([
-            {"name": "delcc.exe", "browser_download_url": "https://evil.invalid/delcc.exe"},
-            {"name": "delcc.exe.sig", "browser_download_url": "https://github.com/afalseskybroken/delcc/releases/download/v9.0.0a-alpha/delcc.exe.sig"}
-        ]);
-        assert!(release_assets(&release).is_err());
-        release["tag_name"] = serde_json::json!("../v9.0.0");
-        assert!(release_assets(&release).is_err());
-    }
-
-    #[test]
-    fn invalid_signatures_never_verify() {
-        assert!(verify(b"not an executable", "not a signature", "v9.0.0a-alpha").is_err());
-    }
-
-    #[test]
-    fn signed_fixture_verifies_and_binds_both_content_and_version() {
-        let data = include_bytes!("../../tests/fixtures/updater-message.txt");
-        let signature = include_str!("../../tests/fixtures/updater-message.txt.sig");
-        assert!(verify(data, signature, "v9.0.0a-alpha").is_ok());
-        assert!(verify(b"changed", signature, "v9.0.0a-alpha").is_err());
-        assert!(verify(data, signature, "v9.0.1a-alpha").is_err());
-    }
-
-    #[test]
-    fn installation_preserves_original_on_rejection_and_keeps_rollback() {
-        let dir = std::env::temp_dir().join(format!("delcc-update-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let target = dir.join("installed.exe");
-        std::fs::write(&target, b"old executable").unwrap();
-        let mut pending = Pending {
-            target: target.clone(),
-            original_hash: digest(b"old executable"),
-            version: "v9.0.0a-alpha".into(),
-            signature: include_str!("../../tests/fixtures/updater-message.txt.sig").into(),
-        };
-        assert!(install_verified_file(b"tampered", &pending).is_err());
-        assert_eq!(std::fs::read(&target).unwrap(), b"old executable");
-        let bytes = include_bytes!("../../tests/fixtures/updater-message.txt");
-        pending.original_hash = "changed".into();
-        assert!(install_verified_file(bytes, &pending).is_err());
-        assert_eq!(std::fs::read(&target).unwrap(), b"old executable");
-        pending.original_hash = digest(b"old executable");
-        install_verified_file(bytes, &pending).unwrap();
-        assert_eq!(std::fs::read(&target).unwrap(), bytes);
-        assert_eq!(
-            std::fs::read(target.with_extension("previous.exe")).unwrap(),
-            b"old executable"
-        );
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-}
+#[path = "update_tests.rs"]
+mod tests;

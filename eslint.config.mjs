@@ -7,6 +7,12 @@ export default [
     languageOptions: { parser: tseslint.parser },
     plugins: { "@typescript-eslint": tseslint.plugin },
     rules: {
+      "no-async-promise-executor": "error",
+      "no-dupe-else-if": "error",
+      "no-fallthrough": "error",
+      "no-unreachable": "error",
+      "no-unsafe-finally": "error",
+      "no-self-assign": "error",
       "no-debugger": "error",
       "no-var": "error",
       eqeqeq: ["error", "always", { null: "ignore" }],

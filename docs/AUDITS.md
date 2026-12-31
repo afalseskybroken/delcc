@@ -7,6 +7,10 @@ named revisions. A historical “clean” verdict is limited by its method, fixt
 and observation date; it does not establish that the current source or an older
 released binary is defect-free. Corrections and later findings remain visible.
 
+## Assessment follow-ups — December 30–31, 2026
+
+[Initial adjudication](ASSESSMENT-2026-12-30.md) and [second-wave repairs](ASSESSMENT-2026-12-31.md) cover the opt-in updater, source-execution consent, signing isolation, failure visibility, profile markup and remote-media preference. Source checks and exact build receipts are distinct from released binaries.
+
 ## Self-audit and repair — 2026-12-13
 
 [Source findings, repair vectors and scoped verification](SELF-AUDIT-2026-12-13.md)
@@ -327,9 +331,9 @@ claim. See [release verification](RELEASE-VERIFICATION.md).
 - The AGE annotation layer (pen/erase marks) is bitmap-based screen space —
   pen marks do not follow graph zooms (v1 semantics, disclosed in the
   release notes since #152).
-- The non-Windows consent boundary: dev-lane consent gates answer `true`
-  (no dialog host exists on those platforms); the shipped Windows target is
-  unaffected. Disclosed in code and [SECURITY.md](SECURITY.md).
+- The non-Windows consent boundary: production source execution, toolchain
+  changes and update preference changes refuse without native approval. Test
+  fixtures authorize explicitly; these are not production dialog evidence. Disclosed in code and [SECURITY.md](SECURITY.md).
 - Browser-level pinch in the desktop app is subject to WebView2's known
   divergence from Chrome ([WebView2Feedback #5179](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5179)):
   wheel/ctrl+wheel/buttons cover every webview-reachable input, and page-side

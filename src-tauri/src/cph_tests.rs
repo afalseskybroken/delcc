@@ -532,6 +532,7 @@ int main() {
             let binary = std::env::var(tool).unwrap();
             assert!(Path::new(&binary).is_absolute());
             let state = CphState::default();
+            state.0.execution.allow_fixture();
             lock(&state.0.allowed).overrides.insert(lang.into(), binary.clone());
             let inputs = if lang == "python" {
                 [r#"{"scores":[8,4]}"#, r#"{"scores":[]}"#, r#"{"scores":[9,3]}"#]
@@ -598,6 +599,7 @@ with open("answer.out", "w") as f:
     #[test]
     fn empty_case_list_does_not_report_an_executed_run() {
         let state = CphState::default();
+        state.0.execution.allow_fixture();
         let binary = std::env::current_exe().unwrap().to_string_lossy().into_owned();
         lock(&state.0.allowed).overrides.insert("python".into(), binary.clone());
         let result = run_blocking(state.0.clone(), CphRunRequest {
@@ -1023,6 +1025,7 @@ with open("answer.out", "w") as f:
         let binary = std::env::var("DELCC_TEST_PYTHON").unwrap();
         assert!(Path::new(&binary).is_absolute());
         let state = CphState::default();
+        state.0.execution.allow_fixture();
         lock(&state.0.allowed).overrides.insert("python".into(), binary.clone());
         let request = serde_json::from_value(serde_json::json!({
             "langKey": "python", "binary": binary, "timeLimitMs": 5000,
@@ -1037,4 +1040,23 @@ with open("answer.out", "w") as f:
         assert_eq!(response.results[0].verdict, "AC", "{}", response.results[0].stderr);
         assert_eq!(std::env::var(KEY).unwrap(), "synthetic-fixture-value");
         state.cleanup();
+    }
+
+    #[test]
+    fn source_commands_refuse_before_preparing_a_build_without_a_native_host() {
+        let state = CphState::default();
+        let cancel = AtomicBool::new(false);
+        assert!(!confirm_override("python", "python"));
+        assert_eq!(confirm_debugger("gdb", &cancel), DebuggerConsent::Unavailable);
+        let request = serde_json::json!({
+            "langKey": "python", "binary": "python", "source": "pass", "timeLimitMs": 500,
+            "cases": [{"id": "one", "input": ""}]
+        });
+        let run = run_blocking(state.0.clone(), serde_json::from_value(request.clone()).unwrap());
+        let compile = compile_blocking(state.0.clone(), serde_json::from_value(request).unwrap());
+        for result in [run.err(), compile.err()] {
+            assert!(result.unwrap().contains("native approval"));
+        }
+        assert!(lock(&state.0.cache).is_none());
+        assert!(!state.stop());
     }

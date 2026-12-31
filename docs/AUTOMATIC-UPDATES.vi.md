@@ -2,7 +2,8 @@
 
 English: [AUTOMATIC-UPDATES.md](AUTOMATIC-UPDATES.md).
 
-Cài đặt → Nâng cao có tùy chọn tự động cập nhật delcc, mặc định tắt. Khi bật, ứng dụng
+Cài đặt → Nâng cao có tùy chọn tự động cập nhật delcc, mặc định tắt.
+Mỗi lần đổi tùy chọn cần đối thoại native mặc định Không. Khi bật, ứng dụng
 kiểm tra lúc khởi động và mỗi sáu giờ khi cửa sổ hiện. Bộ cập nhật tải tệp
 Windows x64 cùng chữ ký ràng buộc phiên bản từ GitHub Releases của kho này,
 xác minh nội dung và phiên bản trước khi chuẩn bị cài. Chỉ thay tệp sau khi
@@ -23,11 +24,16 @@ hiện có là chức năng riêng và vẫn hoạt động khi tắt cập nh�
 ## Duy trì bản phát hành có chữ ký
 
 Khóa công khai ở `src-tauri/updater.pub`; khóa riêng do người duy trì giữ
-và có thể cấu hình secret `DELCC_UPDATER_SIGNING_KEY` để ký trên CI. Cần sao lưu khóa riêng
-ở nơi được bảo vệ, không đưa vào Git hoặc hồ sơ bằng chứng. Workflow
-build-evidence mặc định tạo provenance và ký khi đã cấu hình secret; nếu chưa
-có secret thì artifact không có chữ ký và không cài tự động được. Đây
-không phải chữ ký nhà phát hành Windows Authenticode.
+và sao lưu ở nơi được bảo vệ, ngoài Git và artifact. Để ký trên CI, chỉ cho
+nhánh `main` dùng môi trường GitHub `updater-signing` và đặt secret
+`DELCC_UPDATER_SIGNING_KEY` trong môi trường đó, không đặt ở cấp kho.
+Chỉ khi chạy build-evidence thủ công trên `main` mới có job ký riêng. Job này
+kiểm tra commit và mã băm tệp trước khi ký. Lấy `delcc.exe.sig` từ artifact
+`delcc-update-signature-<SHA>` và tệp thực thi từ `delcc-unsigned-evidence-<SHA>`
+trong cùng lần chạy. Job chỉ tải signer native theo lock và kiểm tra SHA-512,
+không cài dependency ứng dụng hoặc chạy lifecycle script. Thiếu khóa trên main
+khiến job lỗi, không tạo kết quả xanh giả. Ràng buộc nhánh khác yêu cầu người duyệt. Provenance mặc định bật cho đầu ra của job Windows; đây là bước
+riêng, không phải chữ ký cập nhật hay chữ ký nhà phát hành Windows Authenticode.
 
 Thêm `delcc.exe.sig` bên cạnh executable, ZIP và mã băm khi phát hành.
 Ký đúng executable với phiên bản máy trong package.json:
@@ -40,3 +46,15 @@ Trusted comment của chữ ký ràng buộc phiên bản. Bộ cập nhật đ�
 khai `v0.3.63a-alpha` thành `0.3.63-alpha` để so sánh. Không dùng lại chữ
 ký cho tệp hoặc phiên bản khác. Mã băm không thay thế xác minh chữ ký. Bản
 phát hành cũ thiếu asset mới vẫn có thể tải và cài thủ công.
+
+Thư mục cài đặt được kiểm tra trước khi tải. Dấu cài chưa hoàn tất được giữ qua
+lúc thoát và hiện trong Cài đặt lần mở sau, chờ Kiểm tra ngay để thử lại. Không
+xóa thông báo bằng kiểm tra tự động.
+
+## Thay khóa
+
+Giữ bản sao khóa riêng ở nơi bảo vệ độc lập. Nếu nghi bị lộ, vô hiệu môi trường
+ký và gỡ asset bị ảnh hưởng trước khi điều tra. Client ghim khóa công khai trong
+binary; khi không còn tin khóa cũ, cần cập nhật thủ công đã xác minh để chuyển
+khóa. Đổi khóa công khai, secret và receipt cùng nhau; không ký lại executable
+cũ thành phiên bản mới. Fixture dùng khóa dùng một lần, không giữ khóa riêng.

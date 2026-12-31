@@ -100,3 +100,8 @@ còn lại. Xem [RELEASE-VERIFICATION.vi.md](RELEASE-VERIFICATION.vi.md) cho gi�
 của binary unsigned và chứng cứ source/build.
 
 Xem [cập nhật tự động](AUTOMATIC-UPDATES.vi.md) về tùy chọn mặc định tắt, chữ ký và cài khi thoát.
+
+Consent thực thi ở src-tauri/src/execution_consent.rs; test cập nhật ở
+src-tauri/src/update_tests.rs. Thiếu đối thoại native thì từ chối thực thi và
+đổi toolchain. Tải media theo thao tác ở src/tmath/remote-media.ts, xử lý trước
+khi đưa nguồn remote vào DOM.

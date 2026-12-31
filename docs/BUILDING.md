@@ -215,3 +215,17 @@ behavior. See
 RELEASE-VERIFICATION.md for the manual unsigned evidence job.
 
 See [automatic updates](AUTOMATIC-UPDATES.md) for the opt-in setting, signed portable assets and exit-time installation.
+
+## Incremental formatting and source execution — 2026-12-31
+
+Run npm run format:rust:check with rustfmt installed. This covers the updater,
+its test module and execution-consent module; it is not a whole-tree formatting
+claim. Windows and Linux CI install rustfmt explicitly. Browser test launchers
+use --headless=new and hidden child consoles; automated Git children suppress
+credential prompts while preserving the caller environment.
+
+Production Run and compile-only require Windows native approval before source
+work. Other platforms refuse without a dialog host. Toolchain integration
+fixtures explicitly authorize their own test state, so Linux CI can still test
+runner internals. The optional native consent cancellation smoke briefly opens
+a system prompt and is intentionally excluded from unattended local runs.

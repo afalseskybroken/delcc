@@ -31,7 +31,7 @@ delcc boots one of three layouts (`src/main.ts`):
 
 - **tmath** (`src/tmath/`) — the parity lane, the one users run. Mirrors the
   official client's structure so switching between them costs nothing.
-- **baseplate** (`src/main.ts`) — the original stable tab UI; the fallback.
+- **baseplate** (`src/main.ts`) — the original stable tab UI; explicitly selectable.
 - **wip** (`src/main.ts`) — early original-UI iteration, kept for reference.
   A fully original tree is anticipated; see SUCCESSION.md.
 

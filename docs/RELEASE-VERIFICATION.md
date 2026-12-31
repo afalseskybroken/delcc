@@ -41,8 +41,10 @@ full GitHub source SHA with persisted checkout credentials disabled, runs its
 listed source gates/native checks, builds Windows tmath, and uploads an artifact
 containing delcc.exe, delcc.zip, hash.txt, checks.json, toolchain.txt and
 build-evidence.json. The default build job only reads repository contents and uploads CI artifacts;
-it does not request OIDC or publish a release. If the maintainer has provisioned
-the updater secret, it also produces `delcc.exe.sig`; this is not Authenticode.
+it does not request OIDC or publish a release. On `main` a separate job using the
+restricted `updater-signing` environment checks the executable against the build
+record, then uploads `delcc.exe.sig` as a separate artifact. A missing environment
+secret fails the main signing job. No application dependencies are installed on that runner. Match both artifacts to the same run. This is not Authenticode.
 Dispatch input attest_provenance defaults to true. Keeping it enabled runs a
 separate dependent GitHub provenance job; only that job has contents:read,
 id-token:write and attestations:write. It uses the immutable actions/attest
@@ -102,3 +104,8 @@ then compare artifact bytes and explain any difference. Do not infer that result
 from two source hashes or matching version labels.
 
 See [automatic updates](AUTOMATIC-UPDATES.md) for the opt-in setting, signed portable assets and exit-time installation.
+
+December 31: signing uses a fresh Linux runner and a single integrity-checked
+locked native Tauri package. The key is scoped to its signing step. This workflow
+requires an actual successful dispatch before any hosted signing/provenance claim;
+the historical unsigned run above does not prove the new path.

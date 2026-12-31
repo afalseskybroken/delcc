@@ -207,7 +207,7 @@ ok('headings are block-level: no stray <br> around them', () => {
   const h = mdInline('line one\n# Title\nline two');
   assert.equal(h, 'line one<h1>Title</h1>line two', h);
   const alone = mdInline('just text');
-  assert.ok(!alone.includes('<br>') || true); // single line unchanged
+  assert.equal(alone, 'just text'); // single line unchanged
   const two = mdInline('a\nb');
   assert.equal(two, 'a<br>b', two); // legacy line behavior intact
 });
@@ -232,6 +232,21 @@ ok('generated attributes never pass through later Markdown replacements', () => 
   const multiline = mdInline('![first\n# second](https://example.invalid/image.png)');
   assert.ok(multiline.includes('alt="first\n# second"'), multiline);
   assert.ok(!multiline.includes('<h1>') && !multiline.includes('<br>'), multiline);
+});
+
+ok('centered blocks never become part of generated tags', () => {
+  const block = '<center>label</center>';
+  for (const input of [
+    '[' + block + '](https://site.invalid)', '[a](https://site.invalid/' + block + ')',
+    '![' + block + '](https://site.invalid)', '![a](https://site.invalid/' + block + ')',
+    '[![a](https://site.invalid/' + block + ')](https://link.invalid)',
+    '![video](https://www.youtube.com/embed/abc' + block + ')',
+    '<iframe src="https://www.youtube.com/embed/abc' + block + '"></iframe>',
+  ]) {
+    const output = mdInline(input);
+    assert.doesNotMatch(output, /<(?:img|a|iframe|div)\b|[\u0000\u0001]/, input);
+    assert.match(output, /label/);
+  }
 });
 
 console.log(`Q01/F29 md renderer: ${n}/${n} passed`);

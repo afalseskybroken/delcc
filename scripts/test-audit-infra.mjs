@@ -383,6 +383,21 @@ test("CI06: Linux runner executes Rust tests and Clippy across all targets", () 
   assert.match(linux, /^    runs-on:\s*ubuntu-latest$/m);
   assert.match(linux, /^      - name: cargo test on Linux\n        run: cargo test --locked$/m);
   assert.match(linux, /^      - name: Clippy all targets on Linux\n        run: cargo clippy --locked --all-targets -- -D warnings$/m);
-  assert.match(linux, /^          components:\s*clippy$/m);
+  assert.ok(linux.match(/^          components:\s*([^\n]+)$/m)[1].split(",").includes("rustfmt"));
   assert.match(linux, /^          DELCC_LAYOUT:\s*tmath$/m);
+});
+
+
+test("updater signing has its own runner, one locked tool and step-scoped secret", () => {
+  const source = fs.readFileSync(path.join(root, ".github/workflows/build-evidence.yml"), "utf8").replaceAll("\r", "");
+  const [build, remaining] = source.split("  sign-update:\n");
+  const [signing] = remaining.split("  provenance:\n");
+  assert.doesNotMatch(build, /secrets\.DELCC_UPDATER_SIGNING_KEY/);
+  assert.match(signing, /environment: updater-signing/);
+  assert.match(signing, /if: github\.ref == 'refs\/heads\/main'/);
+  assert.doesNotMatch(signing, /npm ci|cargo build|npm install/);
+  const step = signing.split(/^      - /m).find(value => value.startsWith("name: sign portable update"));
+  assert.match(step, /secrets\.DELCC_UPDATER_SIGNING_KEY/);
+  assert.match(step, /node scripts\/updater-signer.mjs sign/);
+  assert.doesNotMatch(step, /exit 0|continue-on-error/);
 });

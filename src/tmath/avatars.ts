@@ -1,3 +1,4 @@
+import { manualMedia } from "./remote-media";
 // src/tmath/avatars.ts — other-user avatars, honestly (pass #27, rescoped #28).
 // /api/v3 withholds gravatar_hash on every non-self view (delivery rule:
 // research/gravatar-investigation-2026-10-25.md), but each user's public profile
@@ -86,6 +87,7 @@ let inFlight: Promise<void> | null = null;
 // Fire-and-forget by design: callers paint the letter first and lay the image in
 // when this settles. Bounded per call (≤24 profile GETs, waves of 6).
 export async function hydrateAvatars(usernames: string[]): Promise<void> {
+  if (manualMedia()) return;
   const want = [...new Set(usernames.filter(n => NAME.test(n) && !store[n]))].slice(0, 24);
   if (!want.length) return;
   if (inFlight) await inFlight.catch(() => {}); // serialize — no duplicate fetches

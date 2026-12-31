@@ -1,3 +1,4 @@
+import { loadMedia, mountInertMedia } from "./remote-media";
 import DOMPurify from "dompurify";
 import { fetchAsset } from "../lib/transport";
 import { logError, logInfo } from "../lib/applog";
@@ -16,7 +17,7 @@ export const sanitizeAbout = (html: string): string => {
     return String(
       purify.sanitize(html, {
         // pass #83: img restored (He: isolate, don't cripple) — remote srcs are swapped
-        // for shell-fetched data: URLs by wireAboutImages; a failed fetch degrades to a link
+        // for shell-fetched data: URLs by mountAbout; a failed fetch degrades to a link
         ALLOWED_TAGS: [
           "p",
           "br",
@@ -72,6 +73,7 @@ export const sanitizeAbout = (html: string): string => {
           "colspan",
           "rowspan",
         ],
+        ALLOW_DATA_ATTR: false,
       }),
     );
   } catch (e) {
@@ -81,10 +83,8 @@ export const sanitizeAbout = (html: string): string => {
     return "";
   }
 };
-// pass #83: About images are fetched by the SHELL (asset_fetch: https-only, public hosts
-// per redirect hop, image-only, 2 MiB, no credentials — see main.rs) and swapped in as
-// data: URLs, so the webview CSP stays pinned and no third party is contacted by the
-// page itself. Memory cache, FIFO-capped; max 8 remote images per pane.
+// Remote images use the capped shell bridge. Frames only receive a URL after
+// the YouTube allowlist and any per-item load decision.
 const assetCache = new Map<string, string>();
 const IMAGE_CAP = 8;
 // pass #141 (wave-8 W8-L03): the cache used to be COUNT-capped only — sixty near-2 MiB
@@ -105,54 +105,63 @@ const cacheAsset = (src: string, du: string): void => {
     assetCache.delete(oldest);
   }
 };
-export const wireAboutImages = (root: HTMLElement): void => {
-  const all = [...root.querySelectorAll("img")];
-  // pass #96 (adjudication finding): images beyond the cap used to keep their remote src
-  // and break silently under the pinned CSP (img-src has no such hosts). Honesty doctrine:
-  // degrade them to links, the same path a failed fetch takes, and say so in the log.
-  const overflow = all.slice(IMAGE_CAP);
-  for (const img of overflow) {
-    const src = img.getAttribute("src") ?? "";
-    if (!/^https?:\/\//i.test(src)) continue;
-    const a = document.createElement("a");
-    a.href = src;
-    a.textContent = src;
-    a.rel = "noreferrer noopener";
-    a.target = "_blank";
-    img.replaceWith(a);
-  }
-  if (overflow.length)
-    logInfo(`about images: ${overflow.length} beyond the ${IMAGE_CAP}-image cap rendered as links`);
-  for (const img of all.slice(0, IMAGE_CAP)) {
-    const src = img.getAttribute("src") ?? "";
-    if (!/^https:\/\//i.test(src)) continue;
-    if (assetCache.has(src)) {
-      // pass #143 (self-sweep F1): LRU, not FIFO — a cache HIT refreshes recency
-      // (delete + re-set moves the entry to the eviction tail), so a hot image
-      // survives while stale ones go first.
-      const du = assetCache.get(src)!;
-      assetCache.delete(src);
-      assetCache.set(src, du);
-      img.src = du;
+function fallback(img: HTMLImageElement, src: string) {
+  const a = document.createElement("a");
+  a.href = src;
+  a.textContent = img.alt || src;
+  a.rel = "noreferrer noopener";
+  a.target = "_blank";
+  (img.closest("a") ?? img).replaceWith(a);
+}
+
+export function mountAbout(root: HTMLElement, html: string): void {
+  mountInertMedia(root, sanitizeAbout(html));
+  for (const frame of root.querySelectorAll("iframe")) {
+    const source = frame.dataset.imageSrc ?? "";
+    frame.removeAttribute("data-image-src");
+    if (!URL.canParse(source)) {
+      frame.remove();
       continue;
     }
-    img.removeAttribute("src");
-    img.classList.add("tm-about-img-pending");
-    img.alt = img.alt || "image";
-    void fetchAsset(src).then((du) => {
-      if (!du) {
-        const a = document.createElement("a");
-        a.href = src;
-        a.textContent = src;
-        a.rel = "noreferrer noopener";
-        a.target = "_blank";
-        img.replaceWith(a);
-        return;
-      }
-      cacheAsset(src, du);
-      if (!img.isConnected) return;
-      img.src = du;
-      img.classList.remove("tm-about-img-pending");
+    loadMedia(frame, source, () => {
+      frame.src = source;
     });
   }
-};
+  const images = [...root.querySelectorAll("img")];
+  if (images.length > IMAGE_CAP) logInfo("about images: overflow rendered as links");
+  for (const [index, img] of images.entries()) {
+    const src = img.dataset.imageSrc ?? "";
+    img.removeAttribute("data-image-src");
+    if (!/^https?:\/\//i.test(src) || !URL.canParse(src)) {
+      img.replaceWith(img.alt);
+      continue;
+    }
+    if (index >= IMAGE_CAP || !/^https:\/\//i.test(src)) {
+      fallback(img, src);
+      continue;
+    }
+    loadMedia(img, src, () => loadImage(img, src));
+  }
+}
+
+function loadImage(img: HTMLImageElement, src: string): void {
+  if (assetCache.has(src)) {
+    // pass #143 (self-sweep F1): LRU, not FIFO — a cache HIT refreshes recency
+    // (delete + re-set moves the entry to the eviction tail), so a hot image
+    // survives while stale ones go first.
+    const du = assetCache.get(src)!;
+    assetCache.delete(src);
+    assetCache.set(src, du);
+    img.src = du;
+    return;
+  }
+  img.classList.add("tm-about-img-pending");
+  img.alt = img.alt || "image";
+  void fetchAsset(src).then((du) => {
+    if (!du) return fallback(img, src);
+    cacheAsset(src, du);
+    if (!img.isConnected) return;
+    img.src = du;
+    img.classList.remove("tm-about-img-pending");
+  });
+}

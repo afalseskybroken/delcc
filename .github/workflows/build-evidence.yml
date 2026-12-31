@@ -10,6 +10,11 @@ on:
         default: true
 permissions:
   contents: read
+env:
+  GIT_TERMINAL_PROMPT: '0'
+  GCM_INTERACTIVE: 'never'
+  GCM_GUI_PROMPT: 'false'
+
 jobs:
   windows-evidence:
     runs-on: windows-latest
@@ -24,18 +29,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'git source-byte configuration failed' }
           $target = Join-Path $env:RUNNER_TEMP 'delcc-evidence-target'
           "CARGO_TARGET_DIR=$target" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22.13.0
           cache: npm
       - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659
         with:
           toolchain: 1.90.0
-          components: clippy
+          components: clippy,rustfmt
       - run: npm ci
       - name: run recorded source gates and build
         shell: pwsh
@@ -53,6 +58,7 @@ jobs:
           Check 'npx' @('tsc', '--noEmit')
           Check 'npm' @('run', 'lint')
           Check 'npm' @('run', 'format:check')
+          Check 'npm' @('run', 'format:rust:check')
           Check 'node' @('--test', 'scripts/test-app-updates.mjs')
           Check 'node' @('scripts/test-settings-ui.mjs')
           Check 'node' @('scripts/lint-i18n.mjs')
@@ -70,7 +76,7 @@ jobs:
           Push-Location src-tauri
           try {
             Check 'cargo' @('test', '--locked')
-            Check 'cargo' @('clippy', '--locked', '--', '-D', 'warnings')
+            Check 'cargo' @('clippy', '--locked', '--all-targets', '--', '-D', 'warnings')
             Check 'cargo' @('build', '--locked', '--release')
           } finally { Pop-Location }
           ConvertTo-Json -InputObject $checks.ToArray() -Depth 5 | Set-Content -Encoding utf8 out/checks.json
@@ -94,23 +100,50 @@ jobs:
           } | Set-Content -Encoding utf8 out/hash.txt
           node scripts/write-build-evidence.mjs out/build-evidence.json out/checks.json out/toolchain.txt out/delcc.exe out/delcc.zip
           if ($LASTEXITCODE -ne 0) { throw 'build evidence failed' }
-      - name: sign the portable update when the maintainer key is configured
-        shell: pwsh
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.DELCC_UPDATER_SIGNING_KEY }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
-            Write-Output 'No updater key configured. Evidence artifacts remain unsigned and cannot auto-install.'
-            exit 0
-          }
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version $version out/delcc.exe
-          if ($LASTEXITCODE -ne 0) { throw 'portable update signing failed' }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: delcc-unsigned-evidence-${{ github.sha }}
           path: out/
+          if-no-files-found: error
+
+  # The environment also restricts deploys to the main branch. Never expose the
+  # key on the runner that executed the build, dependency scripts and tests.
+  sign-update:
+    if: github.ref == 'refs/heads/main'
+    needs: windows-evidence
+    runs-on: ubuntu-latest
+    environment: updater-signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22.13.0
+          package-manager-cache: false
+      - name: prepare locked signer without installing application dependencies
+        run: node scripts/updater-signer.mjs prepare
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: delcc-unsigned-evidence-${{ github.sha }}
+          path: out/
+      - name: check exact build inputs
+        working-directory: out
+        run: |
+          sed 's/\r$//' hash.txt | sha256sum --check --strict
+          test "$(jq -r .source.commit build-evidence.json)" = "$GITHUB_SHA"
+          expected=$(jq -er '.artifacts[] | select(.path == "out/delcc.exe").sha256' build-evidence.json)
+          echo "$expected  delcc.exe" | sha256sum --check --strict
+          test ! -e delcc.exe.sig
+      - name: sign portable update
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.DELCC_UPDATER_SIGNING_KEY }}
+        run: node scripts/updater-signer.mjs sign
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: delcc-update-signature-${{ github.sha }}
+          path: out/delcc.exe.sig
           if-no-files-found: error
 
   # This job alone can request OIDC and publish GitHub attestation metadata.
@@ -124,7 +157,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: delcc-unsigned-evidence-${{ github.sha }}
           path: out/

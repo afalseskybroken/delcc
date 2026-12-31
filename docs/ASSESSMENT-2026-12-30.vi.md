@@ -1,5 +1,7 @@
 # Phân xử đánh giá kho mã — 30/12/2026
 
+Bản ghi lịch sử 30/12. Phân xử tiếp theo: [31 December / 31-12](ASSESSMENT-2026-12-31.vi.md).
+
 English và bảng chi tiết từng nhận định:
 [ASSESSMENT-2026-12-30.md](ASSESSMENT-2026-12-30.md).
 
@@ -27,9 +29,9 @@ tải executable Windows x64 có chữ ký hợp lệ ràng buộc cả nội du
 bản, từ GitHub Releases của kho này. Cài khi thoát bình thường, giữ bản quay
 lui, không ép khởi động lại phiên đang dùng. Tắt tùy chọn ngăn cài đặt.
 Xem [AUTOMATIC-UPDATES.vi.md](AUTOMATIC-UPDATES.vi.md). Khóa riêng không đưa
-vào source. Cấu hình secret ký trên GitHub cần chấp thuận rõ riêng; khi chưa
-cấu hình, workflow vẫn tạo artifact bằng chứng không có chữ ký, không dùng
-được để cài tự động. Provenance mặc định bật, khác với Authenticode.
+vào source. Người duy trì đã cho phép cấu hình secret ký trong môi trường
+GitHub Actions `updater-signing` dành riêng cho nhánh `main`. Bản build không
+có chữ ký không dùng được để cài tự động. Provenance mặc định bật, khác với Authenticode.
 
 Các việc còn lại được giữ rõ phạm vi: tách tiếp route và compiler, schema
 runtime cho API, giảm any theo dữ liệu thật, đo coverage và E2E GUI đóng
@@ -80,3 +82,6 @@ Receipt hosted của implementation `776c2a3bbe63c24415123f7a2215af49f6be9321`:
 qua đủ chín job, gồm Rust 1.90 Windows/Linux, feature Windows độc lập, mọi suite
 browser và các kiểm tra I/O production chọn rõ. Thay đổi tài liệu/automation về
 sau có receipt đúng head riêng; không gán kết quả này cho source chưa được chạy.
+
+Commit `c570d2f` chỉnh tự động hóa dependency đã qua [cả chín job CI](https://github.com/afalseskybroken/delcc/actions/runs/52763410219)
+và bốn lượt Dependabot. Kết quả này có trước thay đổi về chạy test và workflow ký.

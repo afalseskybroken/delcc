@@ -30,8 +30,11 @@ export function mountUpdateSettings(root: HTMLElement): () => void {
     check.disabled = true;
     try {
       await configureAppUpdate(toggle.checked);
-    } catch {
-      if (!disposed) message.textContent = t("updates.saveFailed");
+    } catch (error) {
+      if (!disposed) {
+        if (String(error) === "update-change-declined") paint(current);
+        else message.textContent = t("updates.saveFailed");
+      }
     } finally {
       saving = false;
       if (!disposed) {

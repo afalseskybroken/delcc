@@ -1,3 +1,4 @@
+import { loadMedia, mountInertMedia } from "./remote-media";
 import DOMPurify from "dompurify";
 import katex from "katex";
 import "katex/dist/katex.min.css";
@@ -156,9 +157,7 @@ export function renderStatement(host: HTMLElement, rawSource: string, options: S
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
   });
-  // Keep remote sources out of the live DOM. Chromium evaluates an image URL as
-  // soon as innerHTML is assigned, before the async shell fetch can replace it.
-  host.innerHTML = sanitizedHtml.replace(/(<img\b[^>]*?)\s+src\s*=/gi, "$1 data-image-src=");
+  mountInertMedia(host, sanitizedHtml);
   for (const element of host.querySelectorAll<HTMLElement>("[class]")) {
     const classes = Array.from(element.classList).filter(name => SAMPLE_CLASSES.has(name));
     if (classes.length) element.className = classes.join(" ");
@@ -198,49 +197,52 @@ export function renderStatement(host: HTMLElement, rawSource: string, options: S
       imageFallback(image, alt);
       continue;
     }
-    if (source.startsWith("data:image/")) {
+    if (/^data:image\//i.test(source)) {
       const onError = () => imageFallback(image, alt);
       image.addEventListener("error", onError, { once: true });
       cleanups.push(() => image.removeEventListener("error", onError));
       image.src = source;
       continue;
     }
-    const pending = pendingImage();
-    image.replaceWith(pending);
-    if (!(window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
-      pending.className = "tm-image-fallback";
-      pending.removeAttribute("aria-hidden");
-      pending.setAttribute("role", "status");
-      pending.textContent = alt || t("problem.imageUnavailable");
-      continue;
-    }
-    void fetchAsset(source).then(dataUrl => {
-      if (disposed || !pending.isConnected) return;
-      if (!dataUrl) {
+    loadMedia(image, source, () => {
+      if (disposed) return;
+      const pending = pendingImage();
+      image.replaceWith(pending);
+      if (!(window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
         pending.className = "tm-image-fallback";
         pending.removeAttribute("aria-hidden");
         pending.setAttribute("role", "status");
         pending.textContent = alt || t("problem.imageUnavailable");
         return;
       }
-      const loaded = document.createElement("img");
-      loaded.alt = alt;
-      for (const attr of ["title", "width", "height"]) {
-        const value = image.getAttribute(attr);
-        if (value) loaded.setAttribute(attr, value);
-      }
-      const onError = () => imageFallback(loaded, alt);
-      loaded.addEventListener("error", onError, { once: true });
-      cleanups.push(() => loaded.removeEventListener("error", onError));
-      loaded.src = dataUrl;
-      pending.replaceWith(loaded);
-    }).catch(() => {
-      if (!disposed && pending.isConnected) {
-        pending.className = "tm-image-fallback";
-        pending.removeAttribute("aria-hidden");
-        pending.setAttribute("role", "status");
-        pending.textContent = alt || t("problem.imageUnavailable");
-      }
+      void fetchAsset(source).then(dataUrl => {
+        if (disposed || !pending.isConnected) return;
+        if (!dataUrl) {
+          pending.className = "tm-image-fallback";
+          pending.removeAttribute("aria-hidden");
+          pending.setAttribute("role", "status");
+          pending.textContent = alt || t("problem.imageUnavailable");
+          return;
+        }
+        const loaded = document.createElement("img");
+        loaded.alt = alt;
+        for (const attr of ["title", "width", "height"]) {
+          const value = image.getAttribute(attr);
+          if (value) loaded.setAttribute(attr, value);
+        }
+        const onError = () => imageFallback(loaded, alt);
+        loaded.addEventListener("error", onError, { once: true });
+        cleanups.push(() => loaded.removeEventListener("error", onError));
+        loaded.src = dataUrl;
+        pending.replaceWith(loaded);
+      }).catch(() => {
+        if (!disposed && pending.isConnected) {
+          pending.className = "tm-image-fallback";
+          pending.removeAttribute("aria-hidden");
+          pending.setAttribute("role", "status");
+          pending.textContent = alt || t("problem.imageUnavailable");
+        }
+      });
     });
   }
 

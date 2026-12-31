@@ -1,6 +1,16 @@
 import { shellInvoke } from "./transport";
 
-export type UpdatePhase = "off" | "idle" | "checking" | "ready" | "current" | "error";
+const phases = [
+  "off",
+  "idle",
+  "checking",
+  "ready",
+  "current",
+  "error",
+  "installFailed",
+  "readOnly",
+] as const;
+export type UpdatePhase = (typeof phases)[number];
 export interface AppUpdateStatus {
   enabled: boolean;
   supported: boolean;
@@ -20,15 +30,16 @@ function publish(value: unknown): AppUpdateStatus {
   if (
     typeof next.enabled !== "boolean" ||
     typeof next.supported !== "boolean" ||
-    !["off", "idle", "checking", "ready", "current", "error"].includes(String(next.phase)) ||
+    !next.phase ||
+    !phases.includes(next.phase) ||
     (next.version !== null && typeof next.version !== "string")
   )
     throw new Error("Invalid update status");
   status = {
     enabled: next.enabled,
     supported: next.supported,
-    phase: next.phase!,
-    version: next.version!,
+    phase: next.phase,
+    version: next.version,
   };
   generation++;
   listeners.forEach((listener) => listener({ ...status }));
@@ -64,6 +75,7 @@ export async function configureAppUpdate(enabled: boolean): Promise<void> {
 
 export function checkAppUpdate(): Promise<void> {
   if (checking) return checking;
+  if (status.phase === "ready") return Promise.resolve();
   const started = configuration;
   checking = (async () => {
     const invoke = await shellInvoke();
@@ -86,14 +98,17 @@ export function checkAppUpdate(): Promise<void> {
 
 export function startAppUpdates(): () => void {
   let stopped = false;
+  // Leave an incomplete install visible until the user explicitly retries.
+  const automaticCheck = () => {
+    if (!stopped && status.enabled && !["installFailed", "readOnly"].includes(status.phase))
+      void checkAppUpdate();
+  };
   void readAppUpdate()
-    .then(() => {
-      if (!stopped && status.enabled) void checkAppUpdate();
-    })
+    .then(automaticCheck)
     .catch(() => {});
   const timer = window.setInterval(
     () => {
-      if (!document.hidden && status.enabled) void checkAppUpdate();
+      if (!document.hidden) automaticCheck();
     },
     6 * 60 * 60 * 1000,
   );

@@ -4,6 +4,10 @@ Bản EN và toàn bộ các wave lịch sử: [AUDITS.md](AUDITS.md). Một k�
 cũ chỉ có phạm vi phương pháp, fixture và ngày quan sát của nó; không chứng minh
 source hiện tại hay binary cũ không có lỗi. Các correction được giữ công khai.
 
+## Phân xử đánh giá — 30–31/12/2026
+
+[Bản đầu](ASSESSMENT-2026-12-30.vi.md) và [lần hai](ASSESSMENT-2026-12-31.vi.md) ghi consent chạy source, cập nhật opt-in, job ký riêng, báo lỗi cài đặt và media. Kết quả source không chứng minh binary đã phát hành.
+
 ## Tự audit và sửa lỗi — 2026-12-13
 
 [Phát hiện source, hướng sửa và kiểm chứng có phạm vi](SELF-AUDIT-2026-12-13.vi.md)

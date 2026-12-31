@@ -73,8 +73,9 @@ Hết. Cụ thể là KHÔNG có:
   mà không có hàng nào ở đây — đúng kiểu mâu thuẫn mà quy tắc mở đầu của file này
   sinh ra để bắt)
 - không crash reporting hay upload lỗi
-- không tự động tải update (manifest release chỉ được *đọc*; binary là bạn —
-  con người — tự tải từ trang release)
+- không tự tải cập nhật trước khi bật tùy chọn trong Cài đặt. Thông báo phiên bản
+  chỉ đọc metadata; cập nhật opt-in tải binary có chữ ký và cài khi thoát bình thường.
+  Xem AUTOMATIC-UPDATES.vi.md.
 - không CDN/font/script bên thứ ba — mọi asset đi kèm bundle. Markdown trong ô
   Giới thiệu có thể chứa ảnh **remote** (pass #83 khôi phục theo pass #78 — He: cô
   lập, đỡ cụt tính năng): ảnh tải qua lệnh `asset_fetch` của shell, KHÔNG qua webview
@@ -95,7 +96,8 @@ Hết. Cụ thể là KHÔNG có:
   Windows cần xác nhận native trước khi biên dịch source. Production trên nền tảng
   khác từ chối debug khi không lấy được xác nhận này; test tự động dùng chế độ đồng ý
   không tương tác tường minh. Xác nhận đường dẫn toolchain/debugger là cổng riêng và
-  vẫn tự đồng ý trên bản development không phải Windows. CSP, sanitizer và boot gate
+  nay từ chối khi thiếu đối thoại native. Run/Compile cần xác nhận cho từng phiên
+  ứng dụng; chỉ cho phép Compile không cho phép Run. CSP, sanitizer và boot gate
   tiếp tục bảo vệ page; Run hạn chế quyền không phải ranh giới chống page bị chiếm.
 
 JSON API dùng src/lib/transport.ts (proxy Rust trước, fetch browser khi không
@@ -429,3 +431,14 @@ truyền các biến môi trường phục vụ runtime và đường dẫn đã
 gỡ lỗi giữ môi trường thường. Đây không phải AppContainer. Bản ghi mật khẩu
 và khóa mới dùng 600.000 vòng PBKDF2-SHA256; bản ghi cũ hợp lệ dùng số vòng
 đã lưu để duy trì tương thích.
+
+## Media và xác nhận — 31/12/2026
+
+Cài đặt có tùy chọn hỏi trước khi tải media: ảnh đề bài và nội dung hồ sơ hiện
+nút ghi host, Gravatar dùng chữ cái đầu. Xử lý nguồn ảnh/video trong template
+chưa gắn DOM ngăn request thoáng qua. Mặc định vẫn tải tự động. Lựa chọn áp dụng
+cho trang mở mới; host được người dùng yêu cầu tải vẫn thấy IP.
+
+Mỗi lần đổi tùy chọn cập nhật tự động cần xác nhận native mặc định Không.
+Tệp đích không ghi được bị phát hiện trước khi tải. Lỗi cài qua lúc thoát
+được giữ và hiện trong Cài đặt lần mở tiếp, chờ người dùng chọn thử lại.

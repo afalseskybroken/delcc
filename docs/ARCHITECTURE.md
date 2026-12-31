@@ -115,3 +115,8 @@ gate does not prove the others. See [RELEASE-VERIFICATION.md](RELEASE-VERIFICATI
 for unsigned binary and source/build evidence limits.
 
 See [automatic updates](AUTOMATIC-UPDATES.md) for the opt-in setting, signed portable assets and exit-time installation.
+
+Execution consent lives in src-tauri/src/execution_consent.rs; updater tests in
+src-tauri/src/update_tests.rs. Source execution and toolchain changes fail closed
+without a native approval host. Optional deferred media lives in
+src/tmath/remote-media.ts and is applied before remote sources enter the DOM.

@@ -37,7 +37,7 @@ delcc khởi động một trong ba layout (`src/main.ts`):
 - **tmath** (`src/tmath/`) — nhánh đồng bộ chính thức: phản chiếu cấu trúc của
   client chính thức để chuyển qua lại giữa hai bên không tốn công sức. Đây là
   nhánh người dùng đang chạy.
-- **baseplate** (`src/main.ts`) — UI tab gốc ổn định; phương án dự phòng.
+- **baseplate** (`src/main.ts`) — UI tab gốc ổn định; chọn tường minh khi build.
 - **wip** (`src/main.ts`) — bản thử nghiệm UI gốc sớm; giữ để tham chiếu.
   Một nhánh UI gốc hoàn toàn được dự tính — xem SUCCESSION.md.
 

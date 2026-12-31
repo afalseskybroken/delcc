@@ -1,17 +1,6 @@
-// delcc-app/src-tauri/src/cph.rs
-// Local Competitive Programming Helper: detect what's on PATH, compile the editor's
-// current source, run it against test cases the user typed in, time-limit it, diff
-// it client-side. There is no way to pull real judge test data through the contract
-// (confirmed — see SHIP_TO_CLAUDE.md), so this never touches the network. Since pass
-// #159 the RUN of untrusted contest code is sandboxed (a restricted-token launcher,
-// LOW integrity, fail-closed — see `capture` and restrict.rs); the compile step runs
-// trusted toolchains unwrapped. Defense-in-depth, not a security boundary: still your
-// code on your machine, same trust level as running the file yourself in a terminal.
-//
-// pass #11 (Claude): serde output is snake_case again (the TS side has always read
-// snake_case — see transport.ts), commands are async so the UI thread is never the
-// one waiting on a compiler, and `cph_compile` / `cph_stop` exist. One job at a time:
-// the single `active` slot in `CphState` is what Stop addresses.
+//! Local compiler, runner and debugger orchestration. Source execution requires
+//! native consent. Windows restricts the run phase, not compilation or debugging.
+//! The active job slot serializes requests and lets Stop cancel work or a prompt.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
@@ -304,6 +293,10 @@ struct ActiveJob {
     pid: AtomicU32, // 0 = nothing running right now
 }
 
+#[path = "execution_consent.rs"]
+mod execution_consent;
+use execution_consent::{ExecutionConsent, Operation};
+
 struct Build {
     key: u64,      // hash(lang, binary, source) — a Run on unchanged source skips the compiler
     tmp: PathBuf,  // build dir, removed when replaced or on app exit
@@ -313,6 +306,7 @@ struct Build {
 
 #[derive(Default)]
 pub(crate) struct Inner {
+    execution: ExecutionConsent,
     active: Mutex<Option<Arc<ActiveJob>>>,
     cache: Mutex<Option<Build>>,
     allowed: Mutex<AllowedBinaries>, // pass #78: the exec allowlist, see validate_binary
@@ -1217,7 +1211,7 @@ pub async fn cph_detect(state: tauri::State<'_, CphState>, force: Option<bool>) 
     // thing it asks about). An acceptance persists and probes here; a refusal
     // persists too (pass #123), so the path is never re-asked and never re-run —
     // Settings' explicit override is the way to change one's mind.
-    for cand in planted {
+    for cand in planted.into_iter().filter(|_| cfg!(windows)) {
         let path_str = cand.path.to_string_lossy().to_string();
         let (confirmed, refused) = {
             let allowed = lock(&state.0.allowed);
@@ -1394,7 +1388,7 @@ fn confirm_debugger(bin: &str, cancel: &AtomicBool) -> DebuggerConsent {
 // pass #129: the MessageBoxW body both consent dialogs share (the button set, flags, and
 // rc mapping stay exactly the ones pinned by #101/#102).
 #[cfg(all(windows, not(test)))]
-fn confirm_dialog(title: &str, message: &str) -> bool {
+pub(crate) fn confirm_dialog(title: &str, message: &str) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW;
     let text: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
     let title: Vec<u16> = format!("{title}\u{0}").encode_utf16().collect();
@@ -1407,20 +1401,15 @@ fn confirm_dialog(title: &str, message: &str) -> bool {
         ))
     }
 }
-// pass #144 (wave-8 W8-L18): DISCLOSED CONSENT BOUNDARY on non-Windows builds — there
-// is no native dialog to host, so both consent gates answer true and the confirm-once
-// records never engage. The shipped and documented target is Windows (DPAPI, Job
-// Objects, the native MessageBoxW); a non-Windows build is a development lane whose
-// consent boundaries are exactly the ones the page could have anyway. SECURITY.md
-// states this plainly.
+// A missing native dialog never counts as authorization.
 #[cfg(any(not(windows), test))]
 fn confirm_override(_lang_key: &str, _bin: &str) -> bool {
-    true // test builds and non-Windows builds have no dialog to show
+    false
 }
 #[cfg(any(not(windows), test))]
 fn confirm_debugger(_bin: &str, cancel: &AtomicBool) -> DebuggerConsent {
     if cancel.load(Ordering::SeqCst) { DebuggerConsent::Cancelled }
-    else { DebuggerConsent::Approved } // no dialog host exists on these builds
+    else { DebuggerConsent::Unavailable }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1598,6 +1587,9 @@ pub async fn cph_set_override(state: tauri::State<'_, CphState>, lang_key: Strin
     validate_binary_shape(&bin)?;
     if (bin.contains('\\') || bin.contains('/')) && !Path::new(&bin).is_file() {
         return Err(format!("CPH: no file at '{bin}'"));
+    }
+    if !cfg!(windows) {
+        return Err("CPH: toolchain overrides require native approval on Windows".into());
     }
     // already registered verbatim → silent no-op (the mirror fires on every boot/run)
     {
@@ -2379,6 +2371,7 @@ fn compile_blocking(inner: Arc<Inner>, req: CphCompileRequest) -> Result<CphComp
     }
     validate_binary(&inner, &req.lang_key, &req.binary)?; // pass #78: before any slot or process is touched
     let guard = JobGuard::begin(&inner)?;
+    inner.execution.require(Operation::Compile, &guard.job.cancel)?;
     let t0 = Instant::now();
     let std = sanitize_std(&req.std);
     let tmp = new_tmp_dir(guard.job.id)?;
@@ -2442,6 +2435,7 @@ fn run_blocking(inner: Arc<Inner>, req: CphRunRequest) -> Result<CphRunResponse,
     }
     validate_binary(&inner, &req.lang_key, &req.binary)?; // pass #78: before any slot or process is touched
     let guard = JobGuard::begin(&inner)?;
+    inner.execution.require(Operation::Run, &guard.job.cancel)?;
     let job: &ActiveJob = &guard.job;
     let limit_ms = req.time_limit_ms.clamp(100, 10_000);
     let std = sanitize_std(&req.std);

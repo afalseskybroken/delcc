@@ -78,8 +78,9 @@ That is all. Concretely absent:
   existed in code without a row here, which was exactly the disagreement this file's
   opening rule exists to catch)
 - no crash reporting or error upload
-- no update auto-download (the release manifest is *read*; binaries are fetched
-  by you, the human, from the release page)
+- no automatic update downloads until the optional Settings control is enabled;
+  the existing release notice check only reads metadata. Signed portable updates
+  download after opt-in and install on normal exit; see AUTOMATIC-UPDATES.md.
 - no third-party CDNs, fonts, or scripts — all assets ship in the bundle. About-pane
   markdown may contain remote **images** (profiles decorate their About with them; the
   official client renders them too). Since pass #83 they load through an ISOLATED shell
@@ -105,13 +106,12 @@ That is all. Concretely absent:
 - CPH orchestration (`src-tauri/src/cph.rs`) makes no judge/coordinator network
   calls. It compiles and runs your code locally; compiled/debugged/job code may
   use the host network, and the restricted Run token is not a firewall. pass #144 (W8-L18) states a
-  platform boundary plainly: the native confirm-once dialogs for toolchain and
-  debugger executable paths are Windows mechanisms. On non-Windows development
-  builds those path checks still approve without a dialog. Source-execution
-  approval is a separate boundary: every Windows debugger session requires native
-  approval before compilation, and production non-Windows debugging refuses when
-  that approval cannot be obtained. Automated tests explicitly use noninteractive
-  approval; they do not establish a production consent dialog. Windows remains the
+  platform boundary plainly: native source-execution and toolchain confirmations
+  are Windows mechanisms. Other production platforms refuse when approval is
+  unavailable. Each debugger session requires approval; Run/Compile approvals
+  last only for this app process, and compilation alone never authorizes Run.
+  Automated execution fixtures authorize their own state explicitly and do not
+  establish a production dialog. Windows remains the
   shipped target, with DPAPI, Job Objects and native dialogs.
 - **Pass #159/#160 — the run-path sandbox (amended pass #163, wave-12 W12-01/02/08)**:
   the RUN of untrusted contest code executes under a RESTRICTED token via delcc's
@@ -501,8 +501,10 @@ the connection. Networks requiring a system proxy may not load remote profile
 images. Public-site avatar reads accept only normalized `/user/` paths. Profile
 links show their destination and require a native confirmation before opening
 arbitrary HTTPS hosts in the system browser; OAuth and installer links retain
-their narrower host allowlist. Existing profile media still loads automatically;
-click-to-load remains an optional future feature and third parties can observe IPs.
+their narrower host allowlist. Media loads automatically by default. Settings offers Ask before loading remote
+media: statements and profile media show host-specific load buttons, Gravatar uses
+initials, and profile sources are removed in an inert template before mounting.
+The setting applies to newly rendered views. Requested third parties can observe IPs.
 
 Each debugging session requires native source-execution approval before compile
 or execution. The compiler and debugger still have full user permissions.

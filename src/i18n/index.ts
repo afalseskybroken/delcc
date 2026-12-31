@@ -21,6 +21,11 @@ export interface Dict {
   "updates.checking": string;
   "updates.ready": string;
   "updates.current": string;
+  "updates.installFailed": string;
+  "updates.readOnly": string;
+  "settings.mediaManual": string;
+  "settings.mediaHint": string;
+  "media.load": string;
   "updates.error": string;
   "updates.unsupported": string;
   "updates.saveFailed": string;
