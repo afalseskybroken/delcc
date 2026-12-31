@@ -26,6 +26,10 @@ objects.githubusercontent.com and release-assets.githubusercontent.com. They
 contain no judge token, cookie or account identifier. The existing release
 notice check is separate and remains available when automatic updates are off.
 
+The first public release with this updater is [v0.3.63a-alpha](RELEASE-2027-01-01.md).
+Earlier public releases and older internal builds with the same machine version
+need a manual download to obtain those exact bytes.
+
 ## Maintaining signed releases
 
 The public verification key is `src-tauri/updater.pub`. The private key is held

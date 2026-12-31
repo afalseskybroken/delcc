@@ -2,16 +2,21 @@
 
 Bản EN: [RELEASE-VERIFICATION.md](RELEASE-VERIFICATION.md).
 
+Receipt công khai hiện tại: [v0.3.63a-alpha, ngày 1/1 theo giờ địa phương](RELEASE-2027-01-01.vi.md).
+Receipt ghi build mới có bản sửa, chữ ký cập nhật, provenance GitHub có ràng buộc
+và kết quả tải lại cả bảy asset công khai. Candidate nội bộ cũ bên dưới vẫn là
+artifact lịch sử riêng.
+
 ## Trước khi chạy
 
 Dùng `delcc.exe`, ZIP asset có tên theo version và `hash.txt` của cùng một
-release. Dùng đúng tên asset trên trang release; với `v0.3.62a-alpha`, ZIP asset là
-`delcc-v0.3.62a-alpha.zip`. `hash.txt` chỉ chứa SHA-256 của executable, không
+release. Dùng đúng tên asset trên trang release; với `v0.3.63a-alpha`, ZIP asset là
+`delcc-v0.3.63a-alpha.zip`. `hash.txt` chỉ chứa SHA-256 của executable, không
 có digest của ZIP. Trong PowerShell:
 
 ~~~powershell
 Get-FileHash -LiteralPath .\delcc.exe -Algorithm SHA256
-Get-FileHash -LiteralPath .\delcc-v0.3.62a-alpha.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\delcc-v0.3.63a-alpha.zip -Algorithm SHA256
 Get-Content -LiteralPath .\hash.txt
 Get-AuthenticodeSignature -LiteralPath .\delcc.exe | Select-Object Status, StatusMessage, SignerCertificate
 ~~~
@@ -66,8 +71,8 @@ file tracked, không phủ file untracked. Dependency npm/Rust gắn với lockf
 Sau lần dispatch thành công có bật attest_provenance, dùng
 GitHub CLI kiểm tra đúng file tải từ workflow artifact (lặp lại cho từng
 artifact). Archive trong artifact của workflow có tên `delcc.zip`; tên này khác
-ZIP asset có version trên trang Release. Release hiện tại không có attestation
-provenance tùy chọn.
+ZIP asset có version trên trang Release. Bản công khai hiện tại đã được xác minh
+provenance GitHub; receipt của đúng nguồn được liên kết phía trên.
 
 ~~~sh
 gh attestation verify ./delcc.exe --repo afalseskybroken/delcc

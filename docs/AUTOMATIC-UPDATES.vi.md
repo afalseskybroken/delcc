@@ -21,6 +21,10 @@ release-assets.githubusercontent.com nhận lưu lượng cập nhật, không n
 token, cookie hay định danh tài khoản của sàn. Kiểm tra thông báo phiên bản
 hiện có là chức năng riêng và vẫn hoạt động khi tắt cập nhật tự động.
 
+Bản công khai đầu có bộ cập nhật này là [v0.3.63a-alpha](RELEASE-2027-01-01.vi.md).
+Bản công khai cũ và build nội bộ cũ cùng phiên bản máy cần tải thủ công để nhận
+đúng byte đã phát hành.
+
 ## Duy trì bản phát hành có chữ ký
 
 Khóa công khai ở `src-tauri/updater.pub`; khóa riêng do người duy trì giữ

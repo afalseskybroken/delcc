@@ -2,17 +2,22 @@
 
 *Tiếng Việt: [RELEASE-VERIFICATION.vi.md](RELEASE-VERIFICATION.vi.md).*
 
+Current public receipt: [v0.3.63a-alpha, January 1 local time](RELEASE-2027-01-01.md).
+It records the fresh repaired-source build, update signature, constrained GitHub
+provenance and successful verification of all seven public downloads. The older
+internal candidate below remains a separate historical artifact.
+
 ## Before execution
 
 Use `delcc.exe`, the versioned ZIP asset and `hash.txt` from the exact same
 release. Use the exact asset name shown on the release page; for
-`v0.3.62a-alpha`, the ZIP asset is
-`delcc-v0.3.62a-alpha.zip`. `hash.txt` contains only the executable SHA-256; it
+`v0.3.63a-alpha`, the ZIP asset is
+`delcc-v0.3.63a-alpha.zip`. `hash.txt` contains only the executable SHA-256; it
 does not contain the ZIP digest. In PowerShell:
 
 ~~~powershell
 Get-FileHash -LiteralPath .\delcc.exe -Algorithm SHA256
-Get-FileHash -LiteralPath .\delcc-v0.3.62a-alpha.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\delcc-v0.3.63a-alpha.zip -Algorithm SHA256
 Get-Content -LiteralPath .\hash.txt
 Get-AuthenticodeSignature -LiteralPath .\delcc.exe | Select-Object Status, StatusMessage, SignerCertificate
 ~~~
@@ -71,8 +76,8 @@ crates remain tied to their lockfiles, not proved benign by this manifest.
 After a successful dispatch with attest_provenance enabled, verify the
 exact files downloaded from that workflow artifact using GitHub CLI (repeat for
 each artifact). The workflow artifact names its archive `delcc.zip`; this differs
-from the versioned ZIP asset published on a Release. The current release has no
-optional provenance attestation.
+from the versioned ZIP asset published on a Release. The current public release
+has verified GitHub provenance; its exact-source receipt is linked above.
 
 ~~~sh
 gh attestation verify ./delcc.exe --repo afalseskybroken/delcc
@@ -86,8 +91,8 @@ is not the claimed build. GitHub provenance binds artifact digests to a GitHub
 workflow identity. It does not provide a Windows Authenticode publisher signature,
 SmartScreen reputation or independent reproducibility. Disabling provenance
 produces no attestation, so verification of those outputs should fail. The new
-default does not retroactively attest older builds; the first successful enabled
-run and its verification still need an actual receipt.
+default does not retroactively attest older builds; each build and its actual
+verification need their own receipt, including the current public receipt above.
 
 ## What remains unproved
 
