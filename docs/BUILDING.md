@@ -228,6 +228,8 @@ See [automatic updates](AUTOMATIC-UPDATES.md) for the opt-in setting, signed por
 Formatted source uses LF through `.gitattributes`, including fresh Windows
 checkouts with `core.autocrlf=true`. Keep the vendor and signed-fixture byte
 exceptions; changing global Git settings is unnecessary.
+An existing checkout may retain old CRLF bytes until those files are rewritten;
+`npm run format` applies the checked style to its listed files.
 
 Run npm run format:rust:check with rustfmt installed. This covers the updater,
 its test module and execution-consent module; it is not a whole-tree formatting

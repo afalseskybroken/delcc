@@ -46,8 +46,9 @@ future public release instead of relabelling its evidence.
 
 W3-EOL records the missing fresh-checkout contract rather than reformatting
 unrelated application logic. The test enables `core.autocrlf=true`, stages LF
-fixture source and signed-file paths, force-checks out the temporary index,
-and compares actual bytes. Source extensions are normalized to LF, the
+fixture source and signed-file paths, checks out the temporary index into
+a fresh directory, and compares actual bytes. Removing the source rules
+must reproduce CRLF while preserving signed bytes. Source uses LF, the
 existing vendored directory retains its upstream-byte exception, and signed
 fixtures keep `-text`. No global Git setting or private signing material is
 changed. This closes the observed Windows formatting failure while keeping
@@ -112,6 +113,11 @@ rerun passed real startup, step, exit 7 and Stop. Eight explicit PDB integration
 all four isolated idle/active GDB/PDB shutdown cases, Python/C++ File I/O,
 restricted environment and 16 producer regressions passed. Interactive native
 dialog tests were not run in this unattended wave.
+
+The initial checkout regression reused unchanged working files. Final review
+strengthened it to use fresh output directories and a rule-removal negative
+control. Existing clones may retain old CRLF bytes until the formatter rewrites
+covered files; a clean Git status alone does not prove formatting.
 
 Fresh npm production and full reports contain no advisories. RustSec reports
 zero vulnerabilities, with five maintenance notices and the existing

@@ -45,7 +45,8 @@ bằng chứng cũ để coi như đã chứa bản sửa.
 
 W3-EOL bổ sung hợp đồng byte còn thiếu của checkout mới, không đổi logic
 ứng dụng ngoài phạm vi. Test bật `core.autocrlf=true`, stage nguồn LF và
-đường dẫn fixture đã ký, checkout lại index tạm rồi so byte thật. Các
+đường dẫn fixture đã ký, checkout index tạm vào thư mục mới rồi so byte thật.
+Bỏ quy tắc nguồn phải tái hiện CRLF trong khi byte đã ký vẫn giữ nguyên. Các
 đuôi nguồn cố định LF; thư mục vendor giữ ngoại lệ byte upstream và
 fixture đã ký giữ `-text`. Không đổi cấu hình Git toàn cục hay khóa ký
 riêng. Lỗi format Windows được khóa regression đồng thời giữ ý nghĩa
@@ -108,6 +109,11 @@ thoát mã 7 và Stop. Tám integration PDB tường minh, bốn ca shutdown GDB
 idle/active riêng process, File I/O Python/C++, môi trường hạn chế và 16
 regression producer đều đạt. Đợt không tương tác này không chạy test hộp
 thoại native tương tác.
+
+Regression checkout ban đầu dùng lại file chưa đổi. Lượt kiểm cuối tăng
+cường bằng thư mục đầu ra mới và đối chứng âm bỏ quy tắc LF. Clone đang
+có có thể giữ CRLF cũ đến khi formatter ghi lại file thuộc phạm vi; chỉ
+Git status sạch không chứng minh format đạt.
 
 Báo cáo npm production và đầy đủ mới không có advisory. RustSec không có
 lỗ hổng, vẫn hiện năm thông báo bảo trì và thông báo unsoundness

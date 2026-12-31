@@ -219,6 +219,8 @@ Xem [cập nhật tự động](AUTOMATIC-UPDATES.vi.md) về tùy chọn mặc 
 Nguồn được format dùng LF qua `.gitattributes`, kể cả checkout Windows mới
 với `core.autocrlf=true`. Giữ ngoại lệ byte vendor và fixture đã ký; không
 cần đổi cấu hình Git toàn cục.
+Checkout đang có có thể giữ CRLF cũ đến khi file được ghi lại;
+`npm run format` áp dụng style đã kiểm cho các file trong danh sách của nó.
 
 Chạy npm run format:rust:check sau khi cài rustfmt. Gate gồm updater, test
 của nó và module consent, không tuyên bố format cả cây. CI Windows/Linux cài

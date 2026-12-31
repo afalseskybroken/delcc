@@ -368,8 +368,17 @@ test("formatted source and signed fixtures preserve bytes with Windows Git line 
   };
   git(["init", "-q"]);
   git(["add", "."]);
-  git(["checkout-index", "--force", "--all"]);
-  for (const name of files) assert.deepEqual(fs.readFileSync(path.join(dir, name)), source, name);
+  // A new output directory forces a real checkout; --force alone may reuse
+  // an unchanged working file and never exercise checkout conversion.
+  git(["checkout-index", "--prefix=checkout/", "--all"]);
+  for (const name of files) assert.deepEqual(fs.readFileSync(path.join(dir, "checkout", name)), source, name);
+  const rules = ["*.ts text eol=lf", "*.tsx text eol=lf", "*.mjs text eol=lf", "*.rs text eol=lf"];
+  const newline = String.fromCharCode(10);
+  fs.writeFileSync(path.join(dir, ".gitattributes"), attributes.split(newline).filter(line => !rules.includes(line.trim())).join(newline));
+  git(["add", ".gitattributes"]);
+  git(["checkout-index", "--prefix=without-source-rules/", "--all"]);
+  for (const name of files.slice(0, 4)) assert.notDeepEqual(fs.readFileSync(path.join(dir, "without-source-rules", name)), source, name + " must detect missing LF rules");
+  for (const name of files.slice(4)) assert.deepEqual(fs.readFileSync(path.join(dir, "without-source-rules", name)), source, name + " keeps signed-byte exceptions");
 }));
 
 
