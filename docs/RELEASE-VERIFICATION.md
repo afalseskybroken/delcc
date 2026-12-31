@@ -53,9 +53,8 @@ job publishes GitHub attestation metadata, uses no code-signing secret and still
 does not publish a release. A release never automatically dispatches this flow.
 The default unsigned Windows workflow completed successfully on the hosted runner
 for source commit 30f660838380e0dcaefa331d589cca032359bdb6 in run 48478288502.
-That run validated the default artifact path only. The optional provenance path
-was not enabled; its first real enabled run and attestation verification remain
-unverified.
+That historical run validated the default artifact path only. Provenance was
+not enabled then. The current verified path is recorded below.
 
 `scripts/write-build-evidence.mjs` requires the checkout root and a nonempty
 tracked file list. It refuses dirty tracked files or index, a mismatched
@@ -69,7 +68,7 @@ crates remain tied to their lockfiles, not proved benign by this manifest.
 
 ## Optional GitHub provenance verification
 
-After a future successful dispatch with attest_provenance enabled, verify the
+After a successful dispatch with attest_provenance enabled, verify the
 exact files downloaded from that workflow artifact using GitHub CLI (repeat for
 each artifact). The workflow artifact names its archive `delcc.zip`; this differs
 from the versioned ZIP asset published on a Release. The current release has no
@@ -109,3 +108,16 @@ December 31: signing uses a fresh Linux runner and a single integrity-checked
 locked native Tauri package. The key is scoped to its signing step. This workflow
 requires an actual successful dispatch before any hosted signing/provenance claim;
 the historical unsigned run above does not prove the new path.
+
+## Verified internal candidate — December 31, 2026
+
+The first verified build/signing/provenance run is
+[52934357787](https://github.com/afalseskybroken/delcc/actions/runs/52934357787),
+source 00f6f1b5771c716eea8110003b692351ddc2e88c. All three jobs passed. The
+actual downloaded EXE passed the embedded production-key signature/version check;
+all 269 source hashes match Git, and the ZIP's EXE matches byte-for-byte. GitHub
+CLI verified EXE, ZIP and build-record attestations with --signer-workflow,
+--source-digest, --source-ref refs/heads/main and --deny-self-hosted-runners.
+See [the assessment receipt](ASSESSMENT-2026-12-31.md) for digests and limits.
+This internal artifact has not been published as a Release. The December 11
+public release still has no update signature/provenance from this workflow.

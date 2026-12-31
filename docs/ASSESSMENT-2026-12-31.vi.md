@@ -55,3 +55,24 @@ policy production high/critical qua, báo cáo không có low/moderate. API ký 
 hoặc secret hosted. File I/O lần đầu timeout ở retry Python khi Chrome còn chạy;
 lần chạy lại nguyên lệnh sau khi Chrome thoát đã qua. Giữ cả hai kết quả, không
 tăng timeout production. Đây là nhạy với lập lịch, không bảo đảm mọi máy đạt hạn.
+
+## Receipt hosted và candidate đã ký
+
+Implementation 00f6f1b5771c716eea8110003b692351ddc2e88c qua chín job trong
+[CI 52934357850](https://github.com/afalseskybroken/delcc/actions/runs/52934357850).
+[Build 52934357787](https://github.com/afalseskybroken/delcc/actions/runs/52934357787)
+qua Windows build, job ký riêng và provenance. Cả 269 hash tệp nguồn khớp Git blob
+đúng commit. ZIP chứa executable giống hệt.
+
+EXE 18.622.464 byte, SHA256
+088BA2BF1B6328D117AAF83FCE04E206395D67214BB0C39811B611F49F70E872.
+ZIP 9.207.555 byte, SHA256
+314FDCB5A49E0350BD47C68246F369EFCE0B79C834D37B1E1F203804861D08F0.
+Chữ ký cập nhật đã xác minh bằng khóa production nhúng và ràng buộc phiên bản
+0.3.63-alpha qua verifier native với byte tải thật. GitHub CLI xác minh provenance
+cho EXE, ZIP và build-evidence.json, bắt buộc đúng kho, workflow, nhánh main,
+source SHA và runner GitHub-hosted.
+
+Đây là candidate nội bộ, chưa tạo Release công khai hoặc chứng minh Authenticode,
+rebuild độc lập hay vòng đời cập nhật app đóng gói. Commit receipt tài liệu về sau
+không đổi source SHA của artifact này.

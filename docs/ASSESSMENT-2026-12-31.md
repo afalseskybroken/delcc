@@ -70,3 +70,27 @@ The first File I/O smoke timed out on the final Python retry while Chrome suites
 ran concurrently. Its unchanged retry passed after the browsers exited. Both
 results are retained; no production timeout was increased. This is a scheduling
 sensitivity observation, not proof that every machine meets the fixture deadline.
+
+## Hosted source and signed candidate receipt
+
+Implementation 00f6f1b5771c716eea8110003b692351ddc2e88c passed all nine jobs in
+[CI 52934357850](https://github.com/afalseskybroken/delcc/actions/runs/52934357850).
+[Evidence build 52934357787](https://github.com/afalseskybroken/delcc/actions/runs/52934357787)
+passed Windows build, isolated signing and provenance jobs. All 269 recorded
+tracked source-file hashes match the Git blobs at that exact commit. The ZIP
+contains the identical executable.
+
+- Portable executable: 18,622,464 bytes; SHA256
+  088BA2BF1B6328D117AAF83FCE04E206395D67214BB0C39811B611F49F70E872.
+- ZIP: 9,207,555 bytes; SHA256
+  314FDCB5A49E0350BD47C68246F369EFCE0B79C834D37B1E1F203804861D08F0.
+- Detached updater signature verifies with the production embedded public key
+  and binds the machine version 0.3.63-alpha. The check ran through the native
+  verifier with the actual downloaded bytes.
+- GitHub CLI verified provenance for the EXE, ZIP and build-evidence.json while
+  enforcing repository, signer workflow, main ref, exact source digest and a
+  GitHub-hosted runner.
+
+This is an internal candidate, not a public Release or a claim of Authenticode,
+independent reproducibility, or a full packaged-app update lifecycle. Documentation
+receipts committed afterward do not change the source identity of this artifact.

@@ -48,9 +48,9 @@ id-token:write, attestations:write. Job dùng immutable revision actions/attest
 attestation GitHub, không dùng secret code-signing và không publish release.
 Release không tự dispatch luồng này. Workflow Windows unsigned mặc định đã chạy
 thành công trên hosted runner cho source commit
-30f660838380e0dcaefa331d589cca032359bdb6 trong run 48478288502. Run đó chỉ xác
-minh đường artifact mặc định. Nhánh provenance tuỳ chọn không được bật; lần chạy
-thật đầu tiên có bật nó và việc verify attestation vẫn chưa được xác minh.
+30f660838380e0dcaefa331d589cca032359bdb6 trong run 48478288502. Run lịch sử đó
+chỉ xác minh đường artifact mặc định; provenance chưa được bật khi ấy. Luồng
+hiện tại đã được xác minh và ghi receipt ở phần cuối tài liệu.
 
 `scripts/write-build-evidence.mjs` yêu cầu thư mục gốc của checkout và danh sách
 file tracked không rỗng. Nó từ chối khi file tracked hoặc index có thay đổi,
@@ -63,7 +63,7 @@ file tracked, không phủ file untracked. Dependency npm/Rust gắn với lockf
 
 ## Xác minh GitHub provenance tuỳ chọn
 
-Sau lần dispatch thành công trong tương lai có bật attest_provenance, dùng
+Sau lần dispatch thành công có bật attest_provenance, dùng
 GitHub CLI kiểm tra đúng file tải từ workflow artifact (lặp lại cho từng
 artifact). Archive trong artifact của workflow có tên `delcc.zip`; tên này khác
 ZIP asset có version trên trang Release. Release hiện tại không có attestation
@@ -80,8 +80,8 @@ build-evidence.yml. Attestation hợp lệ từ workflow khác không phải bui
 được khẳng định. GitHub provenance gắn digest với workflow GitHub; không phải
 chữ ký publisher Authenticode, reputation SmartScreen hay independent
 reproducibility. Tắt provenance thì artifact không có attestation và verify phải
-fail. Mặc định mới không tạo attestation cho build cũ; lần chạy thành công đầu
-tiên có bật provenance và việc verify vẫn cần receipt thực tế.
+fail. Mặc định mới không tạo attestation cho build cũ. Mỗi artifact cần receipt
+xác minh riêng; receipt candidate ngày 31/12 được ghi bên dưới.
 
 ## Phần chưa được chứng minh
 
@@ -100,3 +100,15 @@ Xem [cập nhật tự động](AUTOMATIC-UPDATES.vi.md) về tùy chọn mặc 
 integrity. Secret chỉ có ở bước ký; thiếu khóa trên main khiến job lỗi. Cần dispatch
 thành công thật trước khi khẳng định ký/provenance; run unsigned cũ không chứng minh
 luồng mới.
+
+## Candidate nội bộ đã xác minh — 31/12/2026
+
+Run [52934357787](https://github.com/afalseskybroken/delcc/actions/runs/52934357787)
+ở source 00f6f1b5771c716eea8110003b692351ddc2e88c qua ba job build, ký và
+provenance. EXE tải thật qua kiểm tra chữ ký bằng khóa production và phiên bản;
+269 hash nguồn khớp Git, EXE trong ZIP giống hệt. GitHub CLI xác minh attestation
+cho EXE, ZIP và build record với ràng buộc workflow, source SHA, main và runner
+hosted. Xem [receipt đánh giá](ASSESSMENT-2026-12-31.vi.md) để biết digest và giới
+hạn. Các receipt trong tương lai vẫn phải gắn với đúng artifact và source SHA.
+Artifact nội bộ chưa được đăng Release; bản công khai 11/12 không có chữ ký hoặc
+provenance từ workflow này.
