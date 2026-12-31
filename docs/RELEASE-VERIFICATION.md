@@ -121,3 +121,8 @@ CLI verified EXE, ZIP and build-record attestations with --signer-workflow,
 See [the assessment receipt](ASSESSMENT-2026-12-31.md) for digests and limits.
 This internal artifact has not been published as a Release. The December 11
 public release still has no update signature/provenance from this workflow.
+
+January 1, 2027: this candidate contains the linked-image regression R1.
+[Assessment wave 3](ASSESSMENT-2027-01-01.md) records the repair and GDB fixture
+correction. These historical signatures and attestations verify the old bytes
+and source; rebuild from the repaired source before any future release.

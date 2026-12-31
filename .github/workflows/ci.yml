@@ -164,6 +164,17 @@ jobs:
           $env:DELCC_TEST_PYTHON = (& python -c "import sys; print(sys.executable)")
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked production_pdb_ -- --ignored --test-threads=1
+      - name: GDB start, step, nonzero exit and Stop
+        timeout-minutes: 3
+        working-directory: src-tauri
+        shell: pwsh
+        env:
+          DELCC_LAYOUT: tmath
+        run: |
+          $gdb = (Get-Command gdb.exe -ErrorAction Stop).Source
+          $env:DELCC_TEST_CPP = Join-Path (Split-Path -Parent $gdb) 'g++.exe'
+          if (-not (Test-Path -LiteralPath $env:DELCC_TEST_CPP -PathType Leaf)) { throw 'GDB fixture requires its sibling g++' }
+          cargo test --locked production_gdb_start_step_nonzero_exit_stop_smoke -- --ignored --test-threads=1
       - name: File I/O under the restricted Windows launcher
         timeout-minutes: 3
         working-directory: src-tauri
@@ -228,7 +239,7 @@ jobs:
       - name: Tauri desktop development prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential gdb curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf
       - uses: actions/setup-node@v4
         with:
           node-version: 22.13.0
@@ -265,6 +276,15 @@ jobs:
         run: |
           export DELCC_TEST_PYTHON="$(python -c 'import sys; print(sys.executable)')"
           cargo test --locked production_pdb_ -- --ignored --test-threads=1
+      - name: GDB start, step, nonzero exit and Stop
+        timeout-minutes: 3
+        working-directory: src-tauri
+        env:
+          DELCC_LAYOUT: tmath
+        run: |
+          export DELCC_TEST_CPP="$(command -v g++)"
+          test -x "$(dirname "$DELCC_TEST_CPP")/gdb"
+          cargo test --locked production_gdb_start_step_nonzero_exit_stop_smoke -- --ignored --test-threads=1
       - name: File I/O with Python and C++ on Linux
         timeout-minutes: 3
         working-directory: src-tauri

@@ -54,9 +54,15 @@ shell adds the native proxy, DPAPI storage and local CPH runner. Full gates/buil
 require Node 22 LTS ≥ 22.13.0 (or Node ≥ 24.0.0), plus Rust ≥ 1.90.0. Platform caveats:
 [BUILDING.md](docs/BUILDING.md).
 
+Local Run, compilation/syntax checks, debugging and toolchain registration
+currently require Windows native approval. Linux and macOS builds can use the
+judge and offline UI, but these execution and toolchain changes refuse when
+their native approval host is unavailable. Linux CI explicitly authorizes its
+own internal fixtures; passing those tests does not enable production execution.
+
 ## Verify a download
 
-Before running `delcc.exe`, compare its full SHA-256 with `hash.txt` for that exact release. A matching hash establishes byte agreement with that record; it does not authenticate the publisher. Publisher signing is not configured. See [release verification](docs/RELEASE-VERIFICATION.md) for commands and the limits of source/build evidence.
+Before running `delcc.exe`, compare its full SHA-256 with `hash.txt` for that exact release. A matching hash establishes byte agreement with that record; it does not authenticate the publisher. Windows publisher signing (Authenticode) is not configured. Current source verifies detached updater signatures; the December 11 `v0.3.62a-alpha` download predates that support and has no update signature. See [release verification](docs/RELEASE-VERIFICATION.md) for commands and the limits of source/build evidence.
 
 ## What works (v0.3.63a-alpha)
 

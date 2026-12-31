@@ -132,8 +132,37 @@ try {
   await page.evaluate(async () => {
     const { mountAbout } = await import("/src/tmath/profile-content.ts");
     const { mdInline } = await import("/src/tmath/md.ts");
+    const linked = document.createElement("section");
+    linked.id = "linked-images";
+    document.body.append(linked);
+    mountAbout(
+      linked,
+      mdInline(
+        "[![badge](https://img.example/markdown.png) Markdown badge](https://example.invalid/markdown)\n" +
+          '<a href="https://example.invalid/html"><img src="https://img.example/html.png"> HTML badge</a>',
+      ),
+    );
+  });
+  await page.waitForFunction(
+    () => document.querySelectorAll('#linked-images a img[src^="data:"]').length === 2,
+  );
+  assert.equal(await page.locator("#linked-images a").count(), 2);
+  assert.match(await page.locator("#linked-images").textContent(), /Markdown badge.*HTML badge/);
+  assert.doesNotMatch(await page.locator("#linked-images").innerHTML(), /[\u0000\u0001]/);
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.calls.filter((call) => call.command === "asset_fetch").map((call) => call.args.url),
+    ),
+    ["https://img.example/markdown.png", "https://img.example/html.png"],
+  );
+  assert.deepEqual(external, []);
+  await page.evaluate(async () => {
+    const { mountAbout } = await import("/src/tmath/profile-content.ts");
+    const { mdInline } = await import("/src/tmath/md.ts");
     const { renderStatement } = await import("/src/tmath/statement.ts");
     const { applyPreferences, loadPreferences } = await import("/src/tmath/preferences.ts");
+    document.querySelector("#linked-images").remove();
+    window.calls = [];
     localStorage.setItem("delcc-tmath-preferences", JSON.stringify({ manualMedia: true }));
     applyPreferences(loadPreferences());
     mountAbout(

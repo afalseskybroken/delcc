@@ -1,3 +1,8 @@
+# Formatted source must survive Windows Git's core.autocrlf=true checkout.
+*.ts text eol=lf
+*.tsx text eol=lf
+*.mjs text eol=lf
+*.rs text eol=lf
 # vendored third-party artifacts must keep upstream-exact bytes (no EOL normalization)
 public/age/** -text
 # Update verification fixtures are signed bytes on every checkout platform.

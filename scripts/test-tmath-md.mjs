@@ -122,6 +122,49 @@ ok('nested image inside link renders as a linked image', () => {
   assert.ok(h.includes('alt="banner"'), h);
   assert.ok(!h.includes(']('), h);
 });
+ok('linked images with adjacent label text survive Markdown and HTML prepass', () => {
+  for (const source of [
+    '[![GitHub](https://img.example/badge.png) My GitHub page](https://github.com/me)',
+    '<a href="https://github.com/me"><img src="https://img.example/badge.png"> My GitHub page</a>',
+  ]) {
+    const output = mdInline(source);
+    assert.equal((output.match(/<a /g) || []).length, 1, output);
+    assert.equal((output.match(/<img /g) || []).length, 1, output);
+    assert.match(output, /<a href="https:\/\/github\.com\/me"[^>]*><img src="https:\/\/img\.example\/badge\.png"[^>]*> My GitHub page<\/a>/);
+    assert.doesNotMatch(output, /[\u0000\u0001]/);
+  }
+});
+ok('multiple linked images preserve label formatting inside headings and centers', () => {
+  const label = '[![first](https://img.example/one.png) and ![second](https://img.example/two.png) **project**](https://example.invalid/project)';
+  for (const source of [label, '# ' + label, '<center>' + label + '</center>']) {
+    const output = mdInline(source);
+    assert.equal((output.match(/<a /g) || []).length, 1, output);
+    assert.equal((output.match(/<img /g) || []).length, 2, output);
+    assert.match(output, /<strong>project<\/strong><\/a>/);
+    assert.doesNotMatch(output, /[\u0000\u0001]/);
+  }
+});
+ok('generated fragments cannot expand into another construct attribute', () => {
+  const fragments = [
+    '![image](https://img.example/badge.png)',
+    '[![badge](https://img.example/badge.png)](https://example.invalid)',
+    '![video](https://www.youtube.com/embed/test)',
+    '<center>block</center>',
+  ];
+  for (const fragment of fragments) {
+    for (const source of [
+      `[label](https://example.invalid/${fragment})`,
+      `![label](https://example.invalid/${fragment})`,
+      `![${fragment}](https://img.example/outer.png)`,
+      `[![label](https://img.example/${fragment})](https://example.invalid)`,
+    ]) {
+      const output = mdInline(source);
+      assert.doesNotMatch(output, /[\u0000\u0001]/, source);
+      assert.doesNotMatch(output, /<(?:a|img|iframe)\b[^>]*</i, output);
+      assert.doesNotMatch(output, /<(?:a|img|iframe)\b[^>]*\son[a-z]+\s*=/i, output);
+    }
+  }
+});
 ok('nested form with a bad image or bad link stays inert', () => {
   const badImg = mdInline('[![x](javascript:alert(1))](https://ok.invalid/a)');
   const badLnk = mdInline('[![x](https://ok.invalid/i.png)](data:text/html,x)');

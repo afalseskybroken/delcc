@@ -1,6 +1,11 @@
 # Phân xử đánh giá lần hai — 31/12/2026
 
 English và bảng từng nhận định: [ASSESSMENT-2026-12-31.md](ASSESSMENT-2026-12-31.md).
+
+Đợt tiếp ngày 1 tháng 1: [đánh giá đợt 3](ASSESSMENT-2027-01-01.vi.md) sửa
+mất ảnh trong liên kết, fixture GDB opt-in và làm rõ hỗ trợ nền tảng. Ứng viên
+ghi bên dưới có trước các bản sửa đó và chứa R1.
+
 Bản đánh giá xem c570d2f, chạy kiểm tra Linux nhưng không chạy Windows. Các kết
 quả cũ thuộc đúng commit và phạm vi đã ghi; báo cáo 30/12 được giữ làm lịch sử.
 

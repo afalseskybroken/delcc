@@ -167,6 +167,13 @@ Python 3.12+: `python tools/audit-pdb-repros-2026-12-02.py`. CI chạy suite
 producer và smoke Rust producer/consumer trên Windows/Linux; kết quả Windows
 local không thay thế lần chạy hosted.
 
+Cả hai job CI native còn chạy
+`cargo test --locked production_gdb_start_step_nonzero_exit_stop_smoke -- --ignored --test-threads=1`
+với timeout ngoài ba phút. Fixture cần đường dẫn tuyệt đối tới compiler C++ và
+GDB cùng thư mục; nó chỉ cấp quyền cho đúng đường dẫn debugger đó trong state
+test mới. Test kiểm khởi động thật, một bước, mã thoát 7 và Stop, không mở hộp
+thoại native hay thay đổi chính sách phê duyệt production.
+
 `cargo test --locked production_pdb_ -- --ignored --test-threads=1` chọn các smoke
 chỉ cần Python cho wire và I/O qua đường production, gồm mã thoát và thông báo lỗi cuối. CI Windows và Linux đều
 chạy filter này với đường dẫn Python tuyệt đối và timeout ngoài ba phút. Các
@@ -208,6 +215,10 @@ RELEASE-VERIFICATION.vi.md cho job chứng cứ unsigned.
 Xem [cập nhật tự động](AUTOMATIC-UPDATES.vi.md) về tùy chọn mặc định tắt, chữ ký và cài khi thoát.
 
 ## Định dạng áp dụng dần và thực thi source — 31/12/2026
+
+Nguồn được format dùng LF qua `.gitattributes`, kể cả checkout Windows mới
+với `core.autocrlf=true`. Giữ ngoại lệ byte vendor và fixture đã ký; không
+cần đổi cấu hình Git toàn cục.
 
 Chạy npm run format:rust:check sau khi cài rustfmt. Gate gồm updater, test
 của nó và module consent, không tuyên bố format cả cây. CI Windows/Linux cài

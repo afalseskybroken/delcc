@@ -8,6 +8,13 @@
         assert!(Path::new(&binary).is_absolute(),"smoke toolchain must be explicitly selected by absolute path");
         let state=CphState::default();
         lock(&state.0.allowed).overrides.insert(lang.into(),binary.clone());
+        if lang != "python" {
+            // This fixture selected the compiler, not a trusted installation.
+            // Approve only its exact sibling debugger in fresh test-owned state.
+            let debugger=Path::new(&binary).parent().unwrap().join(if cfg!(windows) { "gdb.exe" } else { "gdb" });
+            assert!(debugger.is_file(),"smoke requires sibling GDB: {}",debugger.display());
+            lock(&state.0.allowed).confirmed_fixed.insert(debugger.to_string_lossy().into_owned());
+        }
         let cleanup=DebugSmokeCleanup(state.clone());
         let snapshot=debug_start_blocking(state.0.clone(),DebugStartRequest {request_id:Some(id.into()),lang_key:lang.into(),binary,source:source.into(),stdin_text:String::new(),std:None}).expect("production debug startup");
         (cleanup,snapshot)

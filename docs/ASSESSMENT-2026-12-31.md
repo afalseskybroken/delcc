@@ -2,6 +2,10 @@
 
 Tiếng Việt: [ASSESSMENT-2026-12-31.vi.md](ASSESSMENT-2026-12-31.vi.md).
 
+January 1 follow-up: [assessment wave 3](ASSESSMENT-2027-01-01.md) repairs
+linked-image content loss and the opt-in GDB fixture, and clarifies platform
+support. The candidate recorded below predates those repairs and contains R1.
+
 The second supplied assessment examines c570d2f. Its Windows findings were source
 inferences, while its Linux checks were executed. This follow-up checks the current
 source, fixes the accepted issues and records verification separately from release

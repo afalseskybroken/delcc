@@ -355,6 +355,23 @@ test("RH: private audit scratch is excluded by the versioned publication rules",
   assert.ok(rules.includes("/.audit-fix-evidence/"), "fresh clones must not depend on .git/info/exclude for private receipts and artifacts");
 });
 
+test("formatted source and signed fixtures preserve bytes with Windows Git line endings", () => temporary(dir => {
+  const attributes = fs.readFileSync(path.join(root, ".gitattributes"), "utf8");
+  const source = Buffer.from("line one\nline two\n");
+  const files = ["fixture.ts", "fixture.tsx", "fixture.mjs", "fixture.rs", "tests/fixtures/updater-message.txt", "tests/fixtures/updater-message.txt.sig"];
+  fs.mkdirSync(path.join(dir, "tests/fixtures"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".gitattributes"), attributes);
+  for (const name of files) fs.writeFileSync(path.join(dir, name), source);
+  const git = args => {
+    const result = spawnSync("git", ["-c", "core.autocrlf=true", ...args], { cwd: dir, encoding: "utf8", timeout: 10000 });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  git(["init", "-q"]);
+  git(["add", "."]);
+  git(["checkout-index", "--force", "--all"]);
+  for (const name of files) assert.deepEqual(fs.readFileSync(path.join(dir, name)), source, name);
+}));
+
 
 test("CI05: workflows running Clippy explicitly install its pinned-toolchain component", () => {
   function requireComponent(raw, jobName) {
@@ -387,6 +404,24 @@ test("CI06: Linux runner executes Rust tests and Clippy across all targets", () 
   assert.match(linux, /^          DELCC_LAYOUT:\s*tmath$/m);
 });
 
+
+test("GDB production smoke is mandatory in both native CI jobs", () => {
+  const source = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8").replaceAll("\r", "");
+  const requireSmoke = raw => {
+    const jobs = raw.split(/(?=^  [a-z][\w-]*:\s*$)/m);
+    for (const name of ["rust", "linux-build"]) {
+      const job = jobs.find(value => value.startsWith(`  ${name}:\n`));
+      const step = job?.split(/^      - /m).find(value => value.startsWith("name: GDB start, step, nonzero exit and Stop\n"));
+      assert.ok(step, `${name} must run GDB smoke`);
+      assert.match(step, /^        timeout-minutes: 3$/m);
+      assert.match(step, /^        working-directory: src-tauri$/m);
+      assert.match(step, /^          cargo test --locked production_gdb_start_step_nonzero_exit_stop_smoke -- --ignored --test-threads=1$/m);
+      assert.doesNotMatch(step, /continue-on-error|\|\| true/);
+    }
+  };
+  requireSmoke(source);
+  assert.throws(() => requireSmoke(source.replaceAll("production_gdb_start_step_nonzero_exit_stop_smoke", "not-the-regression")), /production_gdb_start_step/);
+});
 
 test("updater signing has its own runner, one locked tool and step-scoped secret", () => {
   const source = fs.readFileSync(path.join(root, ".github/workflows/build-evidence.yml"), "utf8").replaceAll("\r", "");

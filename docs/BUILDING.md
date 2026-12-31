@@ -166,7 +166,7 @@ cargo test --locked restricted_run_environment_smoke -- --ignored --test-threads
 The first command includes isolated idle/active GDB/PDB shutdown fixtures. They
 exercise the same helper called by application Exit, observing process death,
 directory cleanup and ownership release; they do not deliver a GUI exit event.
-The final command briefly displays and automatically dismisses an owned Windows
+The native_debugger_consent_cancel_smoke command briefly displays and automatically dismisses an owned Windows
 consent prompt; run that command on an interactive desktop. The environment smoke
 checks that a restricted Python child loses a synthetic secret while retaining
 SYSTEMROOT, and that the parent environment remains intact. Producer regressions are also
@@ -174,6 +174,13 @@ available from the repo root with Python 3.12+:
 `python tools/audit-pdb-repros-2026-12-02.py`. CI runs that producer suite and
 the Rust producer/consumer smoke on Windows and Linux; hosted success must be
 checked separately from local Windows results.
+
+Both native CI jobs also run
+`cargo test --locked production_gdb_start_step_nonzero_exit_stop_smoke -- --ignored --test-threads=1`
+with a three-minute outer deadline. The fixture requires an absolute C++ compiler
+path and its sibling GDB; it grants approval only to that exact debugger path in
+its fresh test state. This tests real startup, a step, exit code 7 and Stop without
+opening native dialogs or changing the production approval policy.
 
 `cargo test --locked production_pdb_ -- --ignored --test-threads=1` selects the
 Python-only wire and production-I/O smokes, including exit status and final diagnostics. Both Windows and Linux CI run this
@@ -217,6 +224,10 @@ RELEASE-VERIFICATION.md for the manual unsigned evidence job.
 See [automatic updates](AUTOMATIC-UPDATES.md) for the opt-in setting, signed portable assets and exit-time installation.
 
 ## Incremental formatting and source execution — 2026-12-31
+
+Formatted source uses LF through `.gitattributes`, including fresh Windows
+checkouts with `core.autocrlf=true`. Keep the vendor and signed-fixture byte
+exceptions; changing global Git settings is unnecessary.
 
 Run npm run format:rust:check with rustfmt installed. This covers the updater,
 its test module and execution-consent module; it is not a whole-tree formatting

@@ -112,3 +112,8 @@ hosted. Xem [receipt đánh giá](ASSESSMENT-2026-12-31.vi.md) để biết dige
 hạn. Các receipt trong tương lai vẫn phải gắn với đúng artifact và source SHA.
 Artifact nội bộ chưa được đăng Release; bản công khai 11/12 không có chữ ký hoặc
 provenance từ workflow này.
+
+Ngày 1 tháng 1 năm 2027: ứng viên này chứa regression ảnh trong liên kết R1.
+[Đánh giá đợt 3](ASSESSMENT-2027-01-01.vi.md) ghi bản sửa và chỉnh fixture GDB.
+Chữ ký, attestation lịch sử xác minh đúng byte và nguồn cũ; phải build lại
+từ nguồn đã sửa trước lần phát hành sau.

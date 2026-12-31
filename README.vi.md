@@ -53,9 +53,15 @@ npm run tauri build  # bundle phát hành (MSI/NSIS trên Windows)
 
 Browser thuần dùng `fetch` trong giới hạn CORS của server. Shell desktop cung cấp proxy native, DPAPI và trình chạy CPH cục bộ. Toàn bộ gate/build cần Node 22 LTS ≥ 22.13.0 (hoặc Node ≥ 24.0.0), cộng Rust ≥ 1.90.0.
 
+Run cục bộ, biên dịch/kiểm tra cú pháp, gỡ lỗi và đăng ký toolchain hiện cần
+phê duyệt native trên Windows. Bản Linux và macOS dùng được giao diện sàn và
+công cụ ngoại tuyến, nhưng các thao tác thực thi và đổi toolchain này bị từ
+chối khi không có host phê duyệt native. CI Linux cấp quyền tường minh cho
+fixture nội bộ của riêng nó; test đạt không bật thực thi trong bản production.
+
 ## Kiểm tra bản tải về
 
-Trước khi chạy `delcc.exe`, đối chiếu SHA-256 đầy đủ với `hash.txt` của đúng bản phát hành. Hash chứng minh byte khớp bản ghi; nó không tự xác thực nhà phát hành. Hiện chưa cấu hình chữ ký publisher. Xem [hướng dẫn kiểm tra](docs/RELEASE-VERIFICATION.vi.md) và giới hạn bằng chứng nguồn/build ở đó.
+Trước khi chạy `delcc.exe`, đối chiếu SHA-256 đầy đủ với `hash.txt` của đúng bản phát hành. Hash chứng minh byte khớp bản ghi; nó không tự xác thực nhà phát hành. Chưa cấu hình chữ ký publisher Windows (Authenticode). Mã nguồn hiện kiểm chữ ký updater tách rời; bản tải `v0.3.62a-alpha` ngày 11 tháng 12 có trước tính năng này và không có chữ ký cập nhật. Xem [hướng dẫn kiểm tra](docs/RELEASE-VERIFICATION.vi.md) và giới hạn bằng chứng nguồn/build ở đó.
 
 ## Tính năng hiện có (v0.3.63a-alpha)
 
