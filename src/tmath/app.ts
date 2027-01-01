@@ -22,6 +22,7 @@ import { regexMatchInWorker } from "../lib/regex-probe";
 import { wireDebugHover, attachDebug, setDebugGate, releaseDebugPin } from "../lib/debug-tip";
 import { openSubmissionStream, type StreamKind } from "../lib/substream";
 import { acknowledgePendingSubmissionIntent, listPendingSubmissionIntents, type PendingSubmissionIntent } from "../lib/submission-intents";
+import { acknowledgeUnreceiptedSubmission, listUnreceiptedSubmissions, onUnreceiptedSubmissionChange } from "../lib/submission-uncertainty";
 import { mountSolve } from "./solve";
 import { mountHomework } from "./homework";
 import { mountCommunity } from "./community";
@@ -1421,6 +1422,68 @@ export class TmathApp {
 
   private async submissions(host: HTMLElement, params: URLSearchParams, alive: () => boolean): Promise<void> {
     const pendingOwner = String(this.user?.username ?? "");
+    const warningSession = auth.sessionVersion();
+    const warningOwner = pendingOwner.trim().toLocaleLowerCase("en-US");
+    let warningDisposed = false;
+    const warningAlive = () => !warningDisposed && alive() && auth.sessionVersion() === warningSession
+      && String(this.user?.username ?? "").trim().toLocaleLowerCase("en-US") === warningOwner;
+    const warningsHost = document.createElement("section"), feedHost = document.createElement("div");
+    warningsHost.className = "tm-card tm-card-body tm-pending-intents"; warningsHost.dataset.unreceiptedManager = "";
+    const setWarningsHidden = (hidden: boolean): void => { warningsHost.hidden = hidden; feedHost.style.marginTop = hidden ? "0" : "20px"; };
+    setWarningsHidden(true);
+    const spaceFeed = (): void => { for (const child of [...feedHost.children].slice(1)) if (child instanceof HTMLElement) child.style.marginTop = "20px"; };
+    host.replaceChildren(warningsHost, feedHost); host = feedHost;
+    let warningGeneration = 0, warningBusy = false, warningMessage = "";
+    let warningSubscriptions: (() => void)[] = [];
+    const clearWarningSubscriptions = (): void => { warningSubscriptions.forEach(unsubscribe => unsubscribe()); warningSubscriptions = []; };
+    const previousWarningsDispose = this.disposeView;
+    this.disposeView = () => { warningDisposed = true; warningGeneration++; clearWarningSubscriptions(); previousWarningsDispose?.(); };
+    const paintWarnings = async (): Promise<void> => {
+      const generation = ++warningGeneration;
+      const current = () => warningAlive() && generation === warningGeneration && warningsHost.isConnected;
+      try {
+        const warnings = await listUnreceiptedSubmissions(pendingOwner);
+        if (!current()) return;
+        clearWarningSubscriptions(); warningsHost.replaceChildren(); setWarningsHidden(!warnings.length && !warningMessage);
+        if (!warnings.length && !warningMessage) return;
+        const title = document.createElement("h2"); title.textContent = t("subs.pendingTitle"); warningsHost.append(title);
+        const explanation = document.createElement("p"); explanation.textContent = t("problem.submitUncertainNoReceipt"); warningsHost.append(explanation);
+        const status = document.createElement("p"); status.setAttribute("role", "status"); status.textContent = warningMessage; warningsHost.append(status);
+        const refresh = document.createElement("button"); refresh.type = "button"; refresh.className = "tm-button"; refresh.dataset.unreceiptedRefresh = ""; refresh.textContent = t("subs.refresh");
+        refresh.onclick = () => { if (warningAlive()) { warningMessage = ""; void paintWarnings(); } }; warningsHost.append(refresh);
+        for (const row of warnings) {
+          const attempt = row.attempt; if (!attempt) continue;
+          warningSubscriptions.push(onUnreceiptedSubmissionChange(attempt, () => { if (warningAlive()) void paintWarnings(); }));
+          const card = document.createElement("article"); card.className = "tm-pending-intent"; card.dataset.unreceiptedWarning = attempt.id;
+          const label = document.createElement("p");
+          label.textContent = (attempt.scope === "public" ? t("subs.scopePublic") : t("homework.title") + " · " + attempt.scope.slice(9))
+            + " · " + attempt.problemCode + " · " + date(attempt.createdAt); card.append(label);
+          if (row.inFlight) { const sending = document.createElement("p"); sending.setAttribute("role", "status"); sending.textContent = t("problem.submissionInFlight"); card.append(sending); }
+          const history = document.createElement("button"); history.type = "button"; history.className = "tm-button"; history.dataset.unreceiptedHistory = ""; history.textContent = t("subs.title");
+          history.onclick = () => {
+            if (!warningAlive()) return;
+            if (attempt.scope === "public") this.go("submissions", { scope: "public", mine: "1", user: pendingOwner, problem: attempt.problemCode, result: "", page: "1" });
+            else this.go("homework", { view: "history", contest: attempt.scope.slice(9), problem: attempt.problemCode });
+          };
+          const acknowledge = document.createElement("button"); acknowledge.type = "button"; acknowledge.className = "tm-button"; acknowledge.dataset.unreceiptedAcknowledge = ""; acknowledge.textContent = t("problem.acknowledgeHistory"); acknowledge.disabled = row.inFlight || warningBusy;
+          acknowledge.onclick = () => {
+            if (!warningAlive() || warningBusy || row.inFlight || !window.confirm(t("problem.acknowledgeHistoryConfirm"))) return;
+            warningBusy = true; warningMessage = ""; acknowledge.disabled = true;
+            void acknowledgeUnreceiptedSubmission(attempt, attempt.id).then(() => { if (warningAlive()) void paintWarnings(); }).catch(error => {
+              if (warningAlive()) { warningMessage = errorText(error); status.textContent = warningMessage; }
+            }).finally(() => { warningBusy = false; if (warningAlive()) void paintWarnings(); });
+          };
+          card.append(history, acknowledge); warningsHost.append(card);
+        }
+      } catch (error) {
+        if (!current()) return;
+        clearWarningSubscriptions(); warningsHost.replaceChildren(); setWarningsHidden(false);
+        const message = document.createElement("p"); message.setAttribute("role", "alert"); message.textContent = t("problem.submissionRecoveryUnavailable") + " " + errorText(error);
+        const retry = document.createElement("button"); retry.type = "button"; retry.className = "tm-button"; retry.dataset.unreceiptedRefresh = ""; retry.textContent = t("common.retry"); retry.onclick = () => { if (warningAlive()) void paintWarnings(); }; warningsHost.append(message, retry);
+      }
+    };
+    void paintWarnings();
+    try {
     let pendingIntents: PendingSubmissionIntent[] = [];
     let pendingError = "";
     try { pendingIntents = await listPendingSubmissionIntents(pendingOwner); }
@@ -1999,6 +2062,15 @@ export class TmathApp {
       for (const h of streams) h.close();
     };
     this.pager(host,page,pageView().length,params,pageSize,isContestScope && !historyWanted ? rows.length : historyWanted ? page * pageSize + (historyHasMore ? 1 : 0) : undefined);
+    spaceFeed(); // Preserve the outer content sibling spacing inside the feed wrapper.
+    } catch (error) {
+      // Local uncertainty must remain manageable even when history or an old
+      // contest is unavailable. Keep its sibling panel outside the feed error.
+      if (!alive()) return;
+      host.innerHTML = errorBox(error) + button("common.retry", "retry");
+      host.querySelector<HTMLButtonElement>("button")!.onclick = () => { if (alive()) void this.render(); };
+      spaceFeed();
+    }
   }
 
   // pass #52 — official x_/b_ detail anatomy (carve @456099, live server case schema

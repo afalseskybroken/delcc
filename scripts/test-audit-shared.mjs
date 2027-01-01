@@ -41,7 +41,7 @@ test('Pending contest intents are bounded, owner-scoped, retain exact source, an
  assert.deepEqual(plain(await m.listPendingSubmissionIntents('bob')),[]);
  await m.acknowledgePendingSubmissionIntent(id,'bob');
  assert.deepEqual(plain(await m.listPendingSubmissionIntents('alice')),[intent]);
- await m.acknowledgePendingSubmissionIntent(id,'ALICE');
+ await m.acknowledgePendingSubmissionIntent(id.toUpperCase(),'ALICE');
  assert.deepEqual(plain(await m.listPendingSubmissionIntents('alice')),[]);
  const large={...intent,id:'4c0a22df-965e-4a5b-877b-5b8b4e587822',source:'x'.repeat(220_001)};
  await assert.rejects(m.savePendingSubmissionIntent(large),/invalid/);
@@ -57,6 +57,41 @@ test('Pending-intent cache reload observes a persisted browser record',async()=>
  const intent={id:'9a7b317f-e038-4c76-aed4-72fdd399410a',owner:'alice',contestKey:'c',problemCode:'p',languageKey:'PY3',participationId:1,source:'print(1)',createdAt:Date.now()};
  await m.savePendingSubmissionIntent(intent);m.resetPendingSubmissionIntentCacheForTests();
  assert.deepEqual(plain(await m.listPendingSubmissionIntents('alice')),[intent]);
+});
+
+test('Native-marked contest recovery rejects its first missing bridge without touching browser storage',async()=>{
+ const intent={id:'9a7b317f-e038-4c76-aed4-72fdd399410a',owner:'alice',contestKey:'c',problemCode:'p',languageKey:'PY3',participationId:1,source:'print(1)',createdAt:Date.now()};
+ for(const marker of['__TAURI_INTERNALS__','__TAURI__']){
+  let reads=0,writes=0;
+  const m=(await fixture(['submission-intents'],{globals:{window:{[marker]:{}},localStorage:{getItem(){reads++;return JSON.stringify({version:1,intents:[intent]});},setItem(){writes++;}}}})).get('submission-intents');
+  for(const action of[()=>m.listPendingSubmissionIntents('alice'),()=>m.savePendingSubmissionIntent(intent),()=>m.acknowledgePendingSubmissionIntent(intent.id,'alice')])await assert.rejects(action,/secure|storage|unavailable/i);
+  assert.equal(reads,0);assert.equal(writes,0);
+ }
+});
+
+test('Native contest recovery roundtrips, then rejects bridge loss without replacing its recovery bytes',async()=>{
+ const intent={id:'9a7b317f-e038-4c76-aed4-72fdd399410a',owner:'alice',contestKey:'c',problemCode:'p',languageKey:'PY3',participationId:1,source:'print(1)',createdAt:Date.now()};
+ let bridge=true,raw=null,browserReads=0,browserWrites=0;
+ const invoke=async(command,args)=>{assert.equal(args.name,'submission-intents');if(command==='secure_get')return raw;assert.equal(command,'secure_put');raw=args.plaintext;};
+ const m=(await fixture(['submission-intents'],{stubs:{'./transport':{shellInvoke:async()=>bridge?invoke:null}},globals:{localStorage:{getItem(){browserReads++;return null;},setItem(){browserWrites++;}}}})).get('submission-intents');
+ await m.savePendingSubmissionIntent(intent);m.resetPendingSubmissionIntentCacheForTests();
+ assert.deepEqual(plain(await m.listPendingSubmissionIntents('alice')),[intent]);
+ const before=raw;bridge=false;
+ for(const action of[()=>m.listPendingSubmissionIntents('alice'),()=>m.savePendingSubmissionIntent({...intent,id:'4c0a22df-965e-4a5b-877b-5b8b4e587822'}),()=>m.acknowledgePendingSubmissionIntent(intent.id,'alice')])await assert.rejects(action,/secure|storage|unavailable/i);
+ assert.equal(raw,before);assert.equal(browserReads,0);assert.equal(browserWrites,0);
+ bridge=true;await m.acknowledgePendingSubmissionIntent(intent.id,'alice');
+ assert.deepEqual(JSON.parse(raw),{version:1,intents:[]});
+});
+
+test('Genuine browser contest recovery pins its selected backend when a later probe finds a bridge',async()=>{
+ const intent={id:'9a7b317f-e038-4c76-aed4-72fdd399410a',owner:'alice',contestKey:'c',problemCode:'p',languageKey:'PY3',participationId:1,source:'print(1)',createdAt:Date.now()},storage=new Map();
+ let bridge=false,nativeCalls=0;
+ const m=(await fixture(['submission-intents'],{storage,stubs:{'./transport':{shellInvoke:async()=>bridge?async()=>{nativeCalls++;throw Error('unexpected native access');}:null}}})).get('submission-intents');
+ await m.listPendingSubmissionIntents('alice');bridge=true;await m.savePendingSubmissionIntent(intent);
+ assert.deepEqual(JSON.parse(storage.get('delcc-submission-intents-v1')).intents,[intent]);
+ assert.deepEqual(plain(await m.listPendingSubmissionIntents('alice')),[intent]);
+ await m.acknowledgePendingSubmissionIntent(intent.id,'alice');
+ assert.equal(nativeCalls,0);assert.deepEqual(JSON.parse(storage.get('delcc-submission-intents-v1')).intents,[]);
 });
 
 test('Unreadable pending-intent stores reject every mutation without replacing recovery bytes',async()=>{
@@ -97,6 +132,156 @@ test('Pending-intent expiry cleanup finishes before a concurrent durable save ca
  assert.deepEqual(JSON.parse(durable).intents,[next]);
  m.resetPendingSubmissionIntentCacheForTests();assert.deepEqual(plain(await m.listPendingSubmissionIntents('alice')),[next]);
 });
+test('Public and homework warning markers survive fresh modules and isolate account, lane and problem',async()=>{
+ const storage=new Map(),f=await fixture(['submission-uncertainty'],{storage}),m=f.get('submission-uncertainty');
+ const scope={owner:' Alice ',scope:'public',problemCode:'A'},id='9a7b317f-e038-4c76-aed4-72fdd399410a';
+ const record=await m.beginUnreceiptedSubmission(scope,id);
+ assert.deepEqual(Object.keys(record).sort(),['createdAt','id','owner','problemCode','scope']);
+ assert.equal(record.owner,'alice');assert.equal((await m.readUnreceiptedSubmission(scope)).inFlight,true);
+ await m.finishUnreceiptedSubmission(scope,id,'uncertain');
+ const reloaded=(await fixture(['submission-uncertainty'],{storage})).get('submission-uncertainty');
+ assert.deepEqual(plain(await reloaded.readUnreceiptedSubmission({...scope,owner:'ALICE'})),{attempt:plain(record),inFlight:false});
+ for(const change of[{owner:'bob'},{scope:'homework:c1'},{scope:'homework:c2'},{problemCode:'B'}]){
+  assert.deepEqual(plain(await reloaded.readUnreceiptedSubmission({...scope,...change})),{attempt:null,inFlight:false});
+ }
+ const homework={...scope,scope:'homework:c1'},hwId='4c0a22df-965e-4a5b-877b-5b8b4e587822';
+ await reloaded.beginUnreceiptedSubmission(homework,hwId);await reloaded.finishUnreceiptedSubmission(homework,hwId,'uncertain');
+ assert.equal((await reloaded.readUnreceiptedSubmission(scope)).attempt.id,id);
+ assert.equal((await reloaded.readUnreceiptedSubmission(homework)).attempt.id,hwId);
+ record.owner='other';assert.equal((await m.readUnreceiptedSubmission(scope)).attempt.owner,'alice');
+});
+
+test('Canonical warning owners stay bounded after Unicode case expansion and every accepted owner reloads',async()=>{
+ const storage=new Map(),scope={owner:'İ'.repeat(200),scope:'public',problemCode:'A'},id='9a7b317f-e038-4c76-aed4-72fdd399410a';
+ const m=(await fixture(['submission-uncertainty'],{storage})).get('submission-uncertainty');
+ assert.throws(()=>m.beginUnreceiptedSubmission(scope,id),/scope is invalid/i);assert.equal(storage.size,0);
+ const accepted={...scope,owner:'İ'.repeat(100)};
+ const attempt=plain(await m.beginUnreceiptedSubmission(accepted,id));
+ assert.equal(attempt.owner.length,200);
+ await m.finishUnreceiptedSubmission(accepted,id,'uncertain');
+ const fresh=(await fixture(['submission-uncertainty'],{storage})).get('submission-uncertainty');
+ assert.deepEqual(plain(await fresh.readUnreceiptedSubmission(accepted)),{attempt,inFlight:false});
+});
+
+test('Unreceipted warning preflight rejects failed writes without publishing an in-flight submission',async()=>{
+ for(const native of[false,true]){
+  let fail=true,durable=null;const storage=new Map();
+  const stubs=native?{'./transport':{shellInvoke:async()=>async(command,args)=>{if(command==='submission_warning_get')return durable;assert.equal(command,'submission_warning_put');if(fail)throw Error('disk unavailable');durable=args.plaintext;}}}:{};
+  const globals=native?{}:{localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>{if(fail)throw Error('quota');storage.set(k,v);}}};
+  const f=await fixture(['submission-uncertainty'],{storage,stubs,globals}),m=f.get('submission-uncertainty');
+  const scope={owner:'alice',scope:'public',problemCode:'A'},id='9a7b317f-e038-4c76-aed4-72fdd399410a';
+  await assert.rejects(m.beginUnreceiptedSubmission(scope,id));
+  assert.deepEqual(plain(await m.readUnreceiptedSubmission(scope)),{attempt:null,inFlight:false});
+  assert.equal(native?durable:storage.get('delcc-submission-uncertainty-v1:alice')??null,null);
+  fail=false;await m.beginUnreceiptedSubmission(scope,id);assert.equal((await m.readUnreceiptedSubmission(scope)).inFlight,true);
+ }
+});
+
+test('Native-marked warning storage never falls back to browser bytes when its initial bridge is absent',async()=>{
+ for(const marker of['__TAURI_INTERNALS__','__TAURI__']){
+  let browserReads=0,browserWrites=0;
+  const m=(await fixture(['submission-uncertainty'],{globals:{window:{[marker]:{}},localStorage:{getItem(){browserReads++;return null;},setItem(){browserWrites++;}}}})).get('submission-uncertainty');
+  const scope={owner:'alice',scope:'public',problemCode:'A'},id='9a7b317f-e038-4c76-aed4-72fdd399410a';
+  for(const action of[()=>m.readUnreceiptedSubmission(scope),()=>m.beginUnreceiptedSubmission(scope,id),()=>m.listUnreceiptedSubmissions('alice')])await assert.rejects(action,/secure|storage|unavailable/i);
+  assert.equal(browserReads,0);assert.equal(browserWrites,0);
+ }
+});
+
+test('An established native warning store keeps its mode when the bridge disappears',async()=>{
+ let bridge=true,browserReads=0,browserWrites=0;const durable=new Map();
+ const invoke=async(command,args)=>{if(command==='submission_warning_get')return durable.get(args.name)??null;assert.equal(command,'submission_warning_put');durable.set(args.name,args.plaintext);};
+ const m=(await fixture(['submission-uncertainty'],{stubs:{'./transport':{shellInvoke:async()=>bridge?invoke:null}},globals:{localStorage:{getItem(){browserReads++;return null;},setItem(){browserWrites++;}}}})).get('submission-uncertainty');
+ const scope={owner:'alice',scope:'public',problemCode:'A'},id='9a7b317f-e038-4c76-aed4-72fdd399410a';
+ await m.beginUnreceiptedSubmission(scope,id);await m.finishUnreceiptedSubmission(scope,id,'uncertain');bridge=false;
+ await assert.rejects(m.readUnreceiptedSubmission(scope));await assert.rejects(m.beginUnreceiptedSubmission(scope,'4c0a22df-965e-4a5b-877b-5b8b4e587822',id));
+ assert.equal(browserReads,0);assert.equal(browserWrites,0);assert.equal(durable.size,1);
+});
+
+test('Malformed unreceipted warning data blocks reads and mutations without resetting stored evidence',async()=>{
+ const scope={owner:'alice',scope:'public',problemCode:'A'},id='9a7b317f-e038-4c76-aed4-72fdd399410a';
+ const attempt={...scope,id,createdAt:Date.now()};
+ const invalid=['','{broken','x'.repeat(64*1024+1),'null',JSON.stringify({version:2,attempts:[attempt]}),JSON.stringify({version:1,attempts:[attempt],source:'must preserve unknown envelope data'}),JSON.stringify({version:1}),JSON.stringify({version:1,attempts:[{...attempt,source:'must not be accepted'}]}),JSON.stringify({version:1,attempts:[attempt,{...attempt,id:'4c0a22df-965e-4a5b-877b-5b8b4e587822'}]}),JSON.stringify({version:1,attempts:[attempt,{...attempt,problemCode:'B'}]}),JSON.stringify({version:1,attempts:[{...attempt,scope:'contest:c1'}]})];
+ for(const native of[false,true])for(const raw of invalid){
+  let durable=raw,writes=0;const key='delcc-submission-uncertainty-v1:alice',storage=new Map([[key,raw]]);
+  const stubs=native?{'./transport':{shellInvoke:async()=>async(command,args)=>{if(command==='submission_warning_get')return durable;assert.equal(command,'submission_warning_put');writes++;durable=args.plaintext;}}}:{};
+  const m=(await fixture(['submission-uncertainty'],{storage,stubs})).get('submission-uncertainty');
+  for(const action of[()=>m.readUnreceiptedSubmission(scope),()=>m.beginUnreceiptedSubmission(scope,id),()=>m.acknowledgeUnreceiptedSubmission(scope,id),()=>m.finishUnreceiptedSubmission(scope,id,'accepted')])await assert.rejects(action);
+  assert.equal(native?durable:storage.get(key),raw);assert.equal(writes,0);
+ }
+});
+
+test('Unreceipted warning attempts serialize competing sends and require the exact acknowledged predecessor',async()=>{
+ const storage=new Map(),m=(await fixture(['submission-uncertainty'],{storage})).get('submission-uncertainty');
+ const scope={owner:'alice',scope:'homework:c1',problemCode:'A'},first='9a7b317f-e038-4c76-aed4-72fdd399410a',second='4c0a22df-965e-4a5b-877b-5b8b4e587822';
+ const results=await Promise.allSettled([m.beginUnreceiptedSubmission(scope,first),m.beginUnreceiptedSubmission(scope,second)]);
+ assert.equal(results.filter(x=>x.status==='fulfilled').length,1);assert.equal((await m.readUnreceiptedSubmission(scope)).attempt.id,first);
+ await assert.rejects(m.acknowledgeUnreceiptedSubmission(scope,first),/in flight/i);
+ await m.finishUnreceiptedSubmission(scope,first,'uncertain');
+ await assert.rejects(m.beginUnreceiptedSubmission(scope,second),/history/i);
+ await assert.rejects(m.beginUnreceiptedSubmission(scope,second,'8a7b317f-e038-4c76-aed4-72fdd399410a'),/history/i);
+ const replacement=plain(await m.beginUnreceiptedSubmission(scope,second,first.toUpperCase()));
+ await m.finishUnreceiptedSubmission(scope,first,'accepted');
+ const afterStale=plain(await m.readUnreceiptedSubmission(scope));
+ assert.ok(afterStale.attempt,'stale completion must preserve the replacement marker');
+ assert.deepEqual(afterStale,{attempt:replacement,inFlight:true});
+ await m.finishUnreceiptedSubmission(scope,second,'uncertain');
+ await assert.rejects(m.acknowledgeUnreceiptedSubmission(scope,first),/changed/i);
+ await m.acknowledgeUnreceiptedSubmission(scope,second.toUpperCase());
+ assert.deepEqual(plain(await m.readUnreceiptedSubmission(scope)),{attempt:null,inFlight:false});
+});
+
+test('Unreceipted accepted, rejected and never-sent outcomes clear only their own scoped marker',async()=>{
+ for(const outcome of['accepted','rejected','not-sent']){
+  const storage=new Map(),m=(await fixture(['submission-uncertainty'],{storage})).get('submission-uncertainty');
+  const a={owner:'alice',scope:'public',problemCode:'A'},b={...a,scope:'homework:c1'},id='9a7b317f-e038-4c76-aed4-72fdd399410a',other='4c0a22df-965e-4a5b-877b-5b8b4e587822';
+  await m.beginUnreceiptedSubmission(a,id);await m.beginUnreceiptedSubmission(b,other);
+  await m.finishUnreceiptedSubmission(a,id,outcome);
+  assert.deepEqual(plain(await m.readUnreceiptedSubmission(a)),{attempt:null,inFlight:false});
+  assert.equal((await m.readUnreceiptedSubmission(b)).attempt.id,other);assert.equal((await m.readUnreceiptedSubmission(b)).inFlight,true);
+ }
+});
+
+test('Unreceipted completion and acknowledgement write failures preserve warning bytes for a remount',async()=>{
+ let durable=null,fail=false;const scope={owner:'alice',scope:'public',problemCode:'A'},id='9a7b317f-e038-4c76-aed4-72fdd399410a';
+ const stubs={'./transport':{shellInvoke:async()=>async(command,args)=>{if(command==='submission_warning_get')return durable;assert.equal(command,'submission_warning_put');if(fail)throw Error('write refused');durable=args.plaintext;}}};
+ const m=(await fixture(['submission-uncertainty'],{stubs})).get('submission-uncertainty');
+ await m.beginUnreceiptedSubmission(scope,id);const before=durable;fail=true;
+ await assert.rejects(m.finishUnreceiptedSubmission(scope,id,'accepted'));assert.equal(durable,before);
+ assert.equal((await m.readUnreceiptedSubmission(scope)).inFlight,false);
+ await assert.rejects(m.acknowledgeUnreceiptedSubmission(scope,id));assert.equal(durable,before);
+ const fresh=(await fixture(['submission-uncertainty'],{stubs})).get('submission-uncertainty');
+ assert.equal((await fresh.readUnreceiptedSubmission(scope)).attempt.id,id);
+ fail=false;await fresh.acknowledgeUnreceiptedSubmission(scope,id);assert.equal((await fresh.readUnreceiptedSubmission(scope)).attempt,null);
+});
+
+test('Unreceipted warning listeners follow their exact scope and unsubscribe on disposal',async()=>{
+ const m=(await fixture(['submission-uncertainty'])).get('submission-uncertainty');
+ const scope={owner:'alice',scope:'public',problemCode:'A'},id='9a7b317f-e038-4c76-aed4-72fdd399410a';
+ let events=0,other=0;const off=m.onUnreceiptedSubmissionChange({...scope,owner:'ALICE'},()=>events++);
+ m.onUnreceiptedSubmissionChange({...scope,scope:'homework:c1'},()=>other++);
+ m.onUnreceiptedSubmissionChange(scope,()=>{throw Error('retired UI');});
+ await m.beginUnreceiptedSubmission(scope,id);await m.finishUnreceiptedSubmission(scope,id,'uncertain');
+ assert.equal(events,2);assert.equal(other,0);off();await m.acknowledgeUnreceiptedSubmission(scope,id);assert.equal(events,2);
+});
+
+test('Unreceipted warning capacity belongs to each owner and manager lists inaccessible scopes without replay data',async()=>{
+ for(const native of[false,true]){
+  const storage=new Map(),durable=new Map();
+  const stubs=native?{'./transport':{shellInvoke:async()=>async(command,args)=>{assert.match(args.name,/^submission-warning-[A-Za-z0-9_-]{43}$/);assert.ok(args.name.length<=64);if(command==='submission_warning_get')return durable.get(args.name)??null;assert.equal(command,'submission_warning_put');durable.set(args.name,args.plaintext);}}}:{};
+  const m=(await fixture(['submission-uncertainty'],{storage,stubs})).get('submission-uncertainty');
+  for(let i=0;i<32;i++){const scope={owner:'alice',scope:'homework:inaccessible-'+i,problemCode:'A'},id=`${i.toString(16).padStart(8,'0')}-e038-4c76-aed4-72fdd399410a`;await m.beginUnreceiptedSubmission(scope,id);await m.finishUnreceiptedSubmission(scope,id,'uncertain');}
+  await assert.rejects(m.beginUnreceiptedSubmission({owner:'alice',scope:'public',problemCode:'overflow'},'9a7b317f-e038-4c76-aed4-72fdd399410a'),/too many/i);
+  const bob={owner:'bob',scope:'public',problemCode:'A'},id='4c0a22df-965e-4a5b-877b-5b8b4e587822';
+  await m.beginUnreceiptedSubmission(bob,id);
+  const a=await m.listUnreceiptedSubmissions(' ALICE '),b=await m.listUnreceiptedSubmissions('bob');
+  assert.equal(a.length,32);assert.equal(b.length,1);assert.equal(b[0].attempt.id,id);assert.equal(b[0].inFlight,true);
+  assert.ok(a.every(x=>x.attempt.scope.startsWith('homework:inaccessible-')&&!x.inFlight));
+  assert.ok(a.every(x=>JSON.stringify(Object.keys(x.attempt).sort())===JSON.stringify(['createdAt','id','owner','problemCode','scope'])));
+  await m.acknowledgeUnreceiptedSubmission(a[0].attempt,a[0].attempt.id);
+  assert.equal((await m.listUnreceiptedSubmissions('alice')).length,31);assert.equal((await m.listUnreceiptedSubmissions('bob')).length,1);
+ }
+});
+
 test('Workspace reads send both opening parameters or neither',async()=>{
  const urls=[];
  const f=await fixture(['api'],{stubs:{'./device':{deviceId:()=>'device-fixture'},'./server-clock':{observeServerTime(){}},

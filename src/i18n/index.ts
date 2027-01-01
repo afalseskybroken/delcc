@@ -457,6 +457,10 @@ export interface Dict {
   "problem.submitUncertain": string;
   "problem.submitUncertainNoReceipt": string;
   "problem.checkedHistory": string;
+  "problem.submissionInFlight": string;
+  "problem.acknowledgeHistory": string;
+  "problem.acknowledgeHistoryConfirm": string;
+  "problem.submissionRecoveryUnavailable": string;
   "problem.pendingTitle": string;
   "problem.pendingLookup": string;
   "problem.pendingRetry": string;

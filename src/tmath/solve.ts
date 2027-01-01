@@ -13,6 +13,7 @@ import type { createEditor } from "./editor";
 import "./solve.css";
 import { logError } from "../lib/applog";
 import { acknowledgePendingSubmissionIntent, listPendingSubmissionIntents, savePendingSubmissionIntent, type PendingSubmissionIntent } from "../lib/submission-intents";
+import { acknowledgeUnreceiptedSubmission, beginUnreceiptedSubmission, finishUnreceiptedSubmission, onUnreceiptedSubmissionChange, readUnreceiptedSubmission, type UnreceiptedSubmission, type UnreceiptedSubmissionOutcome, type UnreceiptedSubmissionScope } from "../lib/submission-uncertainty";
 
 export interface SolveArgs {
   code: string;
@@ -112,13 +113,58 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   const contestMode = !!args.contestKey && !args.submit;
   const contestEligible = () => !contestMode || ((args.participationId ?? 0) > 0
     && Number.isSafeInteger(args.participationId) && args.beforeDeadline?.() !== false);
-  let pendingLoading = contestMode && !!args.username?.trim();
+  let pendingLoading = !!args.username?.trim();
   let unresolved = false;
   let forbidden: string[] = [];
   let blocked = false;
   const violates = (code: string) => forbidden.some(word => code.includes(word));
   const pendingOwner = String(args.username ?? "").trim();
+  const noReceiptScope: UnreceiptedSubmissionScope | null = contestMode ? null : {
+    owner: pendingOwner, scope: args.submit ? args.draftScope ?? "" : "public", problemCode: args.code,
+  };
+  let noReceiptAttempt: UnreceiptedSubmission | null = null;
+  let noReceiptInFlight = false, noReceiptBlocked = false, noReceiptPaintVersion = 0;
   const pendingHost = (): HTMLElement | null => host.querySelector<HTMLElement>("[data-pending-intents]");
+  const paintNoReceiptPending = async (): Promise<void> => {
+    const pane = pendingHost();
+    if (!pane || !noReceiptScope || disposed || !ownsSession()) return;
+    const generation = ++noReceiptPaintVersion;
+    const alive = () => !disposed && ownsSession() && pane.isConnected && generation === noReceiptPaintVersion;
+    pendingLoading = true; controls();
+    try {
+      const state = await readUnreceiptedSubmission(noReceiptScope);
+      if (!alive()) return;
+      noReceiptAttempt = state.attempt; noReceiptInFlight = state.inFlight; noReceiptBlocked = false;
+      uncertainWithoutReceipt = !!state.attempt;
+      pane.replaceChildren(); pane.hidden = !state.attempt && !state.inFlight;
+      if (state.attempt || state.inFlight) {
+        const warning = document.createElement("p"); warning.className = "tm-error"; warning.setAttribute("role", "status");
+        warning.textContent = t(state.inFlight ? "problem.submissionInFlight" : "problem.submitUncertainNoReceipt"); pane.append(warning);
+        const history = document.createElement("button"); history.type = "button"; history.className = "tm-button"; history.textContent = t("subs.title");
+        history.onclick = () => { if (alive()) { saved(); args.onSubmissions(); } }; pane.append(history);
+        if (state.attempt) {
+          const attemptId = state.attempt.id;
+          const acknowledge = document.createElement("button"); acknowledge.type = "button"; acknowledge.className = "tm-button";
+          acknowledge.dataset.acknowledgeHistory = ""; acknowledge.textContent = t("problem.acknowledgeHistory"); acknowledge.disabled = state.inFlight || submitting || pendingBusy;
+          acknowledge.onclick = () => {
+            if (!alive() || noReceiptInFlight || submitting || pendingBusy || !window.confirm(t("problem.acknowledgeHistoryConfirm"))) return;
+            pendingBusy = true; acknowledge.disabled = true; controls();
+            void acknowledgeUnreceiptedSubmission(noReceiptScope, attemptId).catch(error => { if (alive()) note(error instanceof Error ? error.message : String(error), "error"); }).finally(() => {
+              pendingBusy = false; if (!disposed && ownsSession()) { controls(); void paintNoReceiptPending(); }
+            });
+          };
+          pane.append(acknowledge);
+        }
+      }
+    } catch (error) {
+      if (!alive()) return;
+      noReceiptBlocked = true; pane.replaceChildren(); pane.hidden = false;
+      const warning = document.createElement("p"); warning.className = "tm-error"; warning.setAttribute("role", "alert");
+      warning.textContent = t("problem.submissionRecoveryUnavailable") + " " + (error instanceof Error ? error.message : String(error)); pane.append(warning);
+      const retry = document.createElement("button"); retry.type = "button"; retry.className = "tm-button"; retry.textContent = t("common.retry");
+      retry.onclick = () => { if (alive()) void paintNoReceiptPending(); }; pane.append(retry);
+    } finally { if (alive()) { pendingLoading = false; controls(); } }
+  };
   // Official only enables resend while the same participation is still active and
   // the problem remains submit-eligible. Receipt lookup stays available after the
   // deadline because it is read-only.
@@ -131,6 +177,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       && !violates(row.source);
   };
   const paintPending = async (): Promise<void> => {
+    if (noReceiptScope) { await paintNoReceiptPending(); return; }
     const pane = pendingHost();
     if (!pane || !pendingOwner || !args.contestKey || !contestMode) return;
     pendingLoading = true;
@@ -309,8 +356,8 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   function controls(): void {
     if (disposed || !ownsSession() || !fallback) return;
     const canSubmit = !("can_submit" in problem) || problem.can_submit !== false;
-    $("[data-submit]").toggleAttribute("disabled", submitting || pendingLoading || pendingBusy || blocked || debugging || debugBusy || !language || !canSubmit || !contestEligible() || ("statement_hidden" in problem && !!problem.statement_hidden));
-    $("[data-submit]").textContent = t(submitting ? "problem.submitting" : unresolved ? "problem.newSubmit" : "problem.submit");
+    $("[data-submit]").toggleAttribute("disabled", submitting || pendingLoading || pendingBusy || noReceiptInFlight || noReceiptBlocked || blocked || debugging || debugBusy || !language || !canSubmit || !contestEligible() || ("statement_hidden" in problem && !!problem.statement_hidden));
+    $("[data-submit]").textContent = t(submitting ? "problem.submitting" : unresolved || uncertainWithoutReceipt ? "problem.newSubmit" : "problem.submit");
     paintDrafts(); // pass #103: the drafts bar follows the busy states
     // pass #58: the language pill can't take the disabled attribute — a lock class drives
     // the styling and switchLanguage() re-checks the same conditions
@@ -724,7 +771,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   // official iE: submit goes through a confirm dialog (Radix Dialog; Esc / outside click = back)
   function confirmSubmit(): void {
     if (submitting || debugging || debugBusy || disposed || !ownsSession() || switchingLanguage || !language) return;
-    if (pendingLoading || pendingBusy || violates(source()) || !contestEligible()) return;
+    if (pendingLoading || pendingBusy || noReceiptInFlight || noReceiptBlocked || violates(source()) || !contestEligible()) return;
     if (host.querySelector("dialog[data-confirm-submit]")) return;
     // pass #99 (1.1.0 parity): file-I/O problems require the source to reference the
     // judge's input/output file names before submit — official blocks the submit; so
@@ -746,8 +793,9 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     dlg.querySelector<HTMLButtonElement>('[data-confirm="back"]')!.onclick = () => dlg.close();
     const yes = dlg.querySelector<HTMLButtonElement>('[data-confirm="yes"]')!;
     const checkedHistory = dlg.querySelector<HTMLInputElement>("[data-history-checked]");
+    const acknowledgedAttemptId = noReceiptAttempt?.id;
     if (checkedHistory) checkedHistory.onchange = () => { yes.disabled = !checkedHistory.checked; };
-    yes.onclick = () => { if (checkedHistory && !checkedHistory.checked) return; dlg.close(); void submit(); };
+    yes.onclick = () => { if (checkedHistory && !checkedHistory.checked) return; dlg.close(); void submit(checkedHistory?.checked ? acknowledgedAttemptId : undefined); };
     dlg.showModal();
   }
 
@@ -860,15 +908,23 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     } finally { await finishLocal(); }
   }
 
-  async function submit(): Promise<void> {
+  async function submit(acknowledgedAttemptId?: string): Promise<void> {
     if (submitting || debugging || debugBusy || disposed || !ownsSession() || switchingLanguage || !language) return;
-    const code = source();
-    if (pendingLoading || pendingBusy || violates(code) || !contestEligible()) return;
+    const code = source(), submitLanguage = language, submitProvider = args.submit;
+    const contestKey = args.contestKey, problemCode = args.code;
+    if (pendingLoading || pendingBusy || noReceiptInFlight || noReceiptBlocked || violates(code) || !contestEligible()) return;
     if (!code.trim()) { note(t("problem.emptySource"), "error"); return; }
     if (("can_submit" in problem && !problem.can_submit) || ("statement_hidden" in problem && problem.statement_hidden)) return;
     submitting = true; saved(); controls();
     note(t("problem.submitting"));
     let savedIntentId: string | undefined;
+    let noReceiptAttemptId: string | undefined, dispatched = false, noReceiptFinished = false;
+    const finishNoReceipt = async (outcome: UnreceiptedSubmissionOutcome): Promise<boolean> => {
+      if (!noReceiptScope || !noReceiptAttemptId || noReceiptFinished) return true;
+      noReceiptFinished = true;
+      try { await finishUnreceiptedSubmission(noReceiptScope, noReceiptAttemptId, outcome); return true; }
+      catch { return false; } // Keep the durable warning when local cleanup fails.
+    };
     try {
       let result: SubmitResponse;
       // The workspace can rotate this getter during the durable write. Never
@@ -878,13 +934,23 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
         ? newSubmissionIntentKey() : undefined;
       // Read credentials before publishing a recovery record. A logged-out or
       // expired session must not leave a pending item for a request that never ran.
-      const submitToken = args.submit ? null : token();
+      const submitToken = token();
+      if (noReceiptScope) {
+        const attempt = await beginUnreceiptedSubmission(noReceiptScope, newSubmissionIntentKey(), acknowledgedAttemptId);
+        noReceiptAttemptId = attempt.id;
+        // The homework provider reads the current token synchronously. Fence it
+        // immediately after the durable write so an old pane cannot submit as a
+        // replacement account, even though that provider owns its endpoint.
+        if (disposed || !ownsSession() || !contestEligible() || violates(code) || ("can_submit" in problem && !problem.can_submit) || ("statement_hidden" in problem && problem.statement_hidden)) {
+          throw new Error(t("problem.submitDenied"));
+        }
+      }
       // Persist the exact retry payload before sending. If durable storage is
       // unavailable or capped, fail closed rather than risk an unrecoverable POST.
-      if (intentKey && args.contestKey && participationId) {
+      if (intentKey && contestKey && participationId) {
         await savePendingSubmissionIntent({
-          id: intentKey, owner: args.username, contestKey: args.contestKey,
-          problemCode: args.code, languageKey: language, participationId,
+          id: intentKey, owner: pendingOwner, contestKey,
+          problemCode, languageKey: submitLanguage, participationId,
           source: code, createdAt: Date.now(),
         });
         savedIntentId = intentKey;
@@ -893,15 +959,18 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
           throw new Error(t("problem.submitDenied"));
         }
       }
-      result = args.submit
-        ? await args.submit(language, code)
-        : args.contestKey && intentKey && participationId
-          ? await api.submitContestRecovering(submitToken!,args.contestKey,args.code,language,code,participationId,intentKey)
-          : args.contestKey
-            ? await api.submitContest(submitToken!,args.contestKey,args.code,language,code,args.participationId)
-            : await api.submitPublic(submitToken!,args.code,language,code);
+      dispatched = true;
+      result = submitProvider
+        ? await submitProvider(submitLanguage, code)
+        : contestKey && intentKey && participationId
+          ? await api.submitContestRecovering(submitToken,contestKey,problemCode,submitLanguage,code,participationId,intentKey)
+          : contestKey
+            ? await api.submitContest(submitToken,contestKey,problemCode,submitLanguage,code,participationId)
+            : await api.submitPublic(submitToken,problemCode,submitLanguage,code);
+      if (!Number.isSafeInteger(result?.submission_id) || result.submission_id <= 0) throw new SubmissionOutcomeUncertainError();
+      const warningRemoved = await finishNoReceipt("accepted");
       if (disposed || !ownsSession()) return;
-      if (!Number.isSafeInteger(result.submission_id) || result.submission_id <= 0) throw new Error(t("errors.invalid"));
+      if (!warningRemoved) note(t("problem.pendingNotRemoved"));
       if (savedIntentId) {
         // A receipt was returned; local acknowledgement is safe only now. If cleanup
         // fails, keep the record visible for another receipt read instead of masking success.
@@ -912,14 +981,15 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       submittedHere++; // official decrements the counter on an accepted submission
       // pass #92: remember the language for the next problem's default (the user's own
       // submission language beats the first-allowed fallback)
-      write("delcc-tmath-last-lang", language);
+      write("delcc-tmath-last-lang", submitLanguage);
       // pass #58 (He: Official jumps to the Submissions tab upon submit) — no local
       // verdict box, no watch loop; the Submissions view is the judging surface
       args.onSubmissions();
     } catch(e) {
       if (e instanceof SubmissionOutcomeUncertainError) {
+        await finishNoReceipt(dispatched ? "uncertain" : "not-sent");
         if (!disposed && ownsSession()) {
-          uncertainWithoutReceipt = !savedIntentId;
+          uncertainWithoutReceipt = !!noReceiptAttemptId;
           await paintPending();
           note(t(uncertainWithoutReceipt ? "problem.submitUncertainNoReceipt" : "problem.submitUncertain"), "error");
         }
@@ -928,13 +998,19 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
         // Session changes, malformed success payloads and transport failures keep
         // it available because the judge may already have accepted the POST.
         const definiteFailure = e instanceof ApiError && e.status !== 408 && e.status < 500;
+        const warningRemoved = await finishNoReceipt(!dispatched ? "not-sent" : definiteFailure ? "rejected" : "uncertain");
         if (definiteFailure && savedIntentId) {
           try { await acknowledgePendingSubmissionIntent(savedIntentId, pendingOwner); } catch { /* retain */ }
         }
-        if (!disposed && ownsSession()) { const el = $("[data-solve-status]"); el.hidden = false; el.classList.add("tm-error"); el.innerHTML = errorBox(e); await paintPending(); }
+        if (!disposed && ownsSession()) { const el = $("[data-solve-status]"); el.hidden = false; el.classList.add("tm-error"); el.innerHTML = errorBox(e) + (warningRemoved ? "" : `<p>${text("problem.pendingNotRemoved")}</p>`); await paintPending(); }
       }
     }
-    finally { submitting = false; if (!disposed) controls(); }
+    finally {
+      // Disposal and session replacement cannot strand the runtime claim or
+      // clear a newer attempt. A dispatched stale completion stays uncertain.
+      await finishNoReceipt(dispatched ? "uncertain" : "not-sent");
+      submitting = false; if (!disposed && ownsSession()) { controls(); if (noReceiptScope) void paintPending(); }
+    }
   }
 
   async function mountEditor(): Promise<void> {
@@ -1444,10 +1520,15 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
 
   window.addEventListener("beforeunload",e=>{ if (dirty) { saved(); if (dirty) { e.preventDefault(); e.returnValue = ""; } } },{signal:listeners.signal});
   window.addEventListener("pagehide",saved,{signal:listeners.signal});
+  let unsubscribeUncertainty = () => {};
+  if (noReceiptScope) {
+    try { unsubscribeUncertainty = onUnreceiptedSubmissionChange(noReceiptScope, () => { if (!disposed && ownsSession()) void paintPending(); }); }
+    catch { /* Initial warning read displays invalid scope/storage failures. */ }
+  }
   void load();
   return () => {
     if (disposed) return;
-    disposed = true; saved(); listeners.abort(); statement?.dispose(); editor?.dispose();
+    disposed = true; saved(); unsubscribeUncertainty(); listeners.abort(); statement?.dispose(); editor?.dispose();
     if (debugRequestId) { const requestId = debugRequestId; debugRequestId = null; void cph.debugStop(requestId).catch(() => {}); }
     delete host.dataset.debugShortcuts;
     // F2 (the Gemini audit): a run in flight must be cancelled on disposal — the

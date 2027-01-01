@@ -16,7 +16,7 @@
     "lint": "eslint src --max-warnings=0",
     "format": "prettier --write src/lib/app-updates.ts src/tmath/update-settings.ts src/tmath/profile-links.ts src/tmath/profile-content.ts src/tmath/remote-media.ts src/tmath/md.ts scripts/test-app-updates.mjs scripts/test-profile-ui.mjs scripts/test-process.mjs eslint.config.mjs scripts/check.mjs scripts/worker-process.mjs",
     "format:check": "prettier --check src/lib/app-updates.ts src/tmath/update-settings.ts src/tmath/profile-links.ts src/tmath/profile-content.ts src/tmath/remote-media.ts src/tmath/md.ts scripts/test-app-updates.mjs scripts/test-profile-ui.mjs scripts/test-process.mjs eslint.config.mjs scripts/check.mjs scripts/worker-process.mjs",
-    "format:rust:check": "rustfmt --check --edition 2021 src-tauri/src/updates.rs src-tauri/src/execution_consent.rs src-tauri/src/toolchain_path.rs",
+    "format:rust:check": "rustfmt --check --edition 2021 src-tauri/src/updates.rs src-tauri/src/execution_consent.rs src-tauri/src/toolchain_path.rs src-tauri/src/submission_warnings.rs",
     "check": "node scripts/check.mjs",
     "check:native": "node scripts/check.mjs --native"
   },

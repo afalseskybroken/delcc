@@ -42,6 +42,7 @@ try {
   page.on("pageerror", e => errors.push(String(e)));
   await page.route("**/*", r => new URL(r.request().url()).hostname === "127.0.0.1" ? r.continue() : r.abort());
   await page.goto(`${server.resolvedUrls.local[0]}__editor_test__`);
+  if (!process.env.DELCC_UNCERTAINTY_ONLY) {
   const boot = () => page.evaluate(async () => {
     await import("/src/app.css");
     await import("/src/tmath/tmath.css");
@@ -338,8 +339,146 @@ try {
   assert.equal(await page.locator(".tm-pending-intent-row").count(), 0);
   await page.evaluate(() => window.disposeSolve());
   assert.deepEqual(errors, []);
+  }
+  await page.evaluate(async () => {
+    await import("/src/app.css"); await import("/src/tmath/tmath.css");
+    const { mountSolve } = await import("/src/tmath/solve.ts");
+    const { loadPreferences, applyPreferences } = await import("/src/tmath/preferences.ts");
+    const { api, SubmissionOutcomeUncertainError } = await import("/src/lib/api.ts");
+    const warnings = await import("/src/lib/submission-uncertainty.ts");
+    const auth = await import("/src/lib/auth.ts");
+    window.uncertaintyRequests = []; window.uncertaintyRedirects = 0; window.uncertaintyWrites = 0;
+    window.uncertaintyStore = new Map(); window.uncertaintyMode = "uncertain";
+    window.__TAURI_INTERNALS__ ??= {};
+    window.__TAURI_INTERNALS__.invoke = async (command, payload) => {
+      if (command === "submission_warning_get") return window.uncertaintyStore.get(payload.name) ?? null;
+      if (command === "submission_warning_put") {
+        if (payload.name.startsWith("submission-warning-")) {
+          window.uncertaintyWrites++;
+          if (window.uncertaintyFailWrite) throw Error("fixture warning write failed");
+          if (window.uncertaintyHoldWrite) { window.uncertaintyHoldWrite = false; await new Promise(resolve => { window.uncertaintyReleaseWrite = resolve; }); }
+        }
+        window.uncertaintyStore.set(payload.name, payload.plaintext); return;
+      }
+      if (command === "cph_detect") return [];
+      throw Error("unexpected uncertainty fixture command: " + command);
+    };
+    const post = async (lane, language, source) => {
+      const saved = [...window.uncertaintyStore.entries()].filter(([key]) => key.startsWith("submission-warning-")).map(([,value]) => JSON.parse(value));
+      const request = { lane, language, source, saved }; window.uncertaintyRequests.push(request);
+      if (window.uncertaintyMode === "hold") return new Promise((resolve, reject) => { window.uncertaintyResolve = resolve; window.uncertaintyReject = reject; });
+      if (window.uncertaintyMode === "accepted") return { submission_id: 271 };
+      if (window.uncertaintyMode === "invalid") return { detail: "accepted without ID" };
+      throw new SubmissionOutcomeUncertainError();
+    };
+    api.submitPublic = (_token, _code, language, source) => post("public", language, source);
+    api.submissions = async () => [];
+    api.contestSubmissionIntent = async () => { throw Error("receipt read was invented"); };
+    api.retryContestSubmissionIntent = async () => { throw Error("automatic retry was invented"); };
+    applyPreferences({ ...loadPreferences(), theme: "dark", locale: "en-US" });
+    window.uncertaintyMount = ({ owner = "alice", lane = "public", contest = "c1", code = "UNCERTAINTY-A", replaceSession = true } = {}) => {
+      window.disposeSolve?.(); window.editorFixture?.dispose();
+      if (replaceSession) auth.seed({ access_token: "offline-" + owner, refresh_token: "offline-" + owner });
+      window.uncertaintyScope = { owner, scope: lane === "public" ? "public" : "homework:" + contest, problemCode: code };
+      document.querySelector("#app").innerHTML = '<div class="tm-shell"><main class="tm-content tm-main"></main></div>';
+      window.disposeSolve = mountSolve(document.querySelector("main"), {
+        code, username: owner, contestKey: lane === "public" ? null : contest, participationId: null, preferences: loadPreferences(),
+        onSubmissions() { window.uncertaintyRedirects++; },
+        ...(lane === "homework" ? { draftScope: "homework:" + contest, submit: (language, source) => post("homework:" + contest, language, source) } : {}),
+        loadDetail: async () => ({ code, name: "Uncertainty fixture", statement: "Calculate.", time_limit: 1, memory_limit: 65536,
+          io_method: { method: "standard" }, allowed_languages: ["PY3"], can_submit: true }),
+      });
+    };
+    window.uncertaintyRead = () => warnings.readUnreceiptedSubmission(window.uncertaintyScope);
+    window.uncertaintyMount();
+  });
+  const uncertaintyReady = async () => {
+    await page.waitForSelector("[data-monaco] .monaco-editor");
+    await page.waitForFunction(() => !document.querySelector("[data-submit]").disabled);
+    await page.evaluate(() => window.fixtureMonaco.getModels().find(model => !model.isDisposed()).setValue("print(271)"));
+  };
+  const uncertaintyMount = async options => { await page.evaluate(value => window.uncertaintyMount(value), options); await uncertaintyReady(); };
+  const uncertaintyConfirm = async (history = false) => {
+    await page.locator("[data-submit]").click();
+    const checkbox = page.locator("[data-history-checked]");
+    if (await checkbox.count()) {
+      assert.ok(await page.locator('[data-confirm="yes"]').isDisabled());
+      if (history) await checkbox.check();
+    }
+    if (history || !await checkbox.count()) await page.locator('[data-confirm="yes"]').click();
+  };
+  await uncertaintyReady();
+  await uncertaintyConfirm();
+  await page.waitForSelector("[data-acknowledge-history]:enabled");
+  assert.equal(await page.evaluate(() => window.uncertaintyRequests.length), 1);
+  assert.equal(await page.evaluate(() => window.uncertaintyRequests[0].saved[0].attempts[0].scope), "public");
+  assert.deepEqual(await page.evaluate(() => Object.keys(window.uncertaintyRequests[0].saved[0].attempts[0]).sort()), ["createdAt", "id", "owner", "problemCode", "scope"]);
+  await uncertaintyMount({});
+  await uncertaintyConfirm();
+  assert.ok(await page.locator("[data-history-checked]").count(), "remount restores warning acknowledgement");
+  assert.equal(await page.evaluate(() => window.uncertaintyRequests.length), 1);
+  await page.locator('[data-confirm="back"]').click();
+  for (const options of [{ owner: "bob" }, { lane: "homework", contest: "c1" }, { code: "UNCERTAINTY-B" }]) {
+    await uncertaintyMount(options); await page.locator("[data-submit]").click();
+    assert.equal(await page.locator("[data-history-checked]").count(), 0, "unrelated owner/lane/problem has no inherited warning");
+    await page.locator('[data-confirm="back"]').click();
+  }
+  await uncertaintyMount({ lane: "homework", contest: "c1" });
+  await uncertaintyConfirm(); await page.waitForSelector("[data-acknowledge-history]:enabled");
+  await uncertaintyMount({ lane: "homework", contest: "c2" });
+  await page.locator("[data-submit]").click(); assert.equal(await page.locator("[data-history-checked]").count(), 0);
+  await page.locator('[data-confirm="back"]').click();
+  await uncertaintyMount({ lane: "homework", contest: "c1" });
+  const requestCount = await page.evaluate(() => window.uncertaintyRequests.length);
+  page.once("dialog", dialog => dialog.accept()); await page.locator("[data-acknowledge-history]").click();
+  await page.waitForFunction(() => !document.querySelector("[data-acknowledge-history]"));
+  assert.equal(await page.evaluate(() => window.uncertaintyRequests.length), requestCount, "history acknowledgement never posts");
+  await page.evaluate(() => { window.uncertaintyMode = "hold"; });
+  await uncertaintyConfirm(); await page.waitForFunction(n => window.uncertaintyRequests.length === n + 1, requestCount);
+  await page.evaluate(() => window.uncertaintyMount({ lane: "homework", contest: "c1", replaceSession: false }));
+  await page.waitForSelector("[data-monaco] .monaco-editor");
+  await page.waitForSelector("[data-acknowledge-history]:disabled");
+  assert.ok(await page.locator("[data-submit]").isDisabled(), "remount cannot resend while the original POST is in flight");
+  await page.evaluate(() => window.uncertaintyResolve({ submission_id: 272 }));
+  await page.waitForFunction(() => !document.querySelector("[data-submit]").disabled && !document.querySelector("[data-acknowledge-history]"));
+  assert.equal(await page.evaluate(() => window.uncertaintyRedirects), 0, "disposed success clears its warning without redirecting the replacement pane");
+  await uncertaintyMount({});
+  const old = await page.evaluate(async () => (await window.uncertaintyRead()).attempt.id);
+  await page.evaluate(() => { window.uncertaintyMode = "uncertain"; });
+  const beforeManual = await page.evaluate(() => window.uncertaintyRequests.length);
+  await uncertaintyConfirm(true); await page.waitForSelector("[data-acknowledge-history]:enabled");
+  assert.equal(await page.evaluate(() => window.uncertaintyRequests.length), beforeManual + 1);
+  assert.notEqual(await page.evaluate(async () => (await window.uncertaintyRead()).attempt.id), old, "manual resend records a distinct attempt");
+  await uncertaintyMount({ code: "UNCERTAINTY-WRITE" });
+  const beforeFail = await page.evaluate(() => window.uncertaintyRequests.length);
+  await page.evaluate(() => { window.uncertaintyFailWrite = true; });
+  await uncertaintyConfirm();
+  await page.waitForFunction(() => document.querySelector("[data-solve-status]").textContent.includes("fixture warning write failed"));
+  assert.equal(await page.evaluate(() => window.uncertaintyRequests.length), beforeFail, "failed durable preflight prevents POST");
+  await page.evaluate(() => { window.uncertaintyFailWrite = false; });
+  await uncertaintyMount({ code: "UNCERTAINTY-STALE" });
+  await page.evaluate(() => { window.uncertaintyHoldWrite = true; });
+  await uncertaintyConfirm(); await page.waitForFunction(() => !!window.uncertaintyReleaseWrite);
+  await page.evaluate(() => { window.disposeSolve(); window.uncertaintyReleaseWrite(); });
+  await page.waitForFunction(async () => !(await window.uncertaintyRead()).attempt);
+  assert.equal(await page.evaluate(() => window.uncertaintyRequests.length), beforeFail, "disposal during preflight prevents POST and removes its unsent marker");
+  await uncertaintyMount({ code: "UNCERTAINTY-SESSION", lane: "homework" });
+  await page.evaluate(() => { window.uncertaintyHoldWrite = true; window.uncertaintyReleaseWrite = null; });
+  await uncertaintyConfirm(); await page.waitForFunction(() => !!window.uncertaintyReleaseWrite);
+  await page.evaluate(async () => {
+    const auth = await import("/src/lib/auth.ts");
+    auth.seed({ access_token: "replacement-account", refresh_token: "replacement-account" });
+    window.uncertaintyReleaseWrite();
+  });
+  await page.waitForFunction(async () => !(await window.uncertaintyRead()).attempt);
+  assert.equal(await page.evaluate(() => window.uncertaintyRequests.length), beforeFail, "account replacement during homework preflight prevents provider POST and clears only its unsent marker");
+  await page.evaluate(() => window.disposeSolve());
+  assert.deepEqual(errors, []);
+  console.log("Public/homework uncertainty: preflight, navigation/remount, scope isolation, history acknowledgement, manual resend and stale ownership passed.");
+  if (!process.env.DELCC_UNCERTAINTY_ONLY) {
   console.log("File I/O: statement retry, runtime errors, manual and CPH runs passed.");
   console.log("Contest toolbar, pending receipt warning, literal forbidden words and overlapping markers passed.");
+  }
 } finally {
   await browser?.close();
   await server.close();

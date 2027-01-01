@@ -28,6 +28,15 @@ let cache: Store | null = null;
 let chain: Promise<void> = Promise.resolve();
 let readChain: Promise<Store> | null = null;
 
+async function storeInvoke(): Promise<Awaited<ReturnType<typeof shellInvoke>>> {
+  const invoke = await shellInvoke();
+  // A failed desktop bridge probe must not hide native records or move the
+  // exact retry source into browser storage. Pin the first backend selection.
+  if (secureMode === null) secureMode = invoke !== null || (typeof window !== "undefined" && ("__TAURI__" in window || (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ != null));
+  if (secureMode && !invoke) throw new Error("Secure storage is unavailable; pending submissions cannot be checked safely.");
+  return secureMode ? invoke : null;
+}
+
 function byteLength(value: string): number { return new TextEncoder().encode(value).byteLength; }
 function validIntent(value: unknown): value is PendingSubmissionIntent {
   if (!value || typeof value !== "object") return false;
@@ -47,13 +56,11 @@ function freshIntent(value: PendingSubmissionIntent): boolean {
 }
 
 async function readStore(): Promise<Store> {
+  const invoke = await storeInvoke();
   if (cache) return cache;
   if (!readChain) readChain = (async () => {
-  if (secureMode === null) secureMode = (await shellInvoke()) !== null;
   let raw: string | null = null;
-  if (secureMode) {
-    const invoke = await shellInvoke();
-    if (!invoke) throw new Error("Secure storage is unavailable; pending submissions cannot be checked safely.");
+  if (invoke) {
     raw = await invoke("secure_get", { name: STORE_NAME }) as string | null;
   } else {
     try { raw = localStorage.getItem(LOCAL_KEY); } catch { throw new Error("Local recovery storage is unavailable."); }
@@ -90,10 +97,8 @@ async function readStore(): Promise<Store> {
 async function persist(next: Store): Promise<void> {
   const raw = JSON.stringify(next);
   if (byteLength(raw) > MAX_STORE_BYTES) throw new Error("Pending submission recovery storage is full. Resolve an existing pending submission first.");
-  if (secureMode === null) secureMode = (await shellInvoke()) !== null;
-  if (secureMode) {
-    const invoke = await shellInvoke();
-    if (!invoke) throw new Error("Pending submission recovery could not be saved securely; no submission was sent.");
+  const invoke = await storeInvoke();
+  if (invoke) {
     await invoke("secure_put", { name: STORE_NAME, plaintext: raw });
   } else {
     try { localStorage.setItem(LOCAL_KEY, raw); }
@@ -138,7 +143,7 @@ export function acknowledgePendingSubmissionIntent(id: string, owner: string): P
   return serialized(async () => {
     const current = await readStore();
     const wanted = owner.trim().toLocaleLowerCase("en-US");
-    const match = current.intents.find(x => x.id === id && x.owner.toLocaleLowerCase("en-US") === wanted);
+    const match = current.intents.find(x => x.id.toLowerCase() === id.toLowerCase() && x.owner.toLocaleLowerCase("en-US") === wanted);
     if (!match) return;
     await persist({ version: 1, intents: current.intents.filter(x => x !== match) });
   });

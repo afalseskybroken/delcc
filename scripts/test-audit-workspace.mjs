@@ -38,6 +38,7 @@ const code = Object.fromEntries(['syncContestState', 'workspace', 'solve', 'drop
 code.shell = method('shell');
 code.go = method('go');
 code.problems = method('problems');
+code.submissions = method('submissions');
 {
   const file = 'src/main.ts';
   const declarations = ['MATH_HINT', 'MATH_DISPLAY_RE', 'MATH_INLINE_RE', 'collectMath'].map(name => {
@@ -53,7 +54,8 @@ code.homework = moduleFactory('src/tmath/homework.ts', 'mountHomework');
 code.community = moduleFactory('src/tmath/community.ts', 'mountCommunity');
 {
   const { node, sf } = named(APP, 'submissions');
-  const statements = [...node.body.statements];
+  const feed = [...node.body.statements].find(statement => ts.isTryStatement(statement));
+  const statements = [...(feed ? feed.tryBlock.statements : node.body.statements)];
   const start = statements.findIndex(s => s.getText(sf).startsWith('let refreshInFlight'));
   assert.ok(start >= 0, 'submission refresh lifecycle has ownership state');
   code.submissionRefresh = compile('return function () {' + statements.slice(start).map(s => s.getText(sf)).join('\n') + '\nreturn {quietRefresh}; };');
@@ -96,7 +98,7 @@ async function test(name, run) {
         esc, button: (key, action) => '<button data-action="' + action + '">' + key + '</button>',
         empty: (key = 'common.empty') => '<p>' + key + '</p>', loading: () => '<p>Loading</p>',
         errorBox: error => '<p role="alert">' + esc(error.message ?? error) + '</p>', date: value => String(value ?? ''),
-        logInfo() {}, logError: error => h.errors.push(error), attachDebug() {},
+        logInfo() {}, logError: error => h.errors.push(error), attachDebug() {}, spaceFeed() {},
         PAGE_SIZE: 20, getLocale: () => 'en-US', ratingStyle: () => '', fmtRateCol: String, ...overrides,
       });
       h.make = (name, env = {}) => { const scope = h.env(env); return new Function(...Object.keys(scope), h.code[name])(...Object.values(scope)); };
@@ -141,13 +143,13 @@ try {
 
   await test('uncertain public or homework resend requires an explicit history acknowledgement', async page => {
     const result = await page.evaluate(() => {
-      let posted = 0;
-      h.make('confirmSubmit',{host:h.host,submitting:false,debugging:false,debugBusy:false,disposed:false,ownsSession:()=>true,switchingLanguage:false,language:'PY3',pendingLoading:false,pendingBusy:false,violates:()=>false,source:()=> 'print(1)',contestEligible:()=>true,problem:{name:'A'},args:{code:'A'},unresolved:false,uncertainWithoutReceipt:true,submit:()=>posted++})();
+      let posted = 0,acknowledged;
+      h.make('confirmSubmit',{host:h.host,submitting:false,debugging:false,debugBusy:false,disposed:false,ownsSession:()=>true,switchingLanguage:false,language:'PY3',pendingLoading:false,pendingBusy:false,noReceiptInFlight:false,noReceiptBlocked:false,noReceiptAttempt:{id:'attempt-owned-at-confirm'},violates:()=>false,source:()=> 'print(1)',contestEligible:()=>true,problem:{name:'A'},args:{code:'A'},unresolved:false,uncertainWithoutReceipt:true,submit:id=>{posted++;acknowledged=id;}})();
       const yes=h.host.querySelector('[data-confirm=yes]'),ack=h.host.querySelector('[data-history-checked]');
       const initial=yes.disabled;yes.click();const before=posted;ack.checked=true;ack.dispatchEvent(new Event('change'));yes.click();
-      return {initial,before,posted};
+      return {initial,before,posted,acknowledged};
     });
-    assert.deepEqual(result,{initial:true,before:0,posted:1});
+    assert.deepEqual(result,{initial:true,before:0,posted:1,acknowledged:'attempt-owned-at-confirm'});
   });
 
   await test('contest startup rejects late account, participation and disposed completions', async page => {
@@ -167,6 +169,38 @@ try {
       return results;
     });
     assert.deepEqual(result, [['current', 'old', 11, 1], ['session', null, null, 0], ['new-contest', 'newer', 22, 0], ['stopped', null, null, 0]]);
+  });
+
+  await test('submission warning manager survives history failure and fences acknowledgement ownership', async page => {
+    const result = await page.evaluate(async () => {
+      const first={id:'attempt-a',owner:'alice',scope:'homework:inaccessible',problemCode:'<lost>',createdAt:1};
+      const second={...first,id:'attempt-b',scope:'public',problemCode:'B'};
+      let rows=[{attempt:first,inFlight:false},{attempt:second,inFlight:true}],session=1,acks=0,posts=0,feedCalls=0;
+      const listeners=new Set(),held=h.defer(),navigations=[];
+      const app={user:{username:'alice'},contest:null,disposeView:null,go:(...args)=>navigations.push(args),render(){}};
+      const submissions=h.make('submissions',{auth:{sessionVersion:()=>session,accessToken:()=> 'fixture'},
+        listUnreceiptedSubmissions:async()=>rows.map(row=>structuredClone(row)),
+        onUnreceiptedSubmissionChange:(_scope,listener)=>{listeners.add(listener);return()=>listeners.delete(listener);},
+        acknowledgeUnreceiptedSubmission:async(scope,id)=>{acks++;if(id!==scope.id)throw Error('wrong attempt');await held.promise;rows=rows.filter(row=>row.attempt.id!==id);},
+        listPendingSubmissionIntents:async()=>[],SUBS_FILTERS_KEY:'filters',SUBS_RESULTS:[],
+        api:{submissions:async()=>{feedCalls++;throw Error('history unavailable');},submitPublic:async()=>{posts++;}},
+        window:{...h.clock,confirm:()=>true},errorText:error=>error.message,
+      });
+      await submissions.call(app,h.host,new URLSearchParams(),()=>true);await h.flush();
+      const manager=h.host.querySelector('[data-unreceipted-manager]');
+      const available=!!manager&&!manager.hidden&&manager.textContent.includes('inaccessible')&&h.host.textContent.includes('history unavailable');
+      const noMarkup=manager.querySelector('lost')===null;
+      const buttons=manager.querySelectorAll('[data-unreceipted-acknowledge]');
+      const busyBlocked=buttons[1].disabled;buttons[1].click();
+      manager.querySelector('[data-unreceipted-history]').click();
+      buttons[0].click();buttons[0].click();await h.flush();const oneAck=acks;
+      const snapshot=manager.innerHTML;session++;app.user={username:'bob'};
+      held.resolve();await h.flush();const noStalePaint=manager.innerHTML===snapshot;
+      for(const listener of[...listeners])listener();await h.flush();
+      const noForeignPaint=manager.innerHTML===snapshot;app.disposeView();
+      return{available,noMarkup,busyBlocked,oneAck,noStalePaint,noForeignPaint,listeners:listeners.size,posts,feedCalls,navigations};
+    });
+    assert.deepEqual(result,{available:true,noMarkup:true,busyBlocked:true,oneAck:1,noStalePaint:true,noForeignPaint:true,listeners:0,posts:0,feedCalls:1,navigations:[['homework',{view:'history',contest:'inaccessible',problem:'<lost>'}]]});
   });
 
   await test('Workspace restores the selected tab after Rankings and the solver submission redirect', async page => {

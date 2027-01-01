@@ -15,10 +15,12 @@ mod restrict;
 mod cph;
 mod debug;
 mod secure;
+mod submission_warnings;
 mod updates;
 use updates::{app_update_check, app_update_configure, app_update_status, UpdateState};
 use cph::{cph_compile, cph_detect, cph_run, cph_set_override, cph_stop, debug_start, debug_step, debug_stop, CphState};
 use secure::{secure_del, secure_get, secure_put};
+use submission_warnings::{submission_warning_get, submission_warning_put};
 
 // pass #65: ONE shared client per process. Per-call builds paid a fresh TLS
 // handshake + pool teardown on every request — the 10-30s polls and the 500-page
@@ -1030,7 +1032,7 @@ fn main() {
         })
         .manage(CphState::default())
         .manage(UpdateState::default())
-        .invoke_handler(tauri::generate_handler![api_fetch, site_fetch, asset_fetch, get_layout, toggle_fullscreen, open_url, open_profile_url, update_check, app_update_status, app_update_configure, app_update_check, fonts_list, cph_detect, cph_set_override, cph_run, cph_compile, cph_stop, debug_start, debug_step, debug_stop, identity_apply, secure_put, secure_get, secure_del, submission_stream_start, submission_stream_stop])
+        .invoke_handler(tauri::generate_handler![api_fetch, site_fetch, asset_fetch, get_layout, toggle_fullscreen, open_url, open_profile_url, update_check, app_update_status, app_update_configure, app_update_check, fonts_list, cph_detect, cph_set_override, cph_run, cph_compile, cph_stop, debug_start, debug_step, debug_stop, identity_apply, secure_put, secure_get, secure_del, submission_warning_get, submission_warning_put, submission_stream_start, submission_stream_stop])
         .setup(move |app| {
             {
                 use tauri::Manager;
