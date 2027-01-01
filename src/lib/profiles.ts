@@ -107,18 +107,24 @@ export function loadProfiles(): Profile[] {
   return [];
 }
 
-export function saveProfiles(list: Profile[]) {
+export function saveProfiles(list: Profile[]): Promise<boolean> {
+  // Capture before queueing: callers may mutate a profile during a later refresh.
+  let snapshot: string;
+  try { snapshot = JSON.stringify(list); } catch { return Promise.resolve(false); }
   cache = list;
-  persistChain = persistChain.then(async () => {
+  const done = persistChain.then(async (): Promise<boolean> => {
     if (useShell === null) await initProfiles(); // a persist can never outrun the probe
     if (useShell) {
-      const ok = await securePut(SEC_NAME, JSON.stringify(list));
+      const ok = await securePut(SEC_NAME, snapshot);
       if (!ok) logError("profiles: secure store write failed — changes stay memory-only this boot");
-      if (ok) { try { localStorage.removeItem(LS); } catch { /* retry next boot */ } }
+      if (!ok) return false;
+      try { localStorage.removeItem(LS); return true; } catch { return false; }
     } else {
-      try { localStorage.setItem(LS, JSON.stringify(list)); } catch { /* private mode */ }
+      try { localStorage.setItem(LS, snapshot); return true; } catch { return false; }
     }
-  }).catch(() => { /* persistence must never break a render */ });
+  }).catch(() => false);
+  persistChain = done.then(() => {}); // a failed write must not wedge the queue
+  return done;
 }
 
 export function activeId(): string | null {

@@ -37,6 +37,18 @@ function moduleFactory(file, name) {
 const code = Object.fromEntries(['syncContestState', 'workspace', 'solve', 'dropProblemsIndex', 'warmProblemsIndex', 'sweepWalk', 'sweepPage', 'rankings', 'fetchAllUsers', 'hydrateRankingsCache'].map(name => [name, method(name)]));
 code.shell = method('shell');
 code.go = method('go');
+code.problems = method('problems');
+{
+  const file = 'src/main.ts';
+  const declarations = ['MATH_HINT', 'MATH_DISPLAY_RE', 'MATH_INLINE_RE', 'collectMath'].map(name => {
+    const { node, sf } = named(file, name);
+    return ts.isVariableDeclaration(node) ? node.parent.parent.getText(sf) : node.getText(sf);
+  });
+  code.legacyMath = compile('let stmtMath = [];\n' + declarations.join('\n'))
+    + '\nreturn root => { collectMath(root); return stmtMath.map(({raw, display}) => ({raw, display})); };';
+  const {node, sf} = named('src/tmath/solve.ts', 'confirmSubmit');
+  code.confirmSubmit = compile(node.getText(sf)) + '\nreturn confirmSubmit;';
+}
 code.homework = moduleFactory('src/tmath/homework.ts', 'mountHomework');
 code.community = moduleFactory('src/tmath/community.ts', 'mountCommunity');
 {
@@ -99,6 +111,45 @@ async function test(name, run) {
   } finally { await page.close(); }
 }
 try {
+  await test('ordinary problem pages fetch fresh progress without warming a catalogue; submissions invalidate old index', async page => {
+    const result = await page.evaluate(async () => {
+      let warm = 0, current = 'attempted', calls = 0;
+      const stale = { complete: true, items: [{code:'A',name:'old',types:[],user_progress:'unattempted'}], solved: new Set(), attempted: new Set() };
+      const app = { user: {username:'alice'}, stopped: false, problemsIndex: stale, problemsIndexOwner:'alice', problemsIndexAt:h.now, problemsSweep:null,
+        warmProblemsIndex() { warm++; return Promise.resolve(); }, pageTitle: () => '', pager() {} };
+      app.dropProblemsIndex = h.make('dropProblemsIndex');
+      const problems = h.make('problems', { api: { problems:async()=>{calls++;return[{code:'A',name:'fresh',types:[],user_progress:current}];}, topics:async()=>[] }, zipDebug() {} });
+      await problems.call(app,h.host,new URLSearchParams(),()=>true);
+      const first = h.host.querySelector('tbody tr').className;
+      h.make('go',{location:{hash:'#/problems'}}).call(app,'submissions');
+      const cleared = app.problemsIndex === null; current='solved';
+      await problems.call(app,h.host,new URLSearchParams(),()=>true);
+      return {warm,calls,first,second:h.host.querySelector('tbody tr').className,cleared,name:h.host.querySelector('tbody tr a').textContent};
+    });
+    assert.deepEqual(result,{warm:0,calls:2,first:'tm-row-attempted',second:'tm-row-solved',cleared:true,name:'fresh'});
+  });
+
+  await test('legacy math keeps mixed source order, code exclusions and false-positive text nodes', async page => {
+    const result = await page.evaluate(() => {
+      h.host.innerHTML = String.raw`<p>before \(a\) middle $$b$$ after \(c\)</p><pre>\(skip\)</pre><code>$$code$$</code><p>only a dollar $ here</p>`;
+      const matches = h.make('legacyMath')(h.host);
+      return {matches,spans:[...h.host.querySelectorAll('.dmath')].map(e=>e.textContent),code:h.host.querySelector('code').textContent,pre:h.host.querySelector('pre').textContent,last:h.host.lastElementChild.textContent};
+    });
+    assert.deepEqual(result.matches,[{raw:'a',display:false},{raw:'b',display:true},{raw:'c',display:false}]);
+    assert.deepEqual(result.spans,['a','b','c']);assert.equal(result.code,'$$code$$');assert.equal(result.pre,String.raw`\(skip\)`);assert.equal(result.last,'only a dollar $ here');
+  });
+
+  await test('uncertain public or homework resend requires an explicit history acknowledgement', async page => {
+    const result = await page.evaluate(() => {
+      let posted = 0;
+      h.make('confirmSubmit',{host:h.host,submitting:false,debugging:false,debugBusy:false,disposed:false,ownsSession:()=>true,switchingLanguage:false,language:'PY3',pendingLoading:false,pendingBusy:false,violates:()=>false,source:()=> 'print(1)',contestEligible:()=>true,problem:{name:'A'},args:{code:'A'},unresolved:false,uncertainWithoutReceipt:true,submit:()=>posted++})();
+      const yes=h.host.querySelector('[data-confirm=yes]'),ack=h.host.querySelector('[data-history-checked]');
+      const initial=yes.disabled;yes.click();const before=posted;ack.checked=true;ack.dispatchEvent(new Event('change'));yes.click();
+      return {initial,before,posted};
+    });
+    assert.deepEqual(result,{initial:true,before:0,posted:1});
+  });
+
   await test('contest startup rejects late account, participation and disposed completions', async page => {
     const result = await page.evaluate(async () => {
       const results = [];
@@ -133,6 +184,7 @@ try {
         wireThemeMenus: noop, bindBanner: noop, paintUpdateDot: noop, paintServerClock: noop,
         scoreClass: noop, scoreText: noop, probLabel: p => p.code,
         go: h.make('go', {location}),
+        dropProblemsIndex: h.make('dropProblemsIndex'),
         shell: h.make('shell', {titles: {}, navIcons: {}, releaseDebugPin: noop, brand: noop, phIcon: noop,
           sanitizeFooterNote: noop, FOOTER_NOTE_KEY: 'footer', manifest: {}, themeMenuHtml: noop, avatarHtml: noop, cachedAvatar: noop}),
         solve: h.make('solve', { mountSolve: (_host, args) => { solver = args; return noop; } }),

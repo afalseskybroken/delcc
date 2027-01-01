@@ -63,7 +63,12 @@ fixture nội bộ của riêng nó; test đạt không bật thực thi trong b
 
 Trước khi chạy `delcc.exe`, đối chiếu SHA-256 đầy đủ với `hash.txt` của đúng bản phát hành. Hash chứng minh byte khớp bản ghi; nó không tự xác thực nhà phát hành. Chưa cấu hình chữ ký publisher Windows (Authenticode). Mã nguồn hiện kiểm chữ ký updater tách rời; bản tải `v0.3.62a-alpha` ngày 11 tháng 12 có trước tính năng này và không có chữ ký cập nhật. Xem [hướng dẫn kiểm tra](docs/RELEASE-VERIFICATION.vi.md) và giới hạn bằng chứng nguồn/build ở đó.
 
-## Tính năng hiện có (v0.3.63a-alpha)
+## Tính năng hiện có (v0.3.64a-alpha)
+
+Tiêu đề mô tả source chưa phát hành. Prerelease đã kiểm ngày 1 tháng 1 năm
+2027 là v0.3.63a-alpha; xem [biên bản release](docs/RELEASE-2027-01-01.vi.md).
+[Đối chiếu đánh giá mới](docs/ASSESSMENT-2027-01-01-W4.vi.md) ghi các sửa đổi
+nguồn tiếp theo và việc còn lại. Không đổi asset Release hiện có.
 
 Đăng nhập (+ luồng Google) → thi → workspace → bài tập → nộp bài → poll kết
 quả; bảng xếp hạng, bộ lọc bài nộp, tài khoản, cài đặt; CPH biên dịch/chạy cục

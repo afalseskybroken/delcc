@@ -35,7 +35,8 @@ let version = 0;
 let loginVersion: number | null = null;
 let retryCount = 0;
 const retryDelays = [5_000, 15_000, 30_000];
-let listener: ((t: TokenPair | null) => void) | null = null;
+type TokenListener = (t: TokenPair | null) => void | boolean | Promise<void | boolean>;
+let listener: TokenListener | null = null;
 
 // Legacy seed from plaintext localStorage: authoritative ONLY until initAuthStore()
 // settles (then the secure store wins and the plaintext copy is deleted); it is the
@@ -107,8 +108,7 @@ function persist(t: TokenPair | null): Promise<boolean> {
       }
       const del = await secureDel(SEC_NAME);
       if (!del) logError("auth: secure deletion failed — the DPAPI blob is still on disk");
-      try { localStorage.removeItem(LS); } catch { /* ignore */ }
-      return del;
+      try { localStorage.removeItem(LS); return del; } catch { return false; }
     }
     try {
       if (t) localStorage.setItem(LS, JSON.stringify(t));
@@ -121,7 +121,7 @@ function persist(t: TokenPair | null): Promise<boolean> {
 }
 
 // profiles persist the rotated token through this (refresh tokens rotate; a stale copy = forced re-login).
-export function onTokenChange(f: (t: TokenPair | null) => void) { listener = f; }
+export function onTokenChange(f: TokenListener) { listener = f; }
 
 // pass #142 (wave-8 W8-05): the save KIND is visible while the listener runs. login()
 // and seed() mark their save FRESH — a fresh token belongs to NO profile until identity
@@ -139,9 +139,11 @@ function save(t: TokenPair | null, kind: Exclude<SaveKind, null>): Promise<boole
   cur = t;
   if (t) sessionTokens.add(t.access_token);
   const done = persist(t);
+  let profile: Promise<boolean> = Promise.resolve(true);
   saveKind = kind;
-  try { listener?.(t); } catch { /* listener must never break auth */ } finally { saveKind = null; }
-  return done;
+  try { profile = Promise.resolve(listener?.(t)).then(result => result !== false, () => false); }
+  catch { profile = Promise.resolve(false); } finally { saveKind = null; }
+  return Promise.all([done.catch(() => false), profile]).then(results => results.every(Boolean));
 }
 
 function clearTimer() {

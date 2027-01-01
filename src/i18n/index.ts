@@ -455,6 +455,8 @@ export interface Dict {
   "problem.noStatement": string;
   "problem.submitting": string;
   "problem.submitUncertain": string;
+  "problem.submitUncertainNoReceipt": string;
+  "problem.checkedHistory": string;
   "problem.pendingTitle": string;
   "problem.pendingLookup": string;
   "problem.pendingRetry": string;

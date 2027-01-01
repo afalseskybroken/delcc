@@ -459,7 +459,11 @@ impl CphState {
         let fill = |map: &serde_json::Map<String, serde_json::Value>, allowed: &mut AllowedBinaries| {
             for (lang, path) in map {
                 if let Some(p) = path.as_str() {
-                    if p.len() > MAX_PATH_LEN || !LANG_KEYS.contains(&lang.as_str()) { continue; }
+                    // A legacy relative approval cannot identify the same file
+                    // after restart. The next override mirror must confirm its
+                    // captured absolute path instead of inheriting this grant.
+                    if p.len() > MAX_PATH_LEN || !Path::new(p).is_absolute()
+                        || validate_binary_shape(p).is_err() || !LANG_KEYS.contains(&lang.as_str()) { continue; }
                     allowed.overrides.entry(lang.clone()).or_insert_with(|| p.to_string());
                 }
             }
@@ -471,7 +475,8 @@ impl CphState {
                 }
                 if let Some(list) = o.get("confirmed_fixed").and_then(|l| l.as_array()) {
                     for p in list.iter().take(MAX_ENTRIES) {
-                        if let Some(s) = p.as_str().filter(|s| !s.is_empty() && s.len() <= MAX_PATH_LEN) {
+                        if let Some(s) = p.as_str().filter(|s| !s.is_empty() && s.len() <= MAX_PATH_LEN
+                            && Path::new(s).is_absolute() && validate_binary_shape(s).is_ok()) {
                             allowed.confirmed_fixed.insert(s.to_string());
                         }
                     }
@@ -571,6 +576,14 @@ fn key_of(lang_key: &str, binary: &str, source: &str, std: Option<&str>) -> u64 
     let mut h = DefaultHasher::new();
     lang_key.hash(&mut h);
     binary.hash(&mut h);
+    // Metadata freshness is a cache check, not a security identity guarantee.
+    let pinned = pinned_binary(binary).ok();
+    pinned.hash(&mut h);
+    if let Some(metadata) = pinned.as_ref().and_then(|p| fs::metadata(p).ok()) {
+        metadata.len().hash(&mut h);
+        metadata.modified().ok().hash(&mut h);
+        metadata.created().ok().hash(&mut h);
+    }
     source.hash(&mut h);
     std.hash(&mut h);
     h.finish()
@@ -794,21 +807,7 @@ pub(crate) fn probe_with_limit(bin: &str, args: &[&str], timeout: Duration, cap:
 // first existing file; on Windows the .exe suffix is tried. An unresolvable name
 // returns None and the candidate is SKIPPED (fail-closed: no PATH hit, no claim).
 fn resolve_in_path(name: &str) -> Option<std::path::PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        let direct = dir.join(name);
-        if direct.is_file() {
-            return Some(direct);
-        }
-        #[cfg(windows)]
-        {
-            let exe = direct.with_extension("exe");
-            if exe.is_file() {
-                return Some(exe);
-            }
-        }
-    }
-    None
+    crate::toolchain_path::resolve(name)
 }
 
 // pass #163 (wave-12 W12-04): pin a bare toolchain name to its PATH-resolved absolute
@@ -1306,10 +1305,11 @@ fn validate_binary(inner: &Inner, lang_key: &str, binary: &str) -> Result<(), St
         return Ok(());
     }
     let allowed = lock(&inner.allowed);
-    if allowed.detected.get(lang_key).map(|set| set.contains(binary)).unwrap_or(false) {
+    let pinned = pinned_binary(binary)?;
+    if allowed.detected.get(lang_key).map(|set| set.contains(binary) || set.contains(&pinned)).unwrap_or(false) {
         return Ok(());
     }
-    if allowed.overrides.get(lang_key).map(|v| v == binary).unwrap_or(false) {
+    if allowed.overrides.get(lang_key).map(|v| v == binary || v == &pinned).unwrap_or(false) {
         return Ok(());
     }
     Err(format!(
@@ -1585,6 +1585,7 @@ pub async fn cph_set_override(state: tauri::State<'_, CphState>, lang_key: Strin
         return Ok(());
     }
     validate_binary_shape(&bin)?;
+    let bin = pinned_binary(&bin)?;
     if (bin.contains('\\') || bin.contains('/')) && !Path::new(&bin).is_file() {
         return Err(format!("CPH: no file at '{bin}'"));
     }
@@ -2365,6 +2366,14 @@ fn normalize(s: &str) -> String {
         .to_string()
 }
 
+fn output_verdict(stdout: &[u8], expected: Option<&str>) -> &'static str {
+    match expected {
+        None => "RAN",
+        Some(exp) if normalize(&String::from_utf8_lossy(stdout)) == normalize(exp) => "AC",
+        Some(_) => "WA",
+    }
+}
+
 fn compile_blocking(inner: Arc<Inner>, req: CphCompileRequest) -> Result<CphCompileResponse, String> {
     if req.source.len() > MAX_SOURCE {
         return Err("CPH: source exceeds 1 MiB".into()); // pass #163 (W12-16)
@@ -2492,11 +2501,7 @@ fn run_blocking(inner: Arc<Inner>, req: CphRunRequest) -> Result<CphRunResponse,
         } else if out.exit_code != Some(0) {
             failure_verdict(out.peak_bytes, case_mem_mb)
         } else {
-            match case.expected.as_deref() {
-                None => "RAN",
-                Some(exp) if exp.trim().is_empty() => "RAN",
-                Some(exp) => if normalize(&String::from_utf8_lossy(&out.stdout)) == normalize(exp) { "AC" } else { "WA" },
-            }
+            output_verdict(&out.stdout, case.expected.as_deref())
         };
         let was_cancelled = out.cancelled;
         results.push(CphCaseResult {

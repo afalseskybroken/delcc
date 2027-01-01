@@ -30,6 +30,12 @@ agent work mergeable. Human contributors: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Build and gate discipline
 
+- `npm run check` serializes the local frontend/build/seven-browser/npm-advisory
+  battery; `npm run check:native` adds RustSec and locked native checks. See
+  BUILDING.md for prerequisites. The separate CI platform/feature matrix and
+  opt-in native smokes still apply. RustSec vulnerabilities block main/PR and
+  evidence builds; maintenance notices remain visible and must be triaged.
+
 - The current gate commands and toolchain requirements live in
   [BUILDING.md](docs/BUILDING.md) and the executable
   [CI matrix](.github/workflows/ci.yml). Run the full affected battery on every

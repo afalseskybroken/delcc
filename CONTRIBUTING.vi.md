@@ -25,6 +25,11 @@ macro Rust `generate_context!` nhúng `../dist`, và sẽ lỗi khó hiểu nế
 
 ## Bộ gate (chạy hết, lấy exit code thật)
 
+Dùng `npm run check` cho chuỗi frontend/build/browser/npm audit local, hoặc
+`npm run check:native` để thêm RustSec và native locked. Xem [hướng dẫn build](docs/BUILDING.vi.md#bộ-test)
+về công cụ cần cài cùng ma trận platform/feature và smoke opt-in riêng của CI.
+Vulnerability RustSec chặn CI main/PR và evidence build; notice bảo trì vẫn hiển thị.
+
 ```
 node scripts/check-runtime.mjs
 npx tsc --noEmit

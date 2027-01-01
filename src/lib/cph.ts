@@ -129,7 +129,7 @@ export function saveCases(problemCode: string, cases: CphCase[]): boolean {
   try { localStorage.setItem(tcKey(problemCode), JSON.stringify(sanitizeCases(cases))); return true; }
   catch { return false; /* leave the previous persisted pool intact */ }
 }
-export const newCase = (): CphCase => ({ id: freshCaseId(), input: "", expected: "" });
+export const newCase = (): CphCase => ({ id: freshCaseId(), input: "", expected: null });
 
 // pass #78: the shell refuses to execute any binary it has not detected or that was not
 // registered through cph_set_override — so a Settings override is mirrored (awaited, so
@@ -188,8 +188,8 @@ export function importCasePool(code: string, json: string): { added: number; ski
   if (!Array.isArray(p.cases)) throw new Error("missing cases array");
 
   const existing = readCases(code, true);
-  const dedupeKey = (input: string, expected: string) => JSON.stringify([input, expected]);
-  const seen = new Set(existing.map((c) => dedupeKey(c.input, c.expected ?? "")));
+  const dedupeKey = (input: string, expected: string | null) => JSON.stringify([input, expected]);
+  const seen = new Set(existing.map((c) => dedupeKey(c.input, c.expected ?? null)));
   let added = 0, skipped = 0;
   for (const raw of p.cases as unknown[]) {
     const r = raw as { input?: unknown; expected?: unknown };
@@ -200,7 +200,7 @@ export function importCasePool(code: string, json: string): { added: number; ski
       if (typeof r.expected !== "string" || r.expected.length > MAX_FIELD_LEN) { skipped++; continue; }
       expected = r.expected;
     }
-    const key = dedupeKey(r.input, expected ?? "");
+    const key = dedupeKey(r.input, expected);
     if (seen.has(key)) { skipped++; continue; }
     seen.add(key);
     // imported ids are untrusted (could collide, could be absent, could be anything) — same

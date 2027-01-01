@@ -9,6 +9,7 @@ import { createOutputCapture, outputPreview, OUTPUT_CAP, TRUNCATION_MARK } from 
 import { supportedNode, supportedRuntime, NODE_ENGINES } from "./check-runtime.mjs";
 import { assessAdvisories } from "./check-advisory-policy.mjs";
 import { createProbeHarness } from "./probe-harness.mjs";
+import { runBounded } from "./worker-process.mjs";
 import { hashFile, validateChecks, writeBuildEvidence } from "./write-build-evidence.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -33,6 +34,36 @@ const temporary = fn => {
   const dir = fs.mkdtempSync(path.join(base, "delcc-infra-test-"));
   try { return fn(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 };
+
+test("worker timeout waits for benign parent and descendant cleanup", async () => {
+  const base = path.join(root, ".audit-fix-evidence", "tmp");
+  fs.mkdirSync(base, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(base, "delcc-worker-tree-"));
+  const ids = path.join(dir, "owned-pids.json");
+  let pids = [];
+  const alive = pid => {
+    try {
+      process.kill(pid, 0);
+      if (process.platform === "linux" && /\) Z /.test(fs.readFileSync(`/proc/${pid}/stat`, "utf8"))) return false;
+      return true;
+    } catch { return false; }
+  };
+  try {
+    const source = `
+      const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { windowsHide: true, stdio: ['ignore', 'inherit', 'inherit'] });
+      require('node:fs').writeFileSync(process.argv[1], JSON.stringify([process.pid, child.pid]));
+      setInterval(() => {}, 1000);
+    `;
+    const result = await runBounded(process.execPath, ["-e", source, ids], "", 1500, dir);
+    pids = JSON.parse(fs.readFileSync(ids, "utf8"));
+    assert.equal(result.kind, "timeout", result.stderr);
+    for (let attempt = 0; attempt < 20 && pids.some(alive); attempt++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(pids.filter(alive), [], "test-owned descendants must not survive a timeout");
+  } finally {
+    for (const pid of pids) if (alive(pid)) { try { process.kill(pid, "SIGKILL"); } catch {} }
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
 
 test("A28: capture limits raw bytes and distinguishes exact-cap from overflow", () => {
   for (const n of [7, 8, 9, 80]) {
@@ -146,6 +177,9 @@ test("worker reports unscored runs separately and refuses unsupported job reques
   assert.equal(run([null]).status, 2);
   assert.equal(run([{}], { compare: "numeric" }).status, 2);
   assert.equal(run([{}], {}, ["--out"]).status, 2);
+  assert.equal(run(Array.from({length:65},()=>({input:""}))).status, 2);
+  assert.equal(run([{input:"é".repeat(150000)}]).status, 2, "input cap counts UTF-8 bytes");
+  assert.equal(run([{expected:"é".repeat(600000)}]).status, 2, "expected cap counts UTF-8 bytes");
   assert.deepEqual(JSON.parse(fs.readFileSync(output, "utf8")), report, "invalid input must leave the last report intact");
 }));
 
@@ -445,3 +479,37 @@ test("updater signing has its own runner, one locked tool and step-scoped secret
   assert.match(step, /node scripts\/updater-signer.mjs sign/);
   assert.doesNotMatch(step, /exit 0|continue-on-error/);
 });
+
+test("all remote actions are immutable and RustSec gates PRs and evidence builds", () => {
+  for (const name of fs.readdirSync(path.join(root, ".github/workflows"))) {
+    const raw = fs.readFileSync(path.join(root, ".github/workflows", name), "utf8");
+    for (const match of raw.matchAll(/uses:\s*([^\s#]+)/g)) {
+      if (match[1].startsWith("./")) continue;
+      assert.match(match[1], /^[^@]+@[a-f0-9]{40}$/, name + ": " + match[1]);
+    }
+  }
+  for (const name of ["ci.yml", "build-evidence.yml"]) {
+    const raw = fs.readFileSync(path.join(root, ".github/workflows", name), "utf8").replaceAll("\r", "");
+    const job = raw.split(/(?=^  [a-z][\w-]*:\s*$)/m).find(value => value.startsWith("  rustsec:\n"));
+    assert.ok(job, name + " must require RustSec");
+    assert.match(job, /cargo install cargo-audit --version 0\.22\.2 --locked/);
+    assert.match(job, /run: cargo audit --file src-tauri\/Cargo\.lock/);
+    assert.doesNotMatch(job, /continue-on-error|--ignore|--no-fetch|\|\| true/);
+    if (name === "build-evidence.yml") assert.match(raw, /windows-evidence:\n    needs: rustsec/);
+  }
+});
+
+test("umbrella check preserves a failed gate status and does not start later gates", () => temporary(dir => {
+  const scripts = path.join(dir, "scripts");
+  fs.mkdirSync(scripts);
+  for (const file of ["check.mjs", "test-process.mjs"]) fs.copyFileSync(path.join(root, "scripts", file), path.join(scripts, file));
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({type:"module", scripts:{}}));
+  fs.writeFileSync(path.join(scripts, "check-runtime.mjs"), "process.exit(7);");
+  const marker = path.join(dir, "must-not-start");
+  const types = path.join(dir, "node_modules/typescript/bin");
+  fs.mkdirSync(types, { recursive: true });
+  fs.writeFileSync(path.join(types, "tsc"), "require('node:fs').writeFileSync(" + JSON.stringify(marker) + ", 'incorrect');");
+  const result = spawnSync(process.execPath, [path.join(scripts, "check.mjs")], {cwd:dir,encoding:"utf8",env:{...process.env,npm_execpath:path.join(scripts,"check.mjs")},timeout:5000});
+  assert.equal(result.status,7,result.stdout+result.stderr);
+  assert.equal(fs.existsSync(marker),false);
+}));

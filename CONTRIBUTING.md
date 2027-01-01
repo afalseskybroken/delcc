@@ -25,6 +25,12 @@ embeds `../dist` and fails confusingly if it is absent or mid-write.
 
 ## The gate battery (all of it, real exit codes)
 
+Use `npm run check` for the sequential local frontend/build/browser/advisory
+battery, or `npm run check:native` to include RustSec and locked native checks.
+The [build guide](docs/BUILDING.md#test-suites) lists tool prerequisites and the
+CI-only platform/feature and opt-in smoke coverage. RustSec vulnerabilities now
+block normal PR/main CI and evidence builds; maintenance notices remain visible.
+
 ```
 node scripts/check-runtime.mjs
 npx tsc --noEmit

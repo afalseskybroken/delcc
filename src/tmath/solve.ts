@@ -59,6 +59,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   const ownsSession = () => solveSession === auth.sessionVersion();
   let editor: Editor | null = null, fallback: HTMLTextAreaElement | null = null;
   let submitting = false, running = false;
+  let uncertainWithoutReceipt = false;
   // pass #106: the step-by-step session (Shift+Run). debugging = a gdb session is live;
   // debugBusy = a start/step call is in flight. Both block runs and submits — the Job
   // slot is held Rust-side too, so the two layers agree.
@@ -738,18 +739,21 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     }
     const dlg = document.createElement("dialog");
     dlg.className = "tm-confirm"; dlg.setAttribute("data-confirm-submit", ""); dlg.setAttribute("aria-labelledby", "tm-confirm-title");
-    dlg.innerHTML = `<h2 id="tm-confirm-title">${text(unresolved ? "problem.newConfirm" : "problem.confirmTitle")}</h2>${unresolved ? `<p class="tm-error">${text("problem.newWarning")}</p>` : ""}<p>${text("problem.confirmBody", { name: String(problem.name ?? args.code) })}</p><div class="tm-confirm-actions"><button type="button" class="tm-button" data-confirm="back">${text("common.back")}</button><button type="button" class="tm-button primary" data-confirm="yes">${text(unresolved ? "problem.newSubmit" : "problem.confirmYes")}</button></div>`;
+    dlg.innerHTML = `<h2 id="tm-confirm-title">${text(unresolved ? "problem.newConfirm" : "problem.confirmTitle")}</h2>${unresolved ? `<p class="tm-error">${text("problem.newWarning")}</p>` : ""}${uncertainWithoutReceipt ? `<p class="tm-error">${text("problem.submitUncertainNoReceipt")}</p><label class="tm-check"><input type="checkbox" data-history-checked>${text("problem.checkedHistory")}</label>` : ""}<p>${text("problem.confirmBody", { name: String(problem.name ?? args.code) })}</p><div class="tm-confirm-actions"><button type="button" class="tm-button" data-confirm="back">${text("common.back")}</button><button type="button" class="tm-button primary" data-confirm="yes"${uncertainWithoutReceipt ? " disabled" : ""}>${text(unresolved ? "problem.newSubmit" : "problem.confirmYes")}</button></div>`;
     host.appendChild(dlg);
     dlg.addEventListener("close", () => dlg.remove());
     dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
     dlg.querySelector<HTMLButtonElement>('[data-confirm="back"]')!.onclick = () => dlg.close();
-    dlg.querySelector<HTMLButtonElement>('[data-confirm="yes"]')!.onclick = () => { dlg.close(); void submit(); };
+    const yes = dlg.querySelector<HTMLButtonElement>('[data-confirm="yes"]')!;
+    const checkedHistory = dlg.querySelector<HTMLInputElement>("[data-history-checked]");
+    if (checkedHistory) checkedHistory.onchange = () => { yes.disabled = !checkedHistory.checked; };
+    yes.onclick = () => { if (checkedHistory && !checkedHistory.checked) return; dlg.close(); void submit(); };
     dlg.showModal();
   }
 
   async function run(mode: "all" | "case" | "stdin"): Promise<void> {
     if (running || debugging || debugBusy || disposed || !ownsSession() || switchingLanguage || !canRunHere()) return;
-    // The existing native runner returns RAN (unscored) for blank expected output.
+    // A null expectation is unscored; an explicit empty string is scored.
     const manual = mode === "stdin";
     const active = cases.find(c => c.id === activeCaseId);
     const selected = manual
@@ -781,7 +785,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       if (disposed || !ownsSession()) return;
       paintSandboxTag(result.sandboxed);
       $("[data-compile]").textContent = result.compile_log;
-      const scored = selected.filter(c => typeof c.expected === "string" && c.expected.trim().length > 0);
+      const scored = selected.filter(c => typeof c.expected === "string");
       const passed = result.results.filter(r=>r.verdict === "AC").length;
       const complete = result.compile_ok && !result.cancelled && selected.every(c => result.results.some(r => r.id === c.id));
       if (complete && scored.length) lastScore = { passed, total: scored.length };
@@ -914,7 +918,11 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       args.onSubmissions();
     } catch(e) {
       if (e instanceof SubmissionOutcomeUncertainError) {
-        if (!disposed && ownsSession()) { note(t("problem.submitUncertain"), "error"); await paintPending(); }
+        if (!disposed && ownsSession()) {
+          uncertainWithoutReceipt = !savedIntentId;
+          await paintPending();
+          note(t(uncertainWithoutReceipt ? "problem.submitUncertainNoReceipt" : "problem.submitUncertain"), "error");
+        }
       } else {
         // Only a definite documented client rejection can discard the snapshot.
         // Session changes, malformed success payloads and transport failures keep

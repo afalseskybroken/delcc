@@ -9,6 +9,7 @@ use std::sync::{Mutex, OnceLock};
 
 mod fonts;
 mod process;
+mod toolchain_path;
 #[cfg(windows)]
 mod restrict;
 mod cph;

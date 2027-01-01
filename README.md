@@ -64,7 +64,12 @@ own internal fixtures; passing those tests does not enable production execution.
 
 Before running `delcc.exe`, compare its full SHA-256 with `hash.txt` for that exact release. A matching hash establishes byte agreement with that record; it does not authenticate the publisher. Windows publisher signing (Authenticode) is not configured. Current source verifies detached updater signatures; the December 11 `v0.3.62a-alpha` download predates that support and has no update signature. See [release verification](docs/RELEASE-VERIFICATION.md) for commands and the limits of source/build evidence.
 
-## What works (v0.3.63a-alpha)
+## What works (v0.3.64a-alpha)
+
+This heading describes unreleased source. The prerelease verified on January 1,
+2027 is v0.3.63a-alpha; see its [release receipt](docs/RELEASE-2027-01-01.md).
+The [new assessment follow-up](docs/ASSESSMENT-2027-01-01-W4.md) records the
+subsequent source repairs and remaining work. Existing release assets are unchanged.
 
 Login (+ Google flow) → contests → workspace → problem → submit → verdict
 poll; rankings, submissions filters, account, settings; local CPH

@@ -39,8 +39,13 @@ trả mã thoát khác 0, kể cả với job không chấm đáp án.
 
 ## Các giới hạn thật
 
-- Deadline wall-clock từng case tối đa 60 giây. Khi hết hạn worker Node kết thúc
-  immediate child; chưa chứng minh dọn descendant, không phải process-tree sandbox.
+- Deadline mỗi case tối đa 60 giây trong ngân sách thực thi cả batch 120 giây,
+  gồm biên dịch. Timeout chờ dọn process group Unix hoặc thử taskkill hệ thống
+  tuyệt đối trên Windows với thời gian dọn có hạn. Không chạy case tiếp nếu chưa
+  xác nhận dọn được. Windows có thể mất descendant khi parent đã thoát; đây không
+  phải biên cô lập process.
+- Tối đa 64 case; JSON job 16 MiB, source 1 MiB, mỗi input 256 KiB và expected
+  1 MiB tính theo byte UTF-8.
 - Capture giữ tối đa 1 MiB byte thô mỗi stdout/stderr rồi decode prefix một lần.
   Đúng bằng cap vẫn đầy đủ; chỉ phần vượt mới bật stdoutTruncated/stderrTruncated.
   Preview JSON giữ tối đa 4.000 byte stdout / 2.000 byte stderr cộng marker khi
@@ -48,8 +53,9 @@ trả mã thoát khác 0, kể cả với job không chấm đáp án.
   child đã lỗi vẫn RTE. Diagnostic compiler bị cắt cũng có marker.
 - Không áp memory limit cho job Node. Orchestration chỉ đọc/ghi local, không gọi
   judge/coordinator; code được chạy vẫn có quyền truy cập mạng của user.
-- Temp dir riêng được dọn khi hoàn tất bình thường. Crash, descendant còn sống và
-  file mà code ghi ở nơi khác không được rollback.
+- finally thử dọn thư mục tạm riêng khi hoàn tất hoặc lỗi orchestration. Crash,
+  descendant còn sống và file code ghi nơi khác không được rollback. Kiểm tra
+  lỗi cleanup trước khi chạy lượt khác.
 
 ## Tạo job
 

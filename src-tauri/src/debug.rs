@@ -245,11 +245,14 @@ pub fn build_run_command(input: &Path, output: &Path) -> String {
 /// "gdb.exe" is not the toolchain's own gdb — skipped rather than probed.
 fn find_gdb_candidates(compiler: &str) -> Vec<(PathBuf, bool)> {
     let mut out = Vec::new();
+    let Ok(cwd) = std::env::current_dir() else { return out; };
     // sibling first: the toolchain's own gdb understands its own binaries
     if let Some(dir) = Path::new(compiler).parent() {
         if !dir.as_os_str().is_empty() {
-            out.push((dir.join("gdb.exe"), true));
-            out.push((dir.join("gdb"), true));
+            if let Some(dir) = crate::toolchain_path::absolute_at(dir, &cwd) {
+                out.push((dir.join("gdb.exe"), true));
+                out.push((dir.join("gdb"), true));
+            }
         }
     }
     if let Some(paths) = std::env::var_os("PATH") {
@@ -257,8 +260,10 @@ fn find_gdb_candidates(compiler: &str) -> Vec<(PathBuf, bool)> {
             if p.as_os_str().is_empty() {
                 continue;
             }
-            out.push((p.join("gdb.exe"), false));
-            out.push((p.join("gdb"), false));
+            if let Some(p) = crate::toolchain_path::absolute_at(&p, &cwd) {
+                out.push((p.join("gdb.exe"), false));
+                out.push((p.join("gdb"), false));
+            }
         }
     }
     out

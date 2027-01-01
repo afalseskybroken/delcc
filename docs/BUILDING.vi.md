@@ -37,6 +37,12 @@ npm run build    # tsc + vite → dist/
 
 Browser thuần dùng `fetch` và có thể đặt custom header khi server cho phép CORS. Nó không có bridge Tauri, DPAPI, proxy HTTP native hay runner CPH; khả năng gọi API phụ thuộc CORS của server.
 
+Chế độ phát triển browser lưu credential không mã hóa trong browser profile; dùng
+account giả/test. Đây là giới hạn khác với secure store desktop: lỗi lưu native
+không cho phép fallback plaintext. Ảnh/embed tự tải có thể tiết lộ metadata mạng
+cho host. Settings có tải media thủ công, mặc định tắt; giữ lựa chọn đã lưu.
+Xem [đối chiếu đánh giá](ASSESSMENT-2027-01-01-W4.vi.md).
+
 ## Build đầy đủ (Tauri)
 
 ```
@@ -96,6 +102,15 @@ Tiêu đề mặc định của cửa sổ `tmath` là `delcc`. Các layout khá
 `delcc — custom frontend`. Tiêu đề tùy chỉnh được ưu tiên.
 
 ## Bộ test
+
+`npm run check` chạy tuần tự frontend/hạ tầng, Vite, asset closure, cả bảy
+browser suite offline và hai chính sách npm audit. Nó cũng kiểm phạm vi Rust
+format hiện hành, nên cần Rustfmt. `npm run check:native` thêm native build/
+test/Clippy locked và RustSec; cài trước bằng
+`cargo install cargo-audit --version 0.22.2 --locked`. Đặt CARGO_TARGET_DIR và
+mức song song phù hợp máy trước lệnh native. CI vẫn kiểm riêng ma trận mức
+toolchain tối thiểu/platform/feature và các smoke native opt-in. Lỗi dừng chuỗi
+local với exit status thật.
 
 | Bộ | Lệnh |
 |---|---|

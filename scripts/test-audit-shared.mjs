@@ -391,6 +391,67 @@ test('Export and import preserve the expected-output checkbox state',async()=>{
  c.importCasePool('y',c.exportCasePool('x'));
  assert.deepEqual(plain(c.loadCases('y').map(row=>row.expected)),[null,'']);
 });
+test('Profile write outcomes are snapshot-based, ordered, and recover after failure',async()=>{
+ const held=defer(),writes=[];let fail=false;
+ const f=await fixture(['profiles','vault'],{stubs:{'./transport':{shellInvoke:async()=>async()=>null},
+  './secure':{secureGet:async()=> '[]',securePut:async(_name,json)=>{writes.push(JSON.parse(json));if(writes.length===1)await held.promise;return !fail;}}}});
+ const p=f.get('profiles');await p.initProfiles();
+ const rows=[{id:'fixture',username:'first',locked:false,lockHash:null,savedPwEnc:null,needsReauth:false,token:null}];
+ const first=p.saveProfiles(rows);await flush();rows[0].username='second';const second=p.saveProfiles(rows);
+ assert.equal(writes.length,1);held.resolve();assert.equal(await first,true);assert.equal(await second,true);
+ assert.deepEqual(writes.map(x=>x[0].username),['first','second']);
+ fail=true;assert.equal(await p.saveProfiles(rows),false);fail=false;assert.equal(await p.saveProfiles(rows),true);
+});
+
+test('Logout waits for profile durability and reports failed writes with confirmed or offline revocation',async()=>{
+ for(const [failed,offline] of [[true,false],[true,true],[false,false]]){
+  const profile={id:'fixture',username:'fixture',locked:false,lockHash:null,savedPwEnc:null,needsReauth:false,token};
+  const disk=new Map([['auth',JSON.stringify(token)],['profiles',JSON.stringify([profile])]]),held=defer();let profileWrite=false;
+  const stubs={...authStubs(),'./transport':{shellInvoke:async()=>async()=>null},
+   './api':{...authStubs()['./api'],api:{logout:async()=>{if(offline)throw Error('offline fixture');}}},
+   './secure':{secureGet:async name=>disk.get(name)??null,secureDel:async name=>{disk.delete(name);return true;},securePut:async(name,json)=>{if(name==='profiles'){profileWrite=true;await held.promise;if(failed)return false;}disk.set(name,json);return true;}}};
+  const f=await fixture(['auth','profiles','vault'],{stubs,globals:{navigator:{onLine:!offline}}});
+  const a=f.get('auth'),p=f.get('profiles');await a.initAuthStore();await p.initProfiles();
+  a.onTokenChange(value=>{const rows=p.loadProfiles();rows[0].token=value;return p.saveProfiles(rows);});
+  let state,settled=false;const pending=a.logout(value=>state=value).then(value=>{settled=true;return value;});
+  await flush();assert.equal(profileWrite,true);assert.equal(settled,false);assert.equal(a.accessToken(),null);
+  held.resolve();assert.equal(await pending,!failed);assert.equal(state,offline?'offline':'confirmed');
+  const restart=await fixture(['profiles','vault'],{stubs});await restart.get('profiles').initProfiles();
+  assert.equal(restart.get('profiles').loadProfiles()[0].token!==null,failed);
+ }
+});
+
+test('Public and homework ambiguous submissions send one POST, expose uncertainty, and never invent receipt reads',async()=>{
+ for(const homework of [false,true])for(const status of [200,408,502,400]){
+  const calls=[];const f=await fixture(['api'],{stubs:{'./device':{deviceId:()=>'fixture-device'},'./server-clock':{observeServerTime(){}},
+   './transport':{transport:async(...args)=>{calls.push(args);return{status,json:{detail:'fixture'},text:'fixture'};}}}});
+  const a=f.get('api').api;
+  await assert.rejects(homework?a.submitHomework('fixture-token','c','p','PY3','print(1)'):a.submitPublic('fixture-token','p','PY3','print(1)'),e=>status===400?e.status===400:e.name==='SubmissionOutcomeUncertainError');
+  assert.equal(calls.length,1);assert.equal(calls[0][0],'POST');
+ }
+});
+
+test('Explicit empty expectations remain distinct from unscored cases through import and export',async()=>{
+ const f=await fixture(['cph']);const c=f.get('cph');assert.equal(c.newCase().expected,null);
+ assert.equal(c.importCasePool('empty',JSON.stringify({format:'delcc-cases',version:1,cases:[{input:'',expected:null},{input:'',expected:''}]})).added,2);
+ assert.deepEqual(plain(c.loadCases('empty').map(x=>x.expected)),[null,'']);
+ assert.equal(c.importCasePool('again',c.exportCasePool('empty')).added,2);
+ assert.deepEqual(plain(c.loadCases('again').map(x=>x.expected)),[null,'']);
+});
+
+test('Public and homework successful receipts retain encoded destinations, payloads and IDs',async()=>{
+ for(const homework of [false,true]) {
+  const calls=[],receipt={submission_id:314,detail:'accepted'};
+  const f=await fixture(['api'],{stubs:{'./device':{deviceId:()=>'fixture-device'},'./server-clock':{observeServerTime(){}},
+   './transport':{transport:async(...args)=>{calls.push(args);return{status:200,json:receipt,text:JSON.stringify(receipt)};}}}});
+  const a=f.get('api').api;
+  const result=await (homework?a.submitHomework('fixture-token','contest/a','P 1','PY3','print(1)\n'):a.submitPublic('fixture-token','P 1','PY3','print(1)\n'));
+  assert.deepEqual(plain(result),receipt);assert.equal(calls.length,1);assert.match(calls[0][1],/P%201\/submit$/);
+  if(homework)assert.match(calls[0][1],/contest%2Fa\/homework/);
+  assert.deepEqual(JSON.parse(calls[0][3]),{language_key:'PY3',source:'print(1)\n'});
+ }
+});
+
 test('Browser body failures reject successful reads and retain the known HTTP error status',async()=>{
  let status=200;const f=await fixture(['transport'],{core:{invoke(){}},globals:{window:{},AbortSignal,fetch:async()=>({status,ok:status===200,text:async()=>{throw Error('interrupted')}})}});
  const t=f.get('transport');

@@ -268,7 +268,7 @@ export class ApiError extends Error {
 }
 
 export class SubmissionOutcomeUncertainError extends Error {
-  constructor() { super("Submission receipt could not be confirmed."); this.name = "SubmissionOutcomeUncertainError"; }
+  constructor(message = "Submission receipt could not be confirmed.") { super(message); this.name = "SubmissionOutcomeUncertainError"; }
 }
 
 // A request belongs to the session that started it, even when it is replayed.
@@ -393,6 +393,18 @@ async function submitContestRecovering(t: string, key: string, code: string, lan
   }
 }
 
+// Public/homework have no documented receipt read. Never invent one or replay
+// an ambiguous write; give the caller a distinct outcome for a history warning.
+async function submitWithoutReceipt(path: string, token: string, language_key: string, source: string): Promise<SubmitResponse> {
+  try {
+    const result = await raw(path, { method: "POST", token, body: { language_key, source } });
+    if (Number.isSafeInteger(result?.submission_id) && result.submission_id > 0) return result;
+  } catch (error) {
+    if (error instanceof SessionChangedError || (error instanceof ApiError && error.status !== 408 && error.status < 500)) throw error;
+  }
+  throw new SubmissionOutcomeUncertainError("The judge may have received this submission. This path has no receipt lookup; check submission history before sending again.");
+}
+
 export const api = {
   login: (u: string, p: string): Promise<TokenPair> =>
     raw("/auth/login", { method: "POST", body: { username: u, password: p } }),
@@ -485,8 +497,7 @@ export const api = {
     raw(`/contests/${encodeURIComponent(key)}/problems/${encodeURIComponent(code)}/submit?participation_id=${encodeURIComponent(String(participation_id))}`,
       { token: t, submitHeaders: true, idempotencyKey }),
   submitPublic: (t: string, code: string, language_key: string, source: string): Promise<SubmitResponse> =>
-    raw(`/problems/${encodeURIComponent(code)}/submit`,
-      { method: "POST", token: t, body: { language_key, source } }),
+    submitWithoutReceipt(`/problems/${encodeURIComponent(code)}/submit`, t, language_key, source),
   submissionContest: (t: string, key: string, id: number): Promise<SubmissionDetail> =>
     raw(`/contests/${encodeURIComponent(key)}/submissions/${id}`, { token: t }),
   // pass #58 live probe: /contests/{key}/submissions returns a WRAPPED payload —
@@ -558,8 +569,7 @@ export const api = {
   homeworkProblem: (t: string, key: string, code: string): Promise<HomeworkProblemDetail> =>
     raw(`/contests/${encodeURIComponent(key)}/homework/problems/${encodeURIComponent(code)}`, { token: t, submitHeaders: true }),
   submitHomework: (t: string, key: string, code: string, language_key: string, source: string): Promise<SubmitResponse> =>
-    raw(`/contests/${encodeURIComponent(key)}/homework/problems/${encodeURIComponent(code)}/submit`,
-      { method: "POST", token: t, body: { language_key, source } }),
+    submitWithoutReceipt(`/contests/${encodeURIComponent(key)}/homework/problems/${encodeURIComponent(code)}/submit`, t, language_key, source),
   homeworkSubmissions: (t: string, key: string, o: HomeworkHistoryFilters = {}): Promise<HomeworkHistoryPage> => {
     const q = new URLSearchParams({ page: String(boundedInt(o.page, 1, 1_000_000)), page_size: String(boundedInt(o.page_size, 20, 100)) });
     if (o.problem && o.problem.length <= 128) q.set("problem", o.problem);

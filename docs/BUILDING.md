@@ -40,6 +40,13 @@ Plain-browser mode uses `fetch` and can send custom headers when the server
 allows them through CORS. It has no Tauri bridge, DPAPI, native HTTP proxy or
 CPH runner. API access depends on the server CORS policy.
 
+Browser development stores login credentials unencrypted in that browser profile.
+Use synthetic or test accounts. This is distinct from the desktop's secure store;
+a native storage failure does not authorize plaintext fallback. Remote images and
+embeds can disclose network metadata to their hosts when automatically loaded.
+Settings offers manual media loading; it is off by default and existing choices
+are preserved. See [the assessment follow-up](ASSESSMENT-2027-01-01-W4.md).
+
 ## Full build (Tauri)
 
 ```
@@ -101,6 +108,15 @@ the build. The default `tmath` window title is `delcc`. Other layouts use
 `delcc — custom frontend`. A custom title takes precedence.
 
 ## Test suites
+
+`npm run check` runs the frontend/infrastructure gates, Vite and asset closure,
+all seven offline browser suites in sequence, and both npm advisory policies.
+It also checks the selected Rust formatting scope, so Rustfmt must be installed.
+`npm run check:native` adds locked native build/test/Clippy and RustSec; install
+`cargo-audit` 0.22.2 with `cargo install cargo-audit --version 0.22.2 --locked`
+first. Set this box's CARGO_TARGET_DIR and build concurrency before the native
+command. CI separately covers its minimum-toolchain/platform/feature matrix and
+opt-in native smokes. A failure stops the local sequence with its real status.
 
 | Suite | Command |
 |---|---|

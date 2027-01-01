@@ -1,5 +1,55 @@
     use super::*;
 
+    #[test]
+    fn empty_expected_output_is_scored_and_absent_output_is_not() {
+        assert_eq!(output_verdict(b"", None), "RAN");
+        assert_eq!(output_verdict(b"unexpected", None), "RAN");
+        assert_eq!(output_verdict(b"", Some("")), "AC");
+        assert_eq!(output_verdict(b" \r\n\t\n", Some("")), "AC");
+        assert_eq!(output_verdict(b"unexpected", Some("")), "WA");
+        assert_eq!(output_verdict(b"", Some("answer")), "WA");
+    }
+
+    #[test]
+    fn compiler_replacement_invalidates_build_cache_identity() {
+        let dir = new_tmp_dir(JOB_SEQ.fetch_add(1, Ordering::SeqCst)).unwrap();
+        let binary = dir.join("fixture-compiler.exe");
+        fs::write(&binary, b"first").unwrap();
+        let path = binary.to_string_lossy();
+        let before = key_of("cpp", &path, "source", Some("c++17"));
+        assert_eq!(before, key_of("cpp", &path, "source", Some("c++17")));
+        fs::write(&binary, b"replacement executable; never executed").unwrap();
+        assert_ne!(before, key_of("cpp", &path, "source", Some("c++17")));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn relative_legacy_approvals_require_absolute_reconfirmation_after_reload() {
+        let dir = new_tmp_dir(JOB_SEQ.fetch_add(1, Ordering::SeqCst)).unwrap();
+        let absolute = dir.join("fixture-tool.exe").to_string_lossy().into_owned();
+        for flat in [false, true] {
+            let state = CphState::default();
+            state.set_persist_dir(dir.clone());
+            let overrides = serde_json::json!({"cpp": "relative/compiler.exe", "python": absolute, "rust": "rustc"});
+            let document = if flat { overrides } else { serde_json::json!({
+                "overrides": overrides,
+                "confirmed_fixed": ["relative/gdb.exe", absolute],
+                "refused_fixed": ["relative/refused.exe"]
+            }) };
+            fs::write(dir.join("cph-overrides.json"), document.to_string()).unwrap();
+            state.load_persisted_overrides();
+            let loaded = lock(&state.0.allowed);
+            assert_eq!(loaded.overrides.len(), 1);
+            assert_eq!(loaded.overrides.get("python"), Some(&absolute));
+            if !flat {
+                assert_eq!(loaded.confirmed_fixed.len(), 1);
+                assert!(loaded.confirmed_fixed.contains(&absolute));
+                assert!(loaded.refused_fixed.contains("relative/refused.exe"));
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     struct DebugSmokeCleanup(CphState);
     impl Drop for DebugSmokeCleanup {
         fn drop(&mut self) { let _=self.0.stop_debug(None); let _=crate::debug::stop_session(None); }

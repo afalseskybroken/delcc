@@ -157,4 +157,18 @@ await test('Mock Submit replaces an earlier success with the current compile or 
   }
 });
 
+await test('Legacy cases explicitly toggle empty expected output and unscored state', () => {
+  const checkbox={dataset:{scoreExpected:'a'},checked:false};
+  const expected={dataset:{id:'a',field:'expected'},value:'answer'};
+  const host={innerHTML:'',querySelectorAll:selector=>selector==='input[data-score-expected]'?[checkbox]:selector==='textarea[data-field]'?[expected]:[]};
+  const state={cases:[{id:'a',input:'',expected:null}],results:new Map(),running:false};let saves=0;
+  const context=vm.createContext({cphUi:state,$:id=>id==='cphCases'?host:{value:'1000'},esc,CASE_TEXT_LIMIT:100000,clearCaseResults(){},saveLegacyCases(){saves++;},paintCphIncludedCount(){}});
+  vm.runInContext(compile(functions(['renderCphCases'])+'\nrenderCphCases();'),context);
+  expected.oninput();assert.equal(state.cases[0].expected,null);
+  checkbox.checked=true;checkbox.onchange();assert.equal(state.cases[0].expected,'');
+  expected.oninput();assert.equal(state.cases[0].expected,'answer');
+  checkbox.checked=false;checkbox.onchange();assert.equal(state.cases[0].expected,null);
+  assert.match(host.innerHTML,/data-field="expected"[^>]* disabled/);assert.equal(saves,3);
+});
+
 console.log(`legacy UI audit: ${tests.length} checks passed`);

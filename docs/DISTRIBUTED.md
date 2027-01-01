@@ -69,9 +69,14 @@ compile or run still produces a nonzero exit, including for unscored jobs.
 
 ### What the worker enforces (on your behalf, not the requester's)
 
-- **Time limit**: each case has a wall-clock deadline capped at 60 s. On timeout
-  the Node worker terminates its immediate child. Descendant-process cleanup is
-  not established by this implementation; do not assume it is a process-tree sandbox.
+- **Time limit**: each case has a wall-clock deadline capped at 60 s, within a
+  120 s execution budget for the complete batch including compilation. Timeout
+  cleanup is awaited before another case: an owned process group on Unix, or an
+  absolute system taskkill tree attempt on Windows, with bounded cleanup grace.
+  If cleanup does not confirm, remaining cases are not started. Windows can miss
+  descendants whose parent has already exited; this is not process containment.
+- **Input limits**: at most 64 cases; job JSON up to 16 MiB, source up to 1 MiB,
+  each input up to 256 KiB and each expected output up to 1 MiB of UTF-8 bytes.
 - **Output cap**: captures at most 1 MiB of raw bytes per stream, decoding the
   retained prefix once. Exact-cap output is complete; only excess bytes set
   stdoutTruncated/stderrTruncated. Final JSON previews retain up to 4,000 stdout
@@ -81,8 +86,9 @@ compile or run still produces a nonzero exit, including for unscored jobs.
 - **Memory**: the Node worker does not impose a job memory limit.
 - **Network**: the orchestration itself uses local files and does not contact the
   judge or coordinator. The code you execute retains your network access.
-- **Persistence**: the worker cleans its own temp directory on normal completion;
-  crashes, surviving descendants and code's writes outside it are not rolled back.
+- **Persistence**: finally attempts cleanup of the owned temporary directory on
+  completion or an orchestration error. Crashes, surviving descendants and code's
+  writes outside it are not rolled back. Review cleanup errors before another run.
 
 
 ### The requester's side (writing a job)

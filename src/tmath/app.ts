@@ -315,7 +315,8 @@ export class TmathApp {
       if (token && auth.currentSaveKind() === "refresh" && boundOwner !== activeId()) return;
       const profiles = loadProfiles();
       const p = profiles.find(x => x.id === activeId());
-      if (p && !p.locked) { p.token = token; p.needsReauth = false; saveProfiles(profiles); }
+      let persisted: Promise<boolean> | undefined;
+      if (p && (!p.locked || !token)) { p.token = token; p.needsReauth = false; persisted = saveProfiles(profiles); }
       if (!token) boundOwner = null;
       if (!token && this.sessionReady && !this.stopped) {
         this.user = null; this.contest = null; this.part = null;
@@ -325,6 +326,7 @@ export class TmathApp {
         this.dropProblemsIndex();
         void this.render();
       }
+      return persisted;
     });
     const hadToken = !!auth.getToken();
     logInfo(`boot: stored session=${String(hadToken)}`);
@@ -465,6 +467,7 @@ export class TmathApp {
   }
 
   private go(route: Route, params: Record<string, string> = {}): void {
+    if (route === "submissions") this.dropProblemsIndex();
     const q = new URLSearchParams(params).toString();
     const hash = `#/${route}${q ? `?${q}` : ""}`;
     if (location.hash === hash) void this.render(); else location.hash = hash;
@@ -478,6 +481,7 @@ export class TmathApp {
 
   private async render(): Promise<void> {
     if (this.stopped) return;
+    if (this.problemsSweep && !this.problemsIndex?.complete) this.dropProblemsIndex();
     const gen = ++this.generation;
     this.disposeView?.(); this.disposeView = null; this.oauth?.abort(); this.oauth = null;
     const params = this.currentRoute();
@@ -917,6 +921,7 @@ export class TmathApp {
   // solved/attempted sets because the sweep ran once per LAUNCH and nothing ever
   // invalidated it; even the hero Refresh only re-rendered the stale set.
   private problemsIndexOwner: string | null = null;
+  private problemsIndexAt = 0;
 
   // pass #120: one honest reset — the index, the sweep promise, the attempts cap and
   // the progress total all belong to the (account, launch) pair, so they go together.
@@ -928,6 +933,7 @@ export class TmathApp {
     this.problemsAttempts = 0;
     this.problemsIndexTotal = 0;
     this.problemsIndexOwner = null;
+    this.problemsIndexAt = 0;
   }
 
   private readonly pacer = new SweepPacer();
@@ -988,6 +994,7 @@ export class TmathApp {
   private warmProblemsIndex(): Promise<void> {
     const listGeneration = this.generation;
     const listHash = location.hash;
+    const session = auth.sessionVersion();
     // pass #120: an index stamped by another account is stale by definition — drop it
     // here AND at render time (problems()) so no code path can ever serve it.
     if (this.problemsIndexOwner !== (this.user?.username ?? null)) this.dropProblemsIndex();
@@ -997,7 +1004,8 @@ export class TmathApp {
     if (!token) return Promise.resolve();
     this.problemsAttempts++;
     const scan = this.problemsScan = Symbol();
-    const current = () => this.problemsScan === scan && !this.stopped;
+    const current = () => this.problemsScan === scan && !this.stopped
+      && this.generation === listGeneration && auth.sessionVersion() === session;
     this.problemsSweep = (async () => {
       // pass #120: the sample belongs to whoever is signed in when the sweep starts;
       // if the identity changes mid-flight the result is discarded, never attached.
@@ -1013,7 +1021,7 @@ export class TmathApp {
         for (const p of batch) {
           if (!p || typeof p.code !== "string" || seen.has(p.code)) continue;
           seen.add(p.code);
-          items.push({ code: p.code, name: String(p.name ?? p.title ?? ""), points: p.points ?? null, types: list(p.types), user_count: p.user_count ?? null });
+          items.push({ code: p.code, name: String(p.name ?? p.title ?? ""), points: p.points ?? null, types: list(p.types), user_count: p.user_count ?? null, user_progress: p.user_progress });
         }
         this.problemsIndexTotal = items.length;
         for (const cb of [...this.problemsProgress]) cb();
@@ -1042,6 +1050,7 @@ export class TmathApp {
       }
       if (current() && this.problemsIndexOwner === owner) {
         this.problemsIndex = { complete: listComplete && triedComplete && failures === 0, items, solved, attempted };
+        this.problemsIndexAt = Date.now();
         // a partial scan (some pages failed) must not wedge the sweep promise as
         // resolved forever — clear it so the next visit retries (attempts cap bounds us)
         if (!this.problemsIndex.complete) this.problemsSweep = null;
@@ -1066,7 +1075,8 @@ export class TmathApp {
     const token = auth.accessToken()!;
     // pass #120: render-time staleness guard — an index stamped by another account is
     // dropped here too, covering every path the explicit hooks could possibly miss
-    if (this.problemsIndex && this.problemsIndexOwner !== (this.user?.username ?? null)) this.dropProblemsIndex();
+    if (this.problemsIndex && (this.problemsIndexOwner !== (this.user?.username ?? null)
+      || Date.now() - this.problemsIndexAt >= 60_000 || !this.problemsIndexAt)) this.dropProblemsIndex();
     const idx = this.problemsIndex;
     const indexReady = Boolean(idx?.complete);
     // pass #121 (the recarve queued upgrade, His word: "Official have a better way to
@@ -1075,8 +1085,10 @@ export class TmathApp {
     // 2026-10-27 live OpenAPI documents (progress=attempted|unattempted, the server's
     // own legend semantics). The client index demotes to fallback + row dots + the
     // submissions problem-picker; the sweep still warms for those, pacer-gated.
-    let clientMode = Boolean(idx?.complete) && !group && chip === "all";
-    if (!indexReady && !this.problemsSweep) void this.warmProblemsIndex();
+    const globalSort = /^(code|name|topic|points|solvers):(asc|desc)$/.test(read("delcc-problems-sort", ""));
+    let clientMode = indexReady && globalSort && !group && chip === "all";
+    // Ordinary pages use fresh server pagination; scan only for a global sort.
+    if (globalSort && !indexReady && !this.problemsSweep) void this.warmProblemsIndex();
     const topicsP = api.topics(token).catch(() => [] as string[]);
     let rows: any[] | null = null;
     if (!clientMode) {
@@ -1140,7 +1152,7 @@ export class TmathApp {
     // pass #121: chips are live in every mode now (server-side progress), so the old
     // chipGroupNote ("filters are off while filtering by group") is retired — group +
     // progress compose on the server; only the sweep's indexing note remains.
-    const note = !indexReady
+    const note = globalSort && !indexReady
       ? (!this.problemsSweep ? t("problems.indexUnavailable") : t("problems.indexing", { n: this.problemsIndexTotal }))
       : "";
     const chipBar = `<div class="tm-chip-row" role="group" aria-label="${text("problems.filterLabel")}">${(["all","todo","none"] as const).map(k => `<button type="button" class="tm-chip${chip === k ? " active" : ""}" data-chip="${k}" aria-pressed="${chip === k}">${chipLabel(k)}</button>`).join("")}${note ? `<span class="tm-chip-note"${indexReady ? "" : " data-index-note"} role="status">${esc(note)}</span>` : ""}</div>`;
@@ -1401,7 +1413,7 @@ export class TmathApp {
       username: this.user?.username ?? "", preferences: this.prefs,
       navigate: p => this.go("homework", p),
       returnToContest: () => this.go(activeContest ? "workspace" : "contests", activeContest ? { contest: activeContest } : {}),
-      mountSolve: (solveHost, args) => mountSolve(solveHost, args),
+      mountSolve: (solveHost, args) => mountSolve(solveHost, { ...args, onSubmissions: () => { this.dropProblemsIndex(); args.onSubmissions(); } }),
       detailHtml: s => this.submissionDetailHtml(s),
       wireCaseToggles: scope => this.wireCaseToggles(scope),
     });

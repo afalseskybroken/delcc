@@ -780,7 +780,7 @@ let legacyLoginGeneration = 0;
 auth.onTokenChange((t) => {
   if (!t || !authedId) return;
   const p = profiles.find((x) => x.id === authedId);
-  if (p) { p.token = t; p.needsReauth = false; setProfList(upsertProfile(profList(), p)); }
+  if (p) { p.token = t; p.needsReauth = false; return setProfList(upsertProfile(profList(), p)); }
 });
 
 // logout must also kill the profile's stored token, else render() -> wireAuth() logs straight back in.
@@ -788,14 +788,18 @@ async function doLogout() {
   bumpView(); // F09: in-flight open/submit continuations die with the session
   gAbort?.abort(); // pass #141 (W8-03): a pending Google poll must not resurrect a session after logout
   const p = profiles.find((x) => x.id === authedId);
-  if (p) { p.token = null; setProfList(upsertProfile(profList(), p)); }
+  const profileCleared = p ? (p.token = null, setProfList(upsertProfile(profList(), p))) : Promise.resolve(true);
   authedId = null;
-  await auth.logout();
+  const clearing = auth.logout();
+  const session = auth.sessionVersion();
+  const cleared = await Promise.all([clearing, profileCleared]);
+  if (session !== auth.sessionVersion() || auth.accessToken()) return;
   cphResetFor(null);
   S.contest = S.problem = null; S.mode = null; S.part = null; joined = false;
   // public lane: drop accumulated pages so the next login starts clean
   resetLegacyLists();
   render();
+  if (!cleared.every(Boolean)) msg("authmsg", "Local credential deletion failed. A saved login may return after restart; retry logout before closing.", "err");
 }
 
 async function resumeProfile(p: Profile) {
@@ -832,7 +836,7 @@ async function resumeProfile(p: Profile) {
 }
 
 function profList(): Profile[] { return profiles; }
-function setProfList(l: Profile[]) { profiles = l; saveProfiles(l); }
+function setProfList(l: Profile[]): Promise<boolean> { profiles = l; return saveProfiles(l); }
 function activeProfile(): Profile | undefined {
   return profiles.find((x) => x.id === activeId()) ?? profiles[0];
 }
@@ -957,8 +961,9 @@ function wireAuth() {
       p.lockHash = await vault.hashLockPw(pEl.value);
       pEl.value = "";
     }
-    setProfList(upsertProfile(profList(), p)); setActiveId(p.id);
+    const durable = await setProfList(upsertProfile(profList(), p)); setActiveId(p.id);
     paintProfiles(); setPhase("pass", passPromptFor(p));
+    if (!durable) msg("authmsg", "Profile change is memory-only: saving failed. Retry before closing.", "err");
   };
   ($("showPass") as HTMLButtonElement).onclick = () => {
     pEl.type = pEl.type === "password" ? "text" : "password";
@@ -1067,14 +1072,15 @@ function wireConfig() {
   ($("cfgDelete") as HTMLButtonElement).onclick = async () => {
     const id = ($("cfgProf") as HTMLSelectElement).value;
     if (!id) return;
-    setProfList(profList().filter((p) => p.id !== id));
+    const durable = await setProfList(profList().filter((p) => p.id !== id));
     if (activeId() === id) {
       setActiveId(null);
       await doLogout();
+      if (!durable) msg("authmsg", "Profile deletion could not be saved. The saved login may return after restart.", "err");
       return;
     }
     paintCfg(); paintProfiles();
-    msg("cfgMsg", "profile deleted.", "");
+    msg("cfgMsg", durable ? "profile deleted." : "Profile deletion could not be saved. Retry before closing.", durable ? "" : "err");
   };
   ($("cfgSetLock") as HTMLButtonElement).onclick = async () => {
     const id = ($("cfgProf") as HTMLSelectElement).value;
@@ -1084,9 +1090,9 @@ function wireConfig() {
     p.locked = true; p.lockHash = await vault.hashLockPw(v);
     p.savedPwEnc = null; // new key — old savedPwEnc (if any) can't be decrypted with it, next login re-saves
     ($("cfgLockPw") as HTMLInputElement).value = "";
-    setProfList(upsertProfile(profList(), p));
+    const durable = await setProfList(upsertProfile(profList(), p));
     paintCfg(); paintProfiles();
-    msg("cfgMsg", `lock set on ${p.username}.`, "ok");
+    msg("cfgMsg", durable ? `lock set on ${p.username}.` : "Lock change is memory-only: saving failed. Retry before closing.", durable ? "ok" : "err");
   };
   ($("cfgClearLock") as HTMLButtonElement).onclick = async () => {
     const id = ($("cfgProf") as HTMLSelectElement).value;
@@ -1100,9 +1106,9 @@ function wireConfig() {
       ($("cfgLockPw") as HTMLInputElement).value = "";
     }
     p.locked = false; p.lockHash = null; p.savedPwEnc = null; // locking = forgetting — see lib/vault.ts
-    setProfList(upsertProfile(profList(), p));
+    const durable = await setProfList(upsertProfile(profList(), p));
     paintCfg(); paintProfiles();
-    msg("cfgMsg", `lock removed from ${p.username} — saved login was tied to it, log in again next time.`, "ok");
+    msg("cfgMsg", durable ? `lock removed from ${p.username} — saved login was tied to it, log in again next time.` : "Lock change is memory-only: saving failed. Retry before closing.", durable ? "ok" : "err");
   };
 }
 
@@ -1710,6 +1716,7 @@ function renderCphCases() {
       <div class="row"><b>TC ${i + 1}</b> ${badge}<button data-rm="${esc(c.id)}">remove</button></div>
       <div class="row">
         <label class="muted"><input type="checkbox" data-en="${esc(c.id)}" ${c.enabled !== false ? "checked" : ""}> included in Mock Submit</label>
+        <label class="muted"><input type="checkbox" data-score-expected="${esc(c.id)}"${c.expected != null ? " checked" : ""}${cphUi.running ? " disabled" : ""}> check output (checked blank means no output)</label>
         <label class="muted" title="overrides the panel limit for this case only">
           <input type="number" min="100" max="10000" step="100" data-tl="${esc(c.id)}" placeholder="${esc(limitPlaceholder)}"
                  value="${esc(c.timeLimitMs ?? "")}" style="width:64px;"> ms
@@ -1717,7 +1724,7 @@ function renderCphCases() {
       </div>
       <div class="row">
         <textarea data-field="input" data-id="${esc(c.id)}" maxlength="${CASE_TEXT_LIMIT}" placeholder="stdin">${esc(c.input)}</textarea>
-        <textarea data-field="expected" data-id="${esc(c.id)}" maxlength="${CASE_TEXT_LIMIT}" placeholder="expected output (optional)">${esc(c.expected || "")}</textarea>
+        <textarea data-field="expected" data-id="${esc(c.id)}" maxlength="${CASE_TEXT_LIMIT}" placeholder="expected output"${c.expected == null || cphUi.running ? " disabled" : ""}>${esc(c.expected ?? "")}</textarea>
       </div>
       ${showOutput ? `<pre data-case-result class="cph-out ${cls}">stdout:\n${esc(r!.stdout)}${r!.stderr ? `\nstderr:\n${esc(r!.stderr)}` : ""}</pre>` : ""}
     </div>`;
@@ -1745,10 +1752,19 @@ function renderCphCases() {
     const id = el.dataset.id!, field = el.dataset.field as "input" | "expected";
     const c = cphUi.cases.find((x) => x.id === id);
     if (!c) return;
+    if (field === "expected" && c.expected == null) return;
     if (el.value.length > CASE_TEXT_LIMIT) { el.value = c[field] ?? ""; return; }
     c[field] = el.value;
     clearCaseResults();
     saveLegacyCases(true);
+  });
+  host.querySelectorAll("input[data-score-expected]").forEach((cb) => (cb as HTMLInputElement).onchange = () => {
+    if (cphUi.running) return;
+    const el = cb as HTMLInputElement;
+    const c = cphUi.cases.find(x => x.id === el.dataset.scoreExpected);
+    if (!c) return;
+    c.expected = el.checked ? (c.expected ?? "") : null;
+    clearCaseResults(); saveLegacyCases(true); renderCphCases();
   });
   host.querySelectorAll("input[data-en]").forEach((cb) => (cb as HTMLElement).onchange = () => {
     const el = cb as HTMLInputElement;
@@ -1872,7 +1888,7 @@ async function mockSubmit() {
   const out = $("cphMockOut") as HTMLElement;
   out.hidden = false;
   const enabled = cphUi.cases.filter((c) => c.enabled !== false);
-  const scored = enabled.filter((c) => c.expected && c.expected.trim());
+  const scored = enabled.filter((c) => typeof c.expected === "string");
   if (!cphUi.cases.length) { out.hidden = true; await runCph(); return; }
   if (!enabled.length) { out.className = "warn"; out.textContent = "MOCK: no cases included — enable some TCs, or use run all."; return; }
   if (!scored.length) { out.className = "warn"; out.textContent = "MOCK: no included case has an expected output — fill expected fields, or use run all."; return; }
@@ -2129,14 +2145,19 @@ function collectMath(root: HTMLElement): void {
     const txt = t.nodeValue || "";
     const frag = document.createDocumentFragment();
     let last = 0;
-    // fresh regex each node: lastIndex state from a /g regex would leak across uses
+    const matches: { start: number; end: number; raw: string; display: boolean }[] = [];
     for (const [re, display] of [[MATH_DISPLAY_RE, true], [MATH_INLINE_RE, false]] as const) {
       re.lastIndex = 0;
       let m: RegExpExecArray | null;
       while ((m = re.exec(txt))) {
-        if (m.index < last) continue; // inside an earlier match — skip
-        if (m.index > last) frag.appendChild(document.createTextNode(txt.slice(last, m.index)));
-        const raw = (m[1] ?? m[2] ?? "").trim();
+        matches.push({ start: m.index, end: m.index + m[0].length, raw: (m[1] ?? m[2] ?? "").trim(), display });
+      }
+    }
+    // Source order, preferring a display match when delimiters overlap.
+    matches.sort((a, b) => a.start - b.start || Number(b.display) - Number(a.display));
+    for (const { start, end, raw, display } of matches) {
+        if (start < last) continue;
+        if (start > last) frag.appendChild(document.createTextNode(txt.slice(last, start)));
         const span = document.createElement("span");
         span.className = "dmath" + (display ? " dmath-b" : "");
         span.dataset.raw = raw;
@@ -2144,12 +2165,9 @@ function collectMath(root: HTMLElement): void {
         span.textContent = raw; // fallback so a skipped/pre-KaTeX span is never blank
         frag.appendChild(span);
         stmtMath.push({ el: span, raw, display });
-        last = m.index + m[0].length;
-        if (last >= txt.length) break;
-      }
-      if (!last) continue;
+        last = end;
     }
-    if (!stmtMath.length) continue; // nothing matched in this node (hint was a false positive)
+    if (!last) continue;
     if (last < txt.length) frag.appendChild(document.createTextNode(txt.slice(last)));
     if (t.parentElement) t.parentElement.replaceChild(frag, t);
   }
