@@ -1,5 +1,13 @@
 # Audit fixes and adjudication ledger — 2026-12-02
 
+**Historical record, not the current work queue.** The implementation states,
+dependency versions, test counts and unexecuted proof branches below describe
+the December 2 repair and its explicitly dated follow-ups. They are not a fresh
+audit of today's source. Use the [audit index](docs/AUDITS.md) for later repairs,
+the [uncertainty handoff](docs/ASSESSMENT-2027-01-01-UNCERTAINTY.md) for this
+repair wave, and [SECURITY.md](docs/SECURITY.md) for current disclosures.
+The Vietnamese twin retains all 95 original IDs and planning estimates.
+
 **December 6 verification:** [PF04 and PF06–08](docs/PF04-PF06-08-VERIFICATION-2026-12-06.md)
 are repaired and locally verified, with native consent, exit-helper, failed
 retirement, producer/consumer and deadline evidence. The historical row states

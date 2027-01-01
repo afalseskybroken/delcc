@@ -29,9 +29,9 @@ in [SECURITY.md](docs/SECURITY.md); that list is the contract.
 
 delcc boots one of three layouts (`src/main.ts`):
 
-- **tmath** (`src/tmath/`) — the parity lane, the one users run. Mirrors the
-  official client's structure so switching between them costs nothing.
-- **baseplate** (`src/main.ts`) — the original stable tab UI; explicitly selectable.
+- **tmath** (`src/tmath/`) — the default user layout. It follows the official
+  client's structure while retaining the differences disclosed below.
+- **baseplate** (`src/main.ts`) — the original tab UI; explicitly selectable.
 - **wip** (`src/main.ts`) — early original-UI iteration, kept for reference.
   A fully original tree is anticipated; see SUCCESSION.md.
 
@@ -59,6 +59,11 @@ currently require Windows native approval. Linux and macOS builds can use the
 judge and offline UI, but these execution and toolchain changes refuse when
 their native approval host is unavailable. Linux CI explicitly authorizes its
 own internal fixtures; passing those tests does not enable production execution.
+Public/homework uncertainty metadata has a deliberate portable native store;
+credential persistence and exact-source contest recovery still require Windows
+DPAPI. The portable store does not remove those existing platform limits.
+Installed restart and macOS GUI behavior remain separate verification work; see
+the [uncertainty assessment](docs/ASSESSMENT-2027-01-01-UNCERTAINTY.md).
 
 ## Verify a download
 
@@ -68,16 +73,17 @@ Before running `delcc.exe`, compare its full SHA-256 with `hash.txt` for that ex
 
 This heading describes unreleased source. The prerelease verified on January 1,
 2027 is v0.3.63a-alpha; see its [release receipt](docs/RELEASE-2027-01-01.md).
-The [new assessment follow-up](docs/ASSESSMENT-2027-01-01-W6.md) records the
-subsequent source repairs and remaining work. Existing release assets are unchanged.
+The [audit index](docs/AUDITS.md) records subsequent source repairs and remaining
+work, including the [submission-uncertainty assessment](docs/ASSESSMENT-2027-01-01-UNCERTAINTY.md).
+Existing release assets are unchanged.
 Review [older local testcase expectations](docs/TESTCASE-EXPECTATIONS.md) before
 reusing saved blank answers for scoring.
 
 Login (+ Google flow) → contests → workspace → problem → submit → verdict
 poll; rankings, submissions filters, account, settings; local CPH
 compile/run with per-case limits; multi-profile quick-login with silent
-refresh; i18n (EN / VI / ZH). Errors surface as human text per status —
-never a bare code.
+refresh; i18n (EN / VI / ZH). The UI translates common API failures; storage and
+other infrastructure errors can still include English diagnostics.
 
 Offline tools (local-only, nothing leaves the machine): calculator with an
 f(x) plot — wheel/pinch/buttons zoom, drag pan, constant-size axis numbers;
@@ -86,19 +92,24 @@ bytes & encodings with a real hex editor whose column auto-separates every
 wheel-zoom, two-finger pan, and a one-click reset — node dragging stays
 world-correct at any zoom; and a persistent sketch (Excalidraw).
 
-## Contract (read-only)
+## API contract
 
-The API surface is read-only from delcc's side — the app never invents
-endpoints. The human checklist and its machine mirror live in the maintainer
-workspace (private by design); the public canon is the judge's live spec:
+delcc treats the documented API contract as authoritative and does not invent
+judge endpoints. Its requests include reads and user-requested mutations such
+as submissions. The human checklist and its machine mirror live in the
+maintainer workspace; the public reference is the judge's OpenAPI document:
 
 - `https://oj.tmathcoding.vn/api/v3/openapi.json` — the judge's own OpenAPI document, public
 - `../docs/api-docs.md`, `../tools/openapi-frontend.json` — private mirrors of it (maintainer workspace)
 - `../delcc/index.html` — PoC reference (kept, not imported)
 
 ## Theming
-Unthemed on purpose. `src/app.css` is the guest-themer lane
-(Claude Sonnet 5.5) — structure stays, palette is theirs.
+
+The `tmath` Settings pane offers light, dark and system themes, custom background
+and accent colors, separate resets to theme defaults, and an animation toggle.
+It also exposes UI scale and statement/editor typography. These controls are
+delcc additions; they do not establish complete visual parity with Official.
+See `src/tmath/settings.ts`, `preferences.ts` and `tmath.css` for this layout.
 
 ## Audits
 
@@ -129,16 +140,13 @@ auditor missed and the standing disclosures — lives in
   implementation, carved observations consulted for parity questions, no
   official source or asset anywhere in the tree (the brief pass #135 icon exception
   was reverted in pass #137 per wave-5 M2).
-- **The X-Client-Version shim — disclosed, and load-bearing.** The judge
-  426-gates any client whose version string is older than the official release
-  feed's `required_version`, and delcc is not on that feed: reporting its own
-  version would hard-brick every submission. delcc therefore reports the newest
-  version published on the same public feed the official client reads
-  (`src/lib/api.ts`, `syncClientVersion`). oj.tmathcoding.vn publishes **no
-  Terms of Service** (verified 2026-10-29) — with no contract to satisfy, this
-  shim is what makes an independent client possible at all. It is disclosed
-  here, in the code where it lives, and in SECURITY.md; concealing it is what
-  the honest-client doctrine would forbid, not the shim itself.
+- **The X-Client-Version shim.** `src/lib/api.ts` sends a compatibility version
+  separately from delcc's own version. `syncClientVersion()` prefers the
+  official feed's `required_version`, accepts the supported fallback fields,
+  and retains the existing value if synchronization fails. Earlier probes
+  observed server version gating; they do not prove that every current route
+  applies it. This compatibility header does not establish official approval,
+  permission to use a third-party client, or exemption from server policy.
 - **Contests and proctored exams**: do not use delcc in any graded, ranked,
   proctored, or otherwise monitored contest unless the contest operator
   explicitly allows third-party clients. The official client ships
@@ -160,9 +168,9 @@ text in [LICENSE](LICENSE)) — chosen deliberately, not by default:
   stay non-commercial and carry this license's notices, but it may keep its
   code closed). The non-commercialization constraint — the project's actual
   identity — is unchanged; the forced-openness of forks is a trade documented
-  here rather than hidden. If the project ever needs a free-for-noncommercial +
-  closed-fork-excluding combination again, the planned revisit is the Fair Core
-  License family.
+  here rather than hidden. Historical suggestions about other license families
+  are not an adopted migration plan; a future license change requires the
+  maintainer's explicit decision.
 - **Honest framing**: this is *source-available*, not OSI open source — the OSI
   definition forbids field-of-use limits, and the no-commercialization limit is
   the point here.

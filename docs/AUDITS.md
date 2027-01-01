@@ -7,6 +7,27 @@ named revisions. A historical “clean” verdict is limited by its method, fixt
 and observation date; it does not establish that the current source or an older
 released binary is defect-free. Corrections and later findings remain visible.
 
+## Read the right record
+
+For the unreleased **0.3.64-alpha** source, read the January 1 follow-ups below,
+then the [intent-store adjudication](ASSESSMENT-2027-01-01-INTENTS.md) and the
+[public/homework uncertainty follow-up](ASSESSMENT-2027-01-01-UNCERTAINTY.md).
+Each report distinguishes implemented repairs, observed checks and remaining
+proof. The uncertainty report is the handoff for the current repair wave; its
+status must be read at the recorded checkpoint, not inferred from this index.
+The [January 1 release receipt](RELEASE-2027-01-01.md) concerns the separate
+**v0.3.63a-alpha** download. Source changes do not replace those release bytes.
+The [January 2 documentation adjudication](DOCUMENTATION-REVIEW-2027-01-02.md)
+records the outgoing-document review and translation repairs separately from
+runtime verification.
+
+The dated entries below preserve what was known at each revision, including
+then-open PRs and later-superseded plans. Present-tense wording within an older
+entry is historical. Use [BUILDING.md](BUILDING.md) for current commands and
+[SECURITY.md](SECURITY.md) for current disclosures. The English and Vietnamese
+indexes retain the same historical wave identifiers; neither is a fresh
+reproduction of those reviewers' experiments.
+
 ## Assessment follow-ups — January 1, 2027
 
 [Wave 4](ASSESSMENT-2027-01-01-W4.md) records durability, progress, toolchain,
@@ -29,10 +50,12 @@ testcase expectations without inventing a destructive migration.
 [Source findings, repair vectors and scoped verification](SELF-AUDIT-2026-12-13.md)
 records the self-audit from `108d2c4`, the 0.3.63-alpha candidate, added behavioral
 regressions and remaining proof limits. Repairs are published on main at
-`ee9cc6d`; local checks and exact-commit hosted CI passed all nine jobs. The
-reported v0.3.62a 429 cause and official-client
-v1.1.2 parity review remain queued; source publication does not imply a new
-binary release.
+`ee9cc6d`; local checks and exact-commit hosted CI passed all nine jobs. At that
+December 13 checkpoint, the reported v0.3.62a 429 cause and official-client
+v1.1.2 parity review were queued. Later request-volume repairs are recorded in
+[wave 4](ASSESSMENT-2027-01-01-W4.md); they do not establish every historical
+429 cause. The parity work likewise needs its own scoped evidence. Source
+publication does not imply a new binary release.
 
 ## Claude Sonnet PR #5 review adjudication — 2026-12-10
 
@@ -47,7 +70,7 @@ The linked final receipt records source `43b04c1`, hosted artifact verification,
 
 ## Scoped Windows runner repair — 2026-12-10
 
-Historical snapshot retained from main at `0d1c273`: this entry describes the earlier runner-only release preparation. The current integrated candidate is described in the December 10 adjudication above.
+Historical snapshot retained from main at `0d1c273`: this entry describes the earlier runner-only release preparation. The later December candidate is described in the December 10 adjudication above.
 
 The interim 0.3.61-alpha release preparation isolates the restricted-launcher
 repair from PR #5 onto main at `d3e0af9`. The runtime change is confined to
@@ -329,9 +352,13 @@ claim. See [release verification](RELEASE-VERIFICATION.md).
 
 | 18 (the GLM recarve sweep, adjudicated) | the Tencent-Hy4 GLM lane (the independent sweep) | the recent passes #170-#173 + the Ranking patch + the debug/runner ownership boundaries + the docs + the live contract (`recarve-2026-11-14/findings.json`) | three reproduced Ranking defects FIXED in the lane's own patch (SW-R1 the zero-problem boards' split layout, SW-R2 the refresh discarding the focused score button, SW-R3 the height-only resize missing the self-ghost); NINE findings recorded for the next authorized fix pass — **ADJUDICATED AND LANDED as pass #187 (2026-11-28):** SW-N1 (the stop-after-interrupt publication race, both debug lanes), SW-N2 (the disposal-during-startup session leak), SW-N3 (the unchecked kill_tree retiring the watcher), SW-G1 (the sandbox disclosure erased by controls()), SW-G2 (the detached pin owner surviving the view replacement), SW-G3 (the pinned-JSON self-click dismissal), SW-B1 (the kaa/kab locale chunks shipping — the locale family extended to [a-z]{2,3} with the 3-letter regions), SW-D1 (the Liberation provenance stated exactly in THIRD-PARTY-NOTICES.md — both eras disclosed, nothing invented); **closed by citation:** SW-B2 (the closeBundle counters landed in 0f6f07c pre-finding) — and the overlapping Hy4 native queue: NQA-2/NQA-3 superseded by #182+#186, NQA-1 (the SSE slot exhaustion) FIXED, SW-N1/N2/N3 = the same lineage, NQA-4 closed in #180. The disposition stands: "nine verified findings recorded for the next authorized fix pass" — that pass is this one. |
 
-## Standing disclosures (not findings — owned limitations)
+## Disclosures and retained historical observations
 
-- Six RustSec notices remain in the checked lockfile: none in the inspected Windows normal/build tree; five in Linux; chrono target attribution is unresolved. Yanked checks were excluded. See [SECURITY.md](SECURITY.md).
+- The December 2 RustSec check retained six notices: none in its inspected
+  Windows normal/build tree; five in Linux; chrono target attribution was
+  unresolved. That historical check excluded yanked packages. Later scans and
+  the current policy are recorded separately in [SECURITY.md](SECURITY.md); do
+  not transfer the old scanner options or target attribution to a new run.
 
 - The previously recorded Mermaid/KaTeX chain (four low entries) is a historical result, not
   a standing current baseline. On 2026-12-02 the dependency repair resolved

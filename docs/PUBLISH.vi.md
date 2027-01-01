@@ -26,8 +26,13 @@ git config user.name
 git config user.email
 # 347668057+afalseskybroken@users.noreply.github.com
 gh auth status
-# Xác nhận GitHub chỉ liệt kê afalseskybroken và tài khoản này đang active.
+# Xác nhận có afalseskybroken và lệnh công bố dùng đúng tài khoản đó.
 ```
+
+Các tài khoản đăng nhập khác có thể cùng tồn tại hợp lệ. Không đăng xuất chúng
+hoặc đổi tài khoản active toàn cục của người dùng cho tác vụ này. Dùng đúng tài
+khoản chủ repository trong tiến trình công bố, không in token; chỉ áp cài đặt
+credential không tương tác cho các process con tự động.
 
 Stage từng file dự định công bố, đọc diff đã stage và kiểm tra tác giả của các
 commit sẽ push. File nằm trong `.gitignore` vẫn có thể vào lịch sử nếu đã được
@@ -40,9 +45,11 @@ git diff --cached --check
 git diff --cached
 ```
 
-Push branch, mở hoặc cập nhật PR, ghi kết quả hosted của head đó. Maintainer hoặc
-reviewer được giao quyền merge thay đổi đã được cho phép sau khi kiểm tra diff
-và các gate. Sửa gate thất bại và xem kết quả mới trước khi merge.
+Push branch rồi mở hoặc cập nhật PR, trừ khi maintainer đã cho phép rõ ràng việc
+công bố thẳng lên `main`. Fetch nhánh đích trước, tích hợp thay đổi đồng thời và
+push không force. Ghi kết quả hosted cho đúng head đã công bố. Maintainer hoặc
+reviewer được giao quyền merge PR đã cho phép sau khi kiểm tra diff và các gate.
+Sửa gate lỗi rồi xem kết quả mới; run xanh ở SHA trước không xác minh head mới.
 
 ## Tài liệu riêng trong workspace
 
@@ -68,9 +75,13 @@ người đóng góp cần vào tài liệu dùng đường dẫn tương đối
 ## Release
 
 Maintainer chọn phạm vi release. Tuân thủ luật bảy file mang version và quy
-trình phát hành hiện hành, sau đó công bố tag đã được cho phép cùng binary, zip
-và bản ghi SHA-256. Gắn bằng chứng build với đúng commit nguồn và byte artifact.
-Việc ký, provenance và tái dựng độc lập cần bằng chứng riêng cho từng tuyên bố.
+trình phát hành hiện hành. Chỉ công bố tag đã được cho phép trỏ tới full SHA
+nguồn cùng executable, ZIP có version, bản ghi SHA-256 và `delcc.exe.sig` ràng
+buộc version tương ứng. Đính kèm bằng chứng build/check/toolchain hiện có từ cùng
+nguồn và build. Công bố source không cho phép tự phát hành binary hay thay tệp
+thực thi đang được dùng. Không thay asset đã công bố bằng build khác dưới tag cũ;
+sửa runtime cần version mới. Việc ký, provenance và tái dựng độc lập cần bằng
+chứng riêng cho từng tuyên bố.
 [CONTRIBUTING.vi.md](../CONTRIBUTING.vi.md)
 · [RELEASE-VERIFICATION.vi.md](RELEASE-VERIFICATION.vi.md)
 

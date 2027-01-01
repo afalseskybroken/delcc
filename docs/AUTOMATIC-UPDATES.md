@@ -3,6 +3,8 @@
 Tiếng Việt: [AUTOMATIC-UPDATES.vi.md](AUTOMATIC-UPDATES.vi.md).
 
 Settings → Advanced → Automatic updates offers delcc updates, disabled until you opt in.
+The portable updater supports Windows x64; it does not provide updates for
+other native targets or plain-browser development.
 Changing this preference requires a native default-No confirmation. Checks run
 at startup and every six hours while the app is visible. The native updater
 downloads the Windows x64 portable executable and its version-bound signature
@@ -25,6 +27,12 @@ Update requests contact GitHub API, github.com release URLs,
 objects.githubusercontent.com and release-assets.githubusercontent.com. They
 contain no judge token, cookie or account identifier. The existing release
 notice check is separate and remains available when automatic updates are off.
+The updater disables automatic proxy use, checks the exact repository asset
+URLs and permits only the listed HTTPS redirect hosts. Preparation caps the feed
+at 1 MiB, the signature at 16 KiB and the executable at 64 MiB, with a 120-second
+overall timeout. A network requiring a system proxy may need a manual download.
+These restrictions and signatures do not prove the complete installed-app
+update lifecycle or independent reproducible builds.
 
 The first public release with this updater is [v0.3.63a-alpha](RELEASE-2027-01-01.md).
 Earlier public releases and older internal builds with the same machine version
@@ -51,8 +59,15 @@ Publish `delcc.exe.sig` beside the existing executable, ZIP and hash assets.
 Sign the exact executable, binding the machine version from package.json:
 
 ```powershell
-node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version 0.3.63-alpha --private-key-path <private-key-file> delcc.exe
+$machineVersion = node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version"
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the source version' }
+node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version $machineVersion --private-key-path '<private-key-file>' delcc.exe
+if ($LASTEXITCODE -ne 0) { throw 'Update signing failed' }
 ```
+
+Run this from the exact clean release checkout against its staged executable,
+using the protected private-key path. The placeholders are not literal paths.
+Do not sign a historical executable using the current checkout's version.
 
 The signature's trusted comment binds the binary version. The updater converts
 the public tag spelling `v0.3.63a-alpha` to `0.3.63-alpha` for this comparison.

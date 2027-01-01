@@ -6,9 +6,13 @@ delcc's promise is simple: **you can read everything it does.** This file is the
 auditable summary. If the code and this file disagree, one of them is a bug —
 file it, and fix whichever is wrong.
 
-## Scope posture — what this repo decides in the open (2026-11-14)
+This describes **0.3.64-alpha source**, including unreleased changes. It is not
+the [v0.3.63a-alpha executable](RELEASE-2027-01-01.md). Source review, automated
+fixtures, historical observations and published bytes have separate evidence.
 
-- This repository documents what ships. Direction decisions of consequence are
+## Scope posture — current source and historical policy
+
+- This repository documents implemented source behavior. Direction decisions of consequence are
   made off-repo; they arrive here as ordinary commits like any other change.
   Every behavior that exists is auditable in this tree; planned behavior is
   not documented here until it exists.
@@ -21,11 +25,12 @@ file it, and fix whichever is wrong.
   asserts a level it does not hold. Where attestation is graded, delcc states
   its level honestly and lets the server weigh it; any such reporting is
   disclosed in this file before it ships.
-- The current contest-list exam surface is display-only (the badge and the
-  typed display field). The README's warning stands: delcc is not for graded,
+- The exam flag controls display affordances, including a badge and collapsible
+  countdown; it does not establish client-integrity attestation or lockdown.
+  The README's warning stands: delcc is not for graded,
   ranked or proctored contests.
 
-## Network surface in 0.3.62-alpha source (updated 2026-12-21)
+## Network surface in 0.3.64-alpha source
 
 | Destination | When | Why |
 |---|---|---|
@@ -34,41 +39,54 @@ file it, and fix whichever is wrong.
 | `oj.tmathcoding.vn/api/v3/auth/verify-password`, `/organizations`, `/organizations/{id}`, `/years`, `/achievements`, `/achievements/featured` (pass #181) | only on the Community page's account check / browsing tabs | the documented settings password-check gate and read-only browsing lists. `/years` and `/achievements*` are unauthenticated public reads; every other row carries the session token. No new third party is contacted. |
 | `oj.tmathcoding.vn/api/v3/homework` and `oj.tmathcoding.vn/api/v3/contests/<contest_key>/homework*` (pass #181, Official 1.1.1) | only while the Homework view is open — the global list, a contest's homework context, a problem detail/submit, or the submission history/detail/source | authenticated reads of assigned work, its deadline/state/progress and your own homework submissions. The POST sends only `{language_key, source}` under the same disclosed submit headers. No homework SSE path exists in the contract: non-terminal submissions are checked by bounded REST polling (10 s), never by an invented endpoint. Homework navigation is blocked while a contest is active, matching Official. |
 | `oj.tmathcoding.vn/api/v3/bootstrap`, `/problem-classes`, `/problem-class-requests` (GET/POST), `/problem-class-requests/{id}/votes` (POST), `/problem-class-revocations` (POST) (pass #185) | only on the Community page's site/classes tabs, on demand | the documented boot payload observed (never adopted as delcc's navigation) and the problem-class system's inputs verbatim (`{problem_class_id, reason}`, `{decision, comment}`, `{grant_id, reason}`). The GET shapes are undocumented in the spec — the views render whatever the server sends, defensively, nothing invented. No new third party is contacted. |
-| `oj.tmathcoding.vn/api/v3/submissions/stream` and `oj.tmathcoding.vn/api/v3/participations/<id>/submissions/stream` (SSE) | while the Submissions view is open — the public feed, or a contest you participate in | a long-lived authenticated Server-Sent Events connection used as a **bell**: any non-ready event triggers a refresh through the documented REST list call, and the stream payload itself is never trusted as data (pass #164). Opened by the Rust shell commands `submission_stream_start` / `submission_stream_stop` (EventSource cannot carry a Bearer header and `api_fetch` buffers whole bodies); a browser-dev fallback reads the same wire via `fetch` + ReadableStream (`src/lib/substream.ts`). Carries `Authorization: Bearer <token>`. The path is pinned to exactly these two shapes with a non-empty digit-only id and a 256-byte cap. Bounded: at most **4 concurrent streams** (a slot is reserved atomically under the registry lock before the connect), 64 KiB lines / 256 KiB frames / 64 data lines per frame in the browser (native has separate caps), a 90 s idle watchdog. Registry entries bind to the invoking window label; page-load Started/window Destroyed cancel that owner's streams, including header-wait and heartbeat-only pumps. Failed channel sends also clean up. This is not a general Channel-drop detector; real WebView reload observation remains an integration check. |
-| `oj.tmathcoding.vn/api/v3/client-releases/downloads` POST | only when you click the update banner's "open official installer" button | the official feed's own download counter — the same call the official client makes; carries the channel, platform and release id, nothing about you |
-| `oj.tmathcoding.vn/<user profile pages>` | only when viewing another user's profile | reads the site's **public** profile page — the bytes an anonymous browser receives — to pick up the gravatar hash the site itself publishes there. Validated (the site's empty-string hash placeholder is rejected), cached locally (FIFO-capped); one *successful* GET per user, retried on the next view if it missed. Fetched by the Rust shell (`site_fetch`) — these pages carry no CORS header for the webview. See `src/tmath/avatars.ts` for the honesty notes. |
-| `api.github.com/repos/afalseskybroken/delcc/releases?per_page=1` | once per boot (pass #134, the footnote update dot) | a READ-ONLY check whether a newer delcc release exists — the dot in the sidebar footnote (green [Up to date] / red [Update available], click opens the releases page). The judge's client-releases feed cannot answer this (delcc adopts whatever client version that feed demands, by the shim above, so it is always "in sync" by construction). Carries no tokens or cookies; `Accept: application/vnd.github+json` + the delcc user agent; 10 s timeout; the same 8 MiB body cap as every other byte path; the URL is pinned to exactly one host:path inside the `update_check` command — webview content cannot aim it elsewhere; a failure leaves a neutral grey dot (no evidence, no claim) |
+| `oj.tmathcoding.vn/api/v3/submissions/stream` and `oj.tmathcoding.vn/api/v3/participations/<id>/submissions/stream` (SSE) | while the Submissions view is open — the public feed, or a contest you participate in | a long-lived authenticated Server-Sent Events connection used as a **bell**: any non-ready event triggers a refresh through the documented REST list call, and the stream payload itself is never trusted as data (pass #164). Opened by the Rust shell commands `submission_stream_start` / `submission_stream_stop` (EventSource cannot carry a Bearer header and `api_fetch` buffers whole bodies); a browser-dev fallback reads the same wire via `fetch` + ReadableStream (`src/lib/substream.ts`). Carries `Authorization: Bearer <token>`. The path is pinned to exactly these two shapes with a non-empty digit-only id and a 256-byte cap. Bounded: at most **4 concurrent streams** (a slot is reserved atomically under the registry lock before the connect), 64 KiB lines / 256 KiB frames / 64 data lines per frame in the browser (native has separate caps), a 30 s response-header ceiling and 90 s idle watchdog. Registry entries bind to the invoking window label; page-load Started/window Destroyed cancel that owner's streams, including header-wait and heartbeat-only pumps. Failed channel sends also clean up. This is not a general Channel-drop detector; real WebView reload observation remains an integration check. |
+| `oj.tmathcoding.vn/api/v3/client-releases/downloads` POST | only when you click the update banner's "open official installer" button | the official feed's own download counter — the same call the official client makes; query carries channel, platform and release ID. No Bearer token is passed, but the desktop API wrapper adds disclosed runtime/device/client headers; this is not anonymous transport. |
+| `oj.tmathcoding.vn/<user profile pages>` | only when viewing another user's profile | reads the site's **public** profile page — the bytes an anonymous browser receives — to pick up the gravatar hash the site itself publishes there. Validated (the site's empty-string hash placeholder is rejected), cached locally (FIFO-capped); one successful GET while that user remains cached; misses or later eviction permit another read. Fetched by the Rust shell (`site_fetch`) — these pages carry no CORS header for the webview. See `src/tmath/avatars.ts` for the honesty notes. |
+| `api.github.com/repos/afalseskybroken/delcc/releases?per_page=1` | once per boot (pass #134, the footnote update dot) | a READ-ONLY check whether a newer delcc release exists — the dot in the sidebar footnote (green [Up to date] / red [Update available], click opens the releases page). The judge's client-releases feed cannot answer this (delcc adopts whatever client version that feed demands, by the shim above, so it is always "in sync" by construction). Carries no tokens or cookies; `Accept: application/vnd.github+json` + the delcc user agent; 10 s timeout; an 8 MiB response cap; the URL is pinned to exactly one host:path inside the `update_check` command — webview content cannot aim it elsewhere; a failure leaves a neutral grey dot (no evidence, no claim) |
 | `www.gravatar.com/avatar/<sha256>` | whenever a gravatar hash is in play: your own (the server delivers it on self-view) AND other users' — hashes harvested from their public profile pages via the `site_fetch` row above, and from public list responses | avatar images, requested with `referrerpolicy="no-referrer"`, `d=404` so nothing else is fetched |
 | `www.youtube-nocookie.com/embed/<id>` (+ `www.youtube.com/embed/<id>`) | only when a profile's About markdown embeds a YouTube video (the official client renders the same embeds) | an iframe the sanitizer keeps ONLY for these two origins (scheme+host+path shape-checked); the shipped CSP `frame-src` pins the same two hosts — the page cannot frame anything else |
-
 | `oj.tmathcoding.vn/api/v3/contests/<contest_key>/submission-history` and `/{submission_id}` and `/{submission_id}/source` (GET) (pass #197, Official 1.1.2) | only when you switch the contest-scope Submissions view to the history feed, and the contest payload carries `can_view_submission_history` | authenticated, paged reads (`page`, `page_size` 1..100, bounded before sending) of the contest's submission history for every participant, one submission's judge detail, and its source when the server allows it. The server's own `can_view_detail` / `can_view_source` flags gate the UI; the client never requests a row the server marks hidden. No new third party is contacted. |
 | `oj.tmathcoding.vn/api/v3/contests/<contest_key>/workspace?participation_id=&problem_code=` (GET) | Contest View | Opening a specific problem sends both parameters together when the current contest's participation ID is known. Background refreshes and reads with either value missing omit both parameters. |
-| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/leaderboard?include_metadata=true` (GET) (pass #197) | only for an ended contest's frozen final board | asks the judge for the `LeaderboardViewSchema` variant (name, problems, rows, canPoll) instead of the bare row array, so the final board's problem headers come from the server. A server error on the metadata variant retries the documented bare form once. |
-| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/problems/<problem_code>/submit?participation_id=<id>` (GET) (pass #198) | after an ambiguous regular contest submission POST, or after you explicitly choose a saved pending submission's receipt lookup | reads the documented `SubmitResponseSchema` receipt using the same `Idempotency-Key` and `X-Device-Id`. A confirmed receipt acknowledges and removes the bounded local pending record; an absent, denied or unreadable receipt leaves it available for an explicit user action. The source, contest identity and key are retained only in the owner-scoped encrypted desktop store (plain localStorage in browser development) until acknowledgement. |
+| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/leaderboard?include_metadata=true` (GET) (pass #197) | only for an ended contest's frozen final board | asks the judge for the `LeaderboardViewSchema` variant (name, problems, rows, canPoll) instead of the bare row array, so the final board's problem headers come from the server. Only a 400/422 metadata rejection retries the documented bare form once; other errors propagate. Empty problem metadata remains a display limitation. |
+| `oj.tmathcoding.vn/api/v3/contests/<contest_key>/problems/<problem_code>/submit?participation_id=<id>` (GET) (pass #198) | after an ambiguous regular contest submission POST, or after you explicitly choose a saved pending submission's receipt lookup | reads the documented `SubmitResponseSchema` receipt using the intent’s `Idempotency-Key` and the current runtime’s `X-Device-Id`. Restart creates a new device ID; cross-restart server device-binding compatibility is not established here. A confirmed receipt acknowledges and removes the bounded local pending record; an absent, denied or unreadable receipt leaves it available for an explicit user action. The source, contest identity and key are retained only in the owner-scoped encrypted desktop store (plain localStorage in browser development) until acknowledgement. |
+| `api.github.com`, `github.com/afalseskybroken/delcc/releases/download/*`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | after opt-in, on startup, manual Check now or a visible six-hour check | repository-only Windows x64 update metadata/executable/signature; exact initial URLs and HTTPS redirect hosts checked, 1 MiB/64 MiB/16 KiB caps and 120-second overall preparation deadline. No judge credentials; automatic proxy use disabled. |
+| Public HTTPS image hosts supplied by statements/profiles | pane rendering, or explicit loading in manual-media mode | `asset_fetch` supplies bounded images as `data:` URLs without cookies or judge tokens. The host sees the viewer’s IP; DNS/redirect limits are described below. |
+| System-browser HTTPS destinations | explicit OAuth, installer, project/YouTube or profile-link actions | `open_url` allows the judge, official download host, Google accounts and project/YouTube hosts listed in native code. Arbitrary profile HTTPS links use `open_profile_url` with native destination confirmation. The external browser’s cookies/navigation are outside delcc’s HTTP clients. |
 
-What requests themselves carry, disclosed: authenticated calls bear `Authorization: Bearer
-<token>`; submit POSTs and problem-detail reads bear `X-Device-Id` (a fresh random UUID v4
-per app launch — pass #178 matched Official's id shape; memory-only, derived from nothing — not
-hardware, not account, never persisted; the legacy stored key is deleted on load)
-and `X-Client-Version`, which reports the newest version from the official release feed rather than
-delcc's own — the judge 426-gates older strings, so this shim is load-bearing for any independent
-client. Maintainer verdict 2026-10-29: the judge publishes no Terms of Service, and the shim is
-disclosed openly (README §Notices, `src/lib/api.ts`) — concealment is what doctrine forbids, not
-the shim. Pass #177 (the parity reconciliation, 2026-11-14) adds three more headers on the same
-attach conditions: `X-Client-Platform` — a build-class disclosure in the official feed's platform
-vocabulary (windows-x64 …), sent only when honestly mappable, omitted otherwise; `X-Request-Id` —
-a fresh random correlation id per request, memory-only, echoed back by the server in error
-envelopes (the official client caches one per launch; delcc deliberately mints per request —
-indistinguishable to an authenticated server, strictly less linkable); `Idempotency-Key` — a fresh
-random key per logical submit POST, minted once so the version-bump and token-refresh replays
-reuse it (the server replays the original result; a different operation reusing the key gets
-`IDEMPOTENCY_CONFLICT`). For regular contest submissions, the bounded recovery record also
+Authenticated API calls carry `Authorization: Bearer <token>`. In Tauri the
+API wrapper attaches client/device headers broadly; browser development attaches
+them for submit, problem-detail and explicitly requested header paths.
+`X-Device-Id` is a fresh random UUID v4 per runtime, derived from neither hardware
+nor account and never persisted; the legacy stored device key is removed on load.
+`X-Client-Version` prefers the official feed's `required_version`, accepts supported
+fallback fields and retains its previous/built-in value if synchronization fails.
+It is not delcc's release version. The 426 compatibility shim remains the
+maintainer-approved policy; historical probes and the 2026-10-29 terms observation
+are not current server guarantees or legal assurances.
+
+`X-Client-Platform` maps navigator Windows to `windows-x64`, Mac to `macos-x64`,
+and Linux to x64/arm64 using user-agent hints; unknown platforms omit it. This
+coarse mapping can mislabel unsupported architectures and is not CPU attestation.
+The shipped target is Windows x64. `X-Request-Id` is fresh per request rather than
+the previously observed Official per-launch ID. The server can observe that
+lifetime difference; authenticated calls remain linkable through credentials.
+`Idempotency-Key` is minted once per logical submit and reused in the existing
+version/token-negotiation replays. The documented server contract describes result
+replay and `IDEMPOTENCY_CONFLICT`; that is distinct from a fresh application retry.
+For regular contest submissions, the bounded recovery record also
 retains that key with the exact source, contest, problem, language and participation ID in the
 owner-scoped secure store until a user-triggered receipt lookup or retry confirms the result;
 it is removed after acknowledgement and is never sent automatically.
-`X-API-Scope` is deliberately absent: the live probe proved the server ignores it on every read
-surface, and the write-side per-endpoint literal mapping is unverified — sending a mislabeled
-scope could trigger the adjudication the absent header does not.
+Public/homework paths have no documented receipt lookup. Their separate local
+uncertainty marker records that an attempt may have reached the judge, survives
+solve-pane remount/restart, and requires explicit history review before another
+attempt. Acknowledgement is local; it cannot establish or cancel a server result.
+No marker causes an automatic POST or saved-source replay. Existing transport
+replays for token/version negotiation remain distinct from retrying an ambiguous
+submission. See [durable uncertainty](ASSESSMENT-2027-01-01-UNCERTAINTY.md).
+`X-API-Scope` is deliberately absent. Historical probes did not require it on
+the inspected read surfaces; write-side per-endpoint mapping and current server
+policy were not re-established by this documentation review.
 
 That is all. Concretely absent:
 
@@ -81,28 +99,19 @@ That is all. Concretely absent:
 - no automatic update downloads until the optional Settings control is enabled;
   the existing release notice check only reads metadata. Signed portable updates
   download after opt-in and install on normal exit; see AUTOMATIC-UPDATES.md.
-- no third-party CDNs, fonts, or scripts — all assets ship in the bundle. About-pane
-  markdown may contain remote **images** (profiles decorate their About with them; the
-  official client renders them too). Since pass #83 they load through an ISOLATED shell
-  fetch, never from the webview: the `asset_fetch` command is https-only, validates the
-  ORIGINAL host by resolution (every resolved address public, the client pinned to it),
-  and drives every redirect hop through the exact same resolve → verify-all-addresses
-  → pin procedure as the original host (automatic redirect-following is OFF; the fetch
-  loop re-validates EACH hop since pass #142 — the old string-check-only residual is
-  closed). It
-  accepts `image/*` content types only, caps responses at 2 MiB — enforced while
-  STREAMING since pass #141 (the body is rejected at the cap instead of being fully
-  buffered first) — with a 10 s timeout, and never attaches cookies or tokens — the
-  image bytes enter the page as `data:` URLs, so the webview CSP (`img-src`/`connect-src`)
-  stays pinned and no third party is contacted by the page itself. The image host sees
-  the viewer's IP (identical to the official client). Disclosed limit: a profile author
-  could point at a DNS name resolving into a private range (rebinding). Since pass #96
-  the hostname is resolved once, every resolved address is verified public, and the client
-  is pinned to that address — the connection can only hit the IP that was verified. The
-  command carries no credentials and caps the response, so the exposure is one capped-size
-  image fetch, never a token; a failed/refused fetch degrades to a plain **link**, and
-  images beyond 8 per pane degrade to links too (capped, visibly, per the honesty doctrine). The only
-  other image fetches the app makes are the gravatar avatars in the table above
+- the shipped app bundles its required scripts/fonts and production CSP refuses
+  external script/font CDNs. The Excalidraw development exception is below.
+  Statement and profile remote images use the isolated native `asset_fetch`,
+  accept only public HTTPS without URL credentials and `image/*`, and stream
+  up to 2 MiB. A single 10-second deadline covers DNS, connection, up to three
+  redirects and body reading. Each target is resolved once; every address must
+  be public and the client pins that verified set. Cached host/port clients
+  preserve the pins. Each redirect repeats the same validation; automatic
+  redirects and automatic proxy use are disabled. Networks requiring a proxy
+  may fail to load these images. No cookies or judge tokens are attached. Images
+  enter the page as `data:` URLs; the remote host still sees the viewer’s IP.
+  Failures/refusals and images beyond eight per pane retain visible fallback
+  links. Avatars and permitted video frames have the separate rows above.
 - CPH orchestration (`src-tauri/src/cph.rs`) makes no judge/coordinator network
   calls. It compiles and runs your code locally; compiled/debugged/job code may
   use the host network, and the restricted Run token is not a firewall. pass #144 (W8-L18) states a
@@ -119,7 +128,7 @@ That is all. Concretely absent:
   an already-enabled `SeChangeNotifyPrivilege` for path traversal; the
   Administrators and NETWORK groups are marked deny-only best-effort; the
   integrity level LOW) and the session temp directory is labeled LOW (the sandboxed
-  child's only writable corner). It is FAIL-CLOSED: a self-restriction failure
+  child's intended writable working corner). It is FAIL-CLOSED: a self-restriction failure
   refuses the run (the launcher exits 3 with the reason on stderr) — there is NO
   plain-spawn fallback. The traversal exception preserves the caller's existing
   capability only; it never enables a missing or disabled privilege. It permits
@@ -139,14 +148,16 @@ That is all. Concretely absent:
   runtime test has established that group's state. This does not make Run a
   boundary against a compromised page.
   The COMPILE step (trusted, allowlisted toolchains) and the
-  debug lane are NOT launcher-wrapped; they run at the caller's medium integrity,
+  debug lane are NOT launcher-wrapped; they retain the caller’s rights (including elevated rights if delcc was elevated),
   the historical posture. Pass #166 (wave-10 S1) states the consequence plainly: the
   debug lane (`debug_start`) is an **unsandboxed execution path at the user's full
   rights**. Each session now requires native source-execution approval before
   compilation. Production non-Windows builds refuse where that approval is unavailable. The
   restricted-token sandbox is therefore **Run-only defense-in-depth, NOT a
   page-compromise boundary**: a compromised page does not need to defeat it, because
-  it can request a native approval prompt for the debug lane. The page boundary (CSP, the
+  it can request a native approval prompt for the debug lane. Other locations whose
+  ACL/integrity permits LOW writes may also be writable; the session corner is
+  not proof of whole-filesystem write isolation. The page boundary (CSP, the
   sanitizers, the boot gate) remains the real wall. Pass #163 restored this
   boundary: #159–#161 had
   inadvertently wrapped the compile step too, which broke C++/Rust compilation — a
@@ -168,9 +179,9 @@ That is all. Concretely absent:
   dir is CREATED with its LOW label (`create_dir_low`, the label in the
   creation security attributes), the label-presence test (`icacls` read-back)
   pins it in CI, and the labeling failure now names its OS error in the run's
-  spawn_err. The containment note: the LOW-token half was verified live all
-  along; the write-up ENFORCEMENT of the installed label is kernel-policy-
-  dependent and is exercised live by every run.
+  spawn_err. Current regressions exercise actual LOW writes and MEDIUM-write refusal in
+  the test environment. Label presence alone does not establish every host’s
+  kernel policy or the behavior of a separately installed binary.
 
 JSON API requests use src/lib/transport.ts (Rust proxy first, browser fetch
 without a bridge). Streams in src/lib/substream.ts use native commands and a
@@ -180,17 +191,14 @@ update_check native command; src/lib/updater.ts checks the judge release via API
 and the Rust commands; a fixed “four files” claim is not a complete network audit.
 
 
-Path guards (pass #163, wave-12 W12-24/25): `api_fetch`/`site_fetch` reject a path that
-is not leading-`/`, contains a literal `..`, or whose canonicalized form
-(`reqwest::Url::parse`, which normalizes single-encoded `%2e%2e` dot-segments) leaves
-`/api/v3`. Redirects are re-checked for scheme+host every hop (the pinned judge), so a
-same-host redirect stays inside the trusted origin — the path is not re-scoped per hop,
-but the judge redirecting itself is within the trust boundary, not a cross-origin escape.
-Residual (W12-25, hypothesis): a DOUBLE-encoded `%252e%252e` survives canonicalization (the
-parser decodes `%25`→`%` once and does not re-scan) and passes the client guards; escaping
-`/api/v3` would then require the SERVER to double-decode the path. Earlier notes
-assumed a single server decode. This repair pass did not re-test the deployed
-server, so that historical assumption is not current proof of non-reachability.
+Path guards: native `api_fetch` requires a leading `/`, rejects literal `..`
+in the path component and rejects a canonical URL outside `/api/v3`.
+`site_fetch` independently requires a normalized nonempty `/user/` path, without
+query, fragment or backslash, and the pinned public-site origin. The shared HTTP
+client follows bounded redirects only to the judge over HTTPS. API paths are
+not re-scoped on each same-origin redirect. Double decoding by a server remains
+a conditional normalization concern; no deployed-server escape was demonstrated
+or ruled out by this local documentation review.
 
 The default TMATH **Problems page normally uses server pagination**. Search, topic,
 group and progress filters are sent to the API; row progress comes from the server's
@@ -214,9 +222,9 @@ or unavailable notice. No catalogue is written to persistent storage; the sort
 preference itself is saved. See `src/tmath/app.ts` for the precise invalidation,
 fallback and scan-attempt rules.
 
-## Authentication and recovery data at rest — the honest picture (0.3.62-alpha source, updated 2026-12-21)
+## Authentication and recovery data at rest — 0.3.64-alpha source
 
-- Refresh tokens live in the **DPAPI-protected secure store** (pass #78): the Rust
+- Windows builds with `secure-store` keep refresh tokens in the **DPAPI-protected secure store** (pass #78): the Rust
   shell encrypts them with `CryptProtectData` and writes the blob to
   `%APPDATA%\vn.delcc.app\secure\*.bin`. The webview's `localStorage` no longer
   holds newly stored tokens. Legacy plaintext copies (delcc-auth, delcc-profiles)
@@ -231,8 +239,10 @@ fallback and scan-attempt rules.
   boundary every local client (ours and the official one) sits behind. While in
   use, tokens still cross the webview IPC and ride memory as Bearer headers —
   inherent to a webview client, stated here rather than hidden.
-- Plain-browser dev (no Tauri shell) keeps plaintext localStorage — that is the
-  dev lane, not a shipped posture.
+- Native builds without Windows+`secure-store` cannot encrypt these credentials;
+  protect/unprotect reject rather than provide a portable credential backend.
+  Plain-browser development retains plaintext localStorage as its documented
+  development lane, not the shipped Windows posture.
 - Optional quick-login may store a password per profile: the vault lane
   (`src/lib/vault.ts`, AES-GCM behind a PBKDF2 lock hash) is unchanged by #78;
   wiring it into the tmath layout stays queued.
@@ -242,8 +252,9 @@ fallback and scan-attempt rules.
   posture and discloses the IPC path.
 
 Mitigations available today: profiles can be tokenless (`needsReauth`), the
-lock feature gates profile use behind a hash, and signing out deletes the
-stored session (secure-store blob and localStorage keys).
+lock feature gates profile use behind a hash, and explicit session/profile removal
+clears its owned local credentials. Signing out does not promise to erase every
+saved profile or revoke every server session.
 
 ## Other data at rest
 
@@ -266,10 +277,45 @@ stored session (secure-store blob and localStorage keys).
   belonging to another owner or carrying a different retry payload cannot be replaced.
   Re-saving an identical intent retains its original bytes. Plain-browser development
   uses `delcc-submission-intents-v1` in localStorage. This is recovery data, not a token;
-  it remains sensitive source code and is never logged. No retry is automatic. See the
+  both Tauri context markers force native classification even if the initial bridge
+  probe fails. A missing initial or later native bridge rejects operations rather than
+  selecting browser storage. It remains sensitive source code and is never logged.
+  No retry is automatic. See the
   [historical intent-work review](ASSESSMENT-2027-01-01-INTENTS.md). An unreadable
   store has no automatic reset or dedicated recovery UI: preserve its raw file or
   browser-development storage value before deliberate repair or support investigation.
+- Public/homework uncertainty: an owner-partitioned native store named
+  `submission-warning-<digest>`, where the digest is unpadded base64url SHA-256
+  of UTF-8 `delcc-submission-uncertainty-v1:<normalizedOwner>`. The native name is
+  62 ASCII characters and omits raw usernames; it does not establish anonymity.
+  Plain-browser localStorage uses
+  `delcc-submission-uncertainty-v1:<encodeURIComponent(normalizedOwner)>`. The
+  `submission_warning_get`/`submission_warning_put` commands keep the Windows
+  `secure-store` build on its existing DPAPI `secure/<name>.bin` file. Other native
+  builds deliberately use `<app_data>/submission-warnings/<name>.json`, bounded
+  plaintext metadata with owner-only Unix permissions or a protected owner/SYSTEM
+  Windows ACL. Native validation rejects unknown fields and mismatched owner-name
+  digests; atomic publication uses a fresh temporary file. The portable backend
+  preserves corrupt existing bytes and rejects failed reads/writes. It does not
+  provide credential encryption or extend the DPAPI-only credential/exact-source
+  contest stores to other platforms. No caught native error selects a different
+  backend. Both Tauri context markers are honored:
+  an initial null bridge probe or a later unavailable native store blocks dispatch
+  rather than falling back to browser storage. Each record contains only
+  an attempt UUID, normalized username, `public` or `homework:<key>` context,
+  problem code and creation time. It contains no source, language, credentials or
+  saved receipt. Each account's store permits at most 32 records and 64 KiB, with
+  one marker per context/problem and no automatic age expiry. A positive
+  documented response or definite rejection can clear its matching attempt;
+  ambiguous outcomes retain it. Explicit history acknowledgement or an explicitly
+  acknowledged new attempt resolves/replaces only that marker. Storage failures
+  block new dispatch; corrupt, unsupported, duplicate, foreign-owner or oversized
+  data is preserved. An owner-wide Submissions manager permits explicit history
+  acknowledgement even if an old problem/history API request fails; it does not
+  verify the user's history review. Metadata is private usage history, not
+  telemetry. Local in-flight
+  claims and serialized operations coordinate panes in the current runtime; they
+  are not a cross-process transaction or a server exactly-once guarantee.
 - tokens + saved profiles: DPAPI-protected blobs at
   `%APPDATA%\vn.delcc.app\secure\*.bin` (see above)
 - For file-based problems, Run creates a fresh working directory per test
@@ -289,9 +335,9 @@ stored session (secure-store blob and localStorage keys).
   `delcc-window-title` / `delcc-window-icon` in localStorage; the icon never
   leaves the device (canvas → RGBA → the window manager, no network)
 
-## Local process surface (as of 0.3.49-alpha)
+## Local process surface — current source
 
-Everything that executes a program stays behind the pass-#78 binary allowlist
+Local source compilation/execution uses the pass-#78 binary allowlist
 (`validate_binary`): detector candidates ∪ live-detected toolchains ∪
 Settings-registered overrides, per language. Pass #106 adds one new face on
 that same posture — the **step-by-step debugger** (`debug_start`/`debug_step`/
@@ -352,10 +398,11 @@ while Ctrl is held):
   the queue (jdb lane / inspector CDP lane). Nothing pretends.
 - a debug session holds the single Job slot, so no second compile/run can
   start under it; session stdin/stdout are files in the session temp dir;
-- process-tree kills spawn the SYSTEM `taskkill.exe` by absolute path (pass
+- process-tree kills prefer the system `taskkill.exe` by absolute path (pass
   #154): Rust's Windows executable lookup starts in the app's own directory, so
   a planted `taskkill.exe` beside `delcc.exe` could otherwise win. System32 is
-  resolved from `SystemRoot`; the bare name is only a fallback.
+  resolved from `SystemRoot` (or `C:/Windows` if unset). If that executable is
+  absent, a bare-name fallback remains; this is not unconditional binary pinning.
 - the version-tap and window-identity features open only the GitHub Releases
   page through `open_url` (github.com was already on the allowlist).
 
@@ -442,12 +489,19 @@ dynamic import and falls back to the English strings, so picking a dropped langu
 inside the sketch's own picker renders English, it cannot crash). Both removals run
 in the build (`vite.config.ts`, the delcc-slim-dist plugin) — no post-build file
 surgery, nothing upstream patched. License hygiene (pass #170): the five shipped families
-carry their authoritative license texts IN the bundle — `public/excalidraw/fonts/LICENSE-*.txt`
-(OFL-1.1 for Excalifont/Cascadia/Liberation/Nunito with the copyright lines extracted from
-the font files' own name tables; MIT for ComicShanns with the complete embedded copyright
-set, including Excalidraw's modifier chain). See also docs/THIRD-PARTY-NOTICES.md.
+carry the package-supplied license texts in
+`public/excalidraw/fonts/LICENSE-*.txt`. The Liberation binary's historical
+metadata and supplied license differ; an exact-origin review remains open.
+The AGE JetBrainsMono fonts also lack an adjacent license text in this checkout.
+Bundling a package's text does not resolve the terms for every exact font binary.
+See [third-party notices](THIRD-PARTY-NOTICES.md) for the per-family attribution
+and open provenance questions.
 
 ## Dependency advisories — dated results
+
+These retained results are historical receipts, not current clearance of every
+feature, target or binary. Run the current gates in [BUILDING.md](BUILDING.md)
+for a new assessment.
 
 On 2026-12-02, fresh production-only and full-dependency npm audits of the repaired lockfile reported
 0 vulnerabilities at every severity. The pre-repair result was **one critical**
@@ -508,10 +562,12 @@ for reuse so future passes can re-run it; production npm gates remain the CI aud
 
 ## Reporting
 
-Report at **https://github.com/afalseskybroken/delcc/issues** — for anything
-sensitive, mark it private via the issue form or open a minimal public issue
-first and ask for a private channel. The fastest self-audit remains
-`git grep fetch` plus reading `src/lib/transport.ts`.
+Use repository Issues for non-sensitive reports. Ordinary issues are public;
+an issue form is not a confidentiality mechanism. For sensitive matters, request
+a private contact channel with minimal public detail. Never publish credentials,
+private source or captures while requesting it. A network review must inspect
+the API/media/update modules, native commands and browser handoffs as well as
+searching for `fetch`; `src/lib/transport.ts` alone is not the entire surface.
 
 ## Non-negotiables (repeated from SUCCESSION.md because they belong here too)
 

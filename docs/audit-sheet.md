@@ -1,5 +1,13 @@
 # api.ts ↔ contract audit sheet (pass #10)
 
+> **Historical pass #10 snapshot.** The counts, wrapper coverage, callers and
+> follow-ups below describe that earlier source and private contract mirror.
+> They are not the present API inventory or a list of currently missing features.
+> Many listed gaps were subsequently implemented. For current network/storage
+> disclosures use [SECURITY.md](SECURITY.md); for dated repair evidence use
+> [AUDITS.md](AUDITS.md). Recheck src/lib/api.ts and its callers before acting
+> on any old row. The private input mirrors are not fresh-clone prerequisites.
+
 Built from `openapi-frontend.json` + `docs/api-docs.md` (read-only — never copied, only
 referenced by endpoint/field name) cross-referenced against `src/lib/api.ts` and every
 caller in `src/**` except `src/tmath/`, which is listed as "tmath persona" per the pass

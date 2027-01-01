@@ -1,5 +1,7 @@
 # Đầu ra mong đợi của ca kiểm thử và dữ liệu đã lưu từ trước
 
+*English: [TESTCASE-EXPECTATIONS.md](TESTCASE-EXPECTATIONS.md).*
+
 Hướng dẫn này áp dụng cho source 0.3.64-alpha chưa phát hành. Đây không phải
 migration tự động và không khẳng định binary cũ đã có các quy tắc này. Kết quả
 so sánh của trình chạy cục bộ tách biệt với kết quả của hệ thống chấm chính thức.
@@ -21,7 +23,10 @@ chấm vào điểm đạt/tổng, nhưng vẫn chạy các ca đã chọn.
 Ca thêm thủ công mới bắt đầu ở trạng thái không chấm. Nhập ca từ chi tiết bài
 nộp của hệ thống chấm hiện giữ đáp án thiếu hoặc không phải chuỗi ở trạng thái
 không chấm, và giữ chuỗi rỗng được cung cấp rõ ràng làm phép kiểm tra không có
-đầu ra. Nhập JSON di động kiểm tra schema riêng và từ chối kiểu trường sai.
+đầu ra. Khi nhập JSON di động, cấu trúc bao ngoài không hợp lệ bị từ chối; từng
+ca có kiểu trường sai bị bỏ qua và được tính vào số ca bỏ qua. Các ca hợp lệ
+trong cùng tệp vẫn có thể được thêm. Ca trùng và ca vượt giới hạn 40 cũng bị
+bỏ qua.
 
 ## Xem xét đáp án trống cũ trước khi dùng để chấm
 

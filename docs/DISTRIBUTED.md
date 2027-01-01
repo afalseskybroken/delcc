@@ -10,9 +10,11 @@ Fork → branch → PR, same as any project:
 
 1. Fork `afalseskybroken/delcc`, branch off `main`
    (`git checkout -b fix/<short-desc>`).
-2. Keep changes scoped: one concern per PR. The repo's gates are
-   `npx tsc --noEmit`, `node scripts/lint-i18n.mjs`, and the test suites in
-   `docs/BUILDING.md` — run them before pushing.
+2. Keep changes scoped: one concern per PR. Run `npm run check` for the local
+   frontend/build/browser/advisory battery; native changes also need
+   `npm run check:native` and the relevant platform/feature checks in
+   [BUILDING.md](BUILDING.md). Rustfmt and system Chrome are prerequisites even
+   for the frontend umbrella.
 3. Open the PR with: what you changed, why, and how you tested it. Screenshots
    for UI changes.
 4. The maintainer (or any reviewer/agent they delegate to) audits the diff and
@@ -53,7 +55,7 @@ maintainer                worker operator (you)           GitHub
    `python` for python jobs; override with `CXX` / `PYTHON` env vars).
 3. Review `results-<yourname>.json` before committing it on the job branch and
    opening a PR titled `results: <job name> — <your handle>`. The report includes
-   verdicts, timings, the toolchain string, and previews of program output or
+   verdicts, timings, the selected compiler/interpreter command, and previews of program output or
    compiler diagnostics. Those fields can contain local paths or data printed
    by the job.
 
@@ -61,11 +63,15 @@ Relative paths for the job file, its `source` value and `--out` resolve from
 the directory where you invoke the worker. A job stored in a subdirectory must
 name its source relative to that invocation directory, or use an absolute path.
 Compiler and executed solution processes use the worker's temporary directory
-as their working directory.
+as their working directory. C++ jobs compile with `-O2 -std=c++17 -static`; the
+worker's toolchain label is not a compiler-version or reproducible-build record.
 
 Omit `expected` to run a case without judging its answer. A successful unscored
 run is marked `RAN` and is reported separately from accepted answers. A failed
 compile or run still produces a nonzero exit, including for unscored jobs.
+The only accepted comparison mode is `exact`, but it normalizes CRLF, removes
+trailing whitespace from each line and removes final newlines before comparing.
+It is not a byte-for-byte judge comparator.
 
 ### What the worker enforces (on your behalf, not the requester's)
 
@@ -83,6 +89,8 @@ compile or run still produces a nonzero exit, including for unscored jobs.
   bytes / 2,000 stderr bytes plus an explicit truncation marker whenever capture
   or preview clipped. A successful child with capture overflow yields OLE; an
   already failing child stays RTE. Compiler diagnostics also mark clipped previews.
+  Compilation failure is CE; spawn, batch-budget or unconfirmed-cleanup failures
+  during cases are RUNERR.
 - **Memory**: the Node worker does not impose a job memory limit.
 - **Network**: the orchestration itself uses local files and does not contact the
   judge or coordinator. The code you execute retains your network access.
@@ -95,7 +103,7 @@ compile or run still produces a nonzero exit, including for unscored jobs.
 
 ```json
 {
-  "problem": "B05 - Mật mã 30 (stress)",
+  "problem": "example stress job",
   "language": "cpp",
   "source": "main.cpp",
   "cases": [{ "name": "1", "input": "3\n1 2 3\n", "expected": "2\n" }],

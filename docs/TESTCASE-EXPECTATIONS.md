@@ -1,5 +1,7 @@
 # Local testcase expectations and older saved cases
 
+*Tiếng Việt: [TESTCASE-EXPECTATIONS.vi.md](TESTCASE-EXPECTATIONS.vi.md).*
+
 This guidance applies to the unreleased 0.3.64-alpha source. It does not describe
 an automatic migration or assert that an older installed binary has these rules.
 The local runner's comparisons are separate from official judge results.
@@ -21,7 +23,9 @@ accepted/total score, while still running the selected cases.
 New manually added cases start unscored. Importing cases from judge submission
 details now preserves a missing or non-string answer as unscored and preserves
 an explicitly supplied empty string as a no-output check. Portable JSON imports
-validate their own schema and reject invalid field types.
+reject an invalid envelope and skip individual rows with invalid field types,
+reporting them in the skipped count. Valid rows can still be added from that
+same import; duplicates and rows beyond the 40-case limit are also skipped.
 
 ## Review old blank expectations before using them for scoring
 

@@ -26,8 +26,13 @@ git config user.name
 git config user.email
 # 347668057+afalseskybroken@users.noreply.github.com
 gh auth status
-# Verify GitHub lists only afalseskybroken, and that it is active.
+# Verify afalseskybroken is available and the publication command uses it.
 ```
+
+Other authenticated accounts may legitimately coexist. Do not log them out or
+change the user's global active account for this task. Use the repository's
+intended owner account in the publication process without printing its token;
+keep noninteractive credential settings scoped to automated child processes.
 
 Stage the intended files explicitly, inspect the staged diff and check the
 author identities of the commits being pushed. File names covered by
@@ -41,10 +46,12 @@ git diff --cached --check
 git diff --cached
 ```
 
-Push the branch, open or update its PR, and record the hosted results for that
-head. The maintainer or delegated reviewer merges the authorized change after
-reviewing its diff and checks. Resolve failed checks and inspect the new result
-before merging.
+Push the branch and open or update its PR unless the maintainer has explicitly
+authorized direct publication to `main`. Fetch the destination first, integrate
+concurrent changes, and use a non-force push. Record hosted results for the exact
+published head. The maintainer or delegated reviewer merges an authorized PR
+after reviewing its diff and checks. Resolve failed checks and inspect the new
+result; a green run at an earlier SHA does not validate the new head.
 
 ## Private workspace material
 
@@ -70,10 +77,14 @@ contributors need in repository-relative documentation.
 ## Releases
 
 The maintainer chooses the release scope. Follow the current seven-file version
-rule and release procedure, then publish the authorized tag and its binary, zip
-and SHA-256 record. Bind build evidence to the exact source commit and artifact
-bytes. Signing, provenance and independent reproduction each need their own
-recorded evidence. [CONTRIBUTING.md](../CONTRIBUTING.md#cutting-a-release)
+rule and release procedure. Publish only an authorized tag targeting the full
+source SHA and its matching executable, versioned ZIP, SHA-256 record and
+version-bound `delcc.exe.sig`. Attach available build/check/toolchain evidence
+from that same source and build. Source publication does not authorize a binary
+release or replacement of an executable in use. Never replace published assets
+with another build under the old tag; runtime repairs need a new version.
+Signing, provenance and independent reproduction each need their own recorded
+evidence. [CONTRIBUTING.md](../CONTRIBUTING.md#cutting-a-release)
 · [RELEASE-VERIFICATION.md](RELEASE-VERIFICATION.md)
 
 ## Publication history

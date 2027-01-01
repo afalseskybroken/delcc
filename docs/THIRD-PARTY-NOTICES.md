@@ -55,7 +55,8 @@ open-source libraries, credited here with their licenses.
   embedded in the font — Jesus Gonzalez, Rodrigo Batista de Moraes, Fini Jastrow,
   Kyle Beechly). Each `LICENSE-*.txt` sits next to the files it covers; the
   copyright lines were extracted from the font files' own name tables (the
-  authoritative source), not guessed. VI mirror of this note: see SECURITY.vi.md.
+  authoritative source), not guessed. Vietnamese mirror:
+  [THIRD-PARTY-NOTICES.vi.md](THIRD-PARTY-NOTICES.vi.md).
   **THE LIBERATION PROVENANCE NOTE (pass #187, the wave-16 SW-D1 finding):** the
   shipped Liberation binary is version 1.05 whose name-table metadata points at
   the Ascender-2007 era, while the supplied LICENSE-Liberation.txt attributes the
@@ -63,10 +64,11 @@ open-source libraries, credited here with their licenses.
   file ships as-found from the npm package (byte-identical, never regenerated),
   the copyright line above is the font's own table (the authoritative source for
   what THIS binary is), and the LICENSE file is the package's own license text.
-  The Liberation project's own licensing chain covers both eras (the Ascender
-  original under its license, the 2010+ releases under SIL OFL); no license text
-  was invented or guessed to reconcile them — anyone auditing the shipped binary
-  starts from its own metadata and reads both files.
+  This metadata/license mismatch remains a provenance review item; the package's
+  supplied license alone does not establish the terms for this exact historical
+  binary. No license text was invented to reconcile them. An auditor should
+  inspect the binary metadata and supplied license, then establish the exact
+  upstream provenance before treating this question as resolved.
 - The official client's graph tool loads this same editor by name
   ("Đang mở Another Graph Editor…"); its sketch tab loads Excalidraw
   (also MIT) — delcc's sketch tab runs on that same basis.
@@ -80,6 +82,14 @@ open-source libraries, credited here with their licenses.
   it a `MemoryBinaryBuffer`; the "Apply edits" button is delcc's own glue.
 
 ## Shared runtime and icon notices
+
+The three bundled `public/age/JetBrainsMono-*.ttf` files identify themselves
+in their name tables as JetBrains Mono 2.211, copyright 2020 The JetBrains Mono
+Project Authors, under SIL Open Font License 1.1. This checkout has no complete
+adjacent font license text, and an exact upstream-byte comparison remains open.
+The AGE MIT text below does not establish the fonts' licensing. The embedded
+identification narrows the provenance task; it does not establish that the
+existing notices cover every bundled file.
 
 - React and ReactDOM (MIT), copyright Facebook, Inc. and its affiliates, are
   bundled by the graph and sketch tools. [Full notice](licenses/react-MIT.txt).

@@ -12,7 +12,8 @@ agent work mergeable. Human contributors: [CONTRIBUTING.md](CONTRIBUTING.md).
 2. **Honest-client doctrine is the spine.** No fake features, no stubbed
    flows, no telemetry, no analytics, no forced updates, no undocumented
    endpoints. Violating it is the only mistake that gets a whole pass
-   reverted. Full digest: [CONTRIBUTING.md](CONTRIBUTING.md#doctrine-digest-the-short-version--see-successionmd-for-the-full-text).
+   reverted. Read the digest in [CONTRIBUTING.md](CONTRIBUTING.md) and the full
+   rules in [SUCCESSION.md](docs/SUCCESSION.md).
 3. **The API contract is read-only.** Never invent endpoints. The public canon
    is the live spec at `https://oj.tmathcoding.vn/api/v3/openapi.json`;
    `docs/api-docs.md` references in this repo point at the maintainer's
@@ -31,8 +32,9 @@ agent work mergeable. Human contributors: [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Build and gate discipline
 
 - `npm run check` serializes the local frontend/build/seven-browser/npm-advisory
-  battery; `npm run check:native` adds RustSec and locked native checks. See
-  BUILDING.md for prerequisites. The separate CI platform/feature matrix and
+  battery and the selected Rust formatting check; `npm run check:native` adds
+  RustSec and locked native checks. See [BUILDING.md](docs/BUILDING.md) for
+  prerequisites, including Rustfmt. The separate CI platform/feature matrix and
   opt-in native smokes still apply. RustSec vulnerabilities block main/PR and
   evidence builds; maintenance notices remain visible and must be triaged.
 
@@ -76,7 +78,7 @@ agent work mergeable. Human contributors: [CONTRIBUTING.md](CONTRIBUTING.md).
 - `tools/verify-session-integrity.mjs` is a gate dependency; do not "clean it
   up". The unwrap gate (`tools/unwrap-bundle.mjs` +
   `scripts/test-unwrap-bundle.mjs`) is MAINTAINER-LOCAL: gitignored relay
-  tooling that exists only in the maintainer's tree — it must never be
+  tooling that may exist in the maintainer's tree — it must never be
   referenced from CI or fresh-clone instructions (its path validator keeps a
   historical allowance for `tools/claude11/...` bundle paths — deliberate,
   for old relay chunks).
@@ -102,21 +104,28 @@ agent work mergeable. Human contributors: [CONTRIBUTING.md](CONTRIBUTING.md).
   to manage build resources. Preserve each command's exit status and diagnose
   resource failures before retrying. Other machines may choose suitable
   concurrency and cache locations.
-- Rust-side behaviors verified against the live judge (e.g. literal query
-  parameters like `scope=` on `/submissions`, the 504-hanging unscoped
-  `/submissions`) are probe-verified facts — do not "simplify" them away.
+- Rust-side behaviors recorded against the live judge (for example, literal
+  `scope=` query parameters on `/submissions` and a historical 504 on an
+  unscoped request) are dated observations. Preserve their source handling
+  unless new contract or probe evidence justifies a change; an old observation
+  does not prove the server still behaves identically.
 
 ## Cutting a release (the maintainer's word, then this)
 
-- A tag `vX.Y.Za-alpha` targets the release commit by its FULL SHA — the
-  short form is rejected by the API (`Release.target_commitish is invalid`).
+- A tag `vX.Y.Za-alpha` targets the release commit by its FULL SHA. A historical
+  short-SHA publication attempt was rejected as `Release.target_commitish is
+  invalid`; using the full SHA also makes the intended source unambiguous.
 - Release assets: `delcc.exe` (the release build),
   `delcc-vX.Y.Za-alpha.zip` (the same binary zipped — for hosts that block
   raw executables), `hash.txt` (`delcc.exe SHA256=<UPPERCASE HEX>`), plus
-  `delcc.exe.sig` for signed automatic updates. See `docs/AUTOMATIC-UPDATES.md`.
-- The release build: `CARGO_TARGET_DIR='C:\rust-target' DELCC_LAYOUT=tmath
-  cargo build --release` from `src-tauri/` (the dev box needs
-  `RUST_MIN_STACK=16777216`; normal machines do not).
+  `delcc.exe.sig` for signed automatic updates. See
+  [AUTOMATIC-UPDATES.md](docs/AUTOMATIC-UPDATES.md) and
+  [PUBLISH.md](docs/PUBLISH.md) for the complete signing/evidence asset contract.
+- Build the frontend first, then run `cargo build --release --locked` from
+  `src-tauri/` with `DELCC_LAYOUT=tmath`. The maintainer's box also uses
+  `CARGO_TARGET_DIR=C:\rust-target`, `RUST_MIN_STACK=16777216` and `-j 1`;
+  those resource settings are machine-specific. See [BUILDING.md](docs/BUILDING.md)
+  for shell-specific syntax and the separate signing/evidence workflow.
 - **A post-release fix bumps the version.** The fix-forward precedent applies
   ONLY to unreleased versions (#143 inside 0.3.45, #145-#150 inside 0.3.46);
   once the tag is public, the next defect ships as the next version (#151 ->

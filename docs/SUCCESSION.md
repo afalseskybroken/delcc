@@ -1,122 +1,136 @@
-# SUCCESSION.md — if you are reading this after the maintainer left
+# SUCCESSION.md — maintaining delcc after a handoff
 
-*Người dùng Việt Nam? Xem [SUCCESSION.vi.md](SUCCESSION.vi.md).*
+*Tiếng Việt: [SUCCESSION.vi.md](SUCCESSION.vi.md).*
 
-This file exists for the day the person who built delcc graduates and moves on.
-Projects like this die when the story lives only in one head. Everything that
-matters is written down here and in the files it points to. If something is not
-written down, treat it as not existing — and fix that by writing it down.
+This is the public handoff guide for the person who maintains delcc next. It
+records the project's purpose, standing rules and routes to the evidence. A
+guide can be incomplete: check the current source and Git history, and record
+missing decisions where the next contributor can find them.
 
-## What delcc is, in one paragraph
+## What delcc is
 
-delcc is an independent, inspectable desktop client for the TMATH competitive
-programming judge (`oj.tmathcoding.vn`). It uses the judge's documented public
-API and the additional network services listed in SECURITY.md. It has no
-telemetry, analytics or crash reporting. The network inventory is the contract.
-[SECURITY.md](SECURITY.md)
+delcc is an independent desktop client for the TMATH competitive programming
+judge (`oj.tmathcoding.vn`), with publicly inspectable source. It uses the
+judge's documented public API and the additional services inventoried in
+[SECURITY.md](SECURITY.md). The project prohibits telemetry, analytics and
+crash reporting. Any change to its network surface needs the maintainer's
+decision and an accompanying inventory update.
 
-It exists because the
-official client is closed-source, and some of its users wanted one they could
-read, audit, and fix. It started as a small mitigation experiment and snowballed.
-That is the whole story — you lose nothing by starting here.
+The recorded motivation was to offer users a client they could read, audit and
+repair. A small mitigation experiment grew into the current application. That
+history explains the project; it does not establish that every current feature
+matches the official client or that every supported environment has been tested.
 
 ## Read order for a new maintainer
 
-1. [README.md](../README.md) — what this is, how to run it, the versioning law.
-2. [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit and why they are that way.
-3. [BUILDING.md](BUILDING.md) — toolchains, per-platform notes, release gates.
-4. [SECURITY.md](SECURITY.md) — the honest-client contract and the current threat model.
-5. Git history, pull requests and [AUDITS.md](AUDITS.md) — published changes,
-   adjudications and their verification boundaries.
-6. [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md) — contribution
-   and agent guidance, with the executable gates in the
-   [CI workflow](../.github/workflows/ci.yml).
-7. The live OpenAPI specification is the public, read-only API contract.
-   [OpenAPI](https://oj.tmathcoding.vn/api/v3/openapi.json)
+1. [README.md](../README.md) — purpose, current source features, limitations and
+   versioning. Distinguish the source version from a published executable.
+2. [ARCHITECTURE.md](ARCHITECTURE.md) — frontend layouts and native components.
+3. [BUILDING.md](BUILDING.md) — toolchains, build order, platform limits and gates.
+4. [SECURITY.md](SECURITY.md) — network inventory, local data, execution risks and
+   remaining security work.
+5. Git history, pull requests and [AUDITS.md](AUDITS.md) — dated findings,
+   adjudications and the checks that support them.
+6. [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md) — contributor
+   and agent rules. Compare them with the executable
+   [local gate runner](../scripts/check.mjs) and [CI workflow](../.github/workflows/ci.yml).
+7. [AUTOMATIC-UPDATES.md](AUTOMATIC-UPDATES.md) and
+   [RELEASE-VERIFICATION.md](RELEASE-VERIFICATION.md) before producing or
+   publishing an executable.
+8. The [public OpenAPI specification](https://oj.tmathcoding.vn/api/v3/openapi.json)
+   when checking the judge API contract.
 
-The maintainer's `todo.md` ledger, `states.md` and API mirrors
-(`../docs/api-docs.md` and `../tools/openapi-frontend.json`) are optional private
-handoff material. A fresh clone contains the public sources above. Record
-successor-critical decisions in public commits, PRs and docs after removing
-private workspace details.
+The maintainer's `todo.md`, `states.md`, API mirrors and release staging are
+private workspace material and may be unavailable in a fresh clone. They are
+useful additional evidence when supplied, not prerequisites for reading the
+public source. Record decisions needed by successors in public commits, PRs
+and docs after removing credentials and other private details.
 
-## The trees (layouts)
+## The layouts
 
-- **tmath** (`src/tmath/`) — the parity lane, the one users run today. It mirrors
-  the official client's information architecture and visual language so a switch
-  between the two costs nothing. Where official behavior matters (avatars,
-  contest flow, deadlines), delcc matches observed behavior; the reasoning for
-  each behavior is carved into comments in the code.
-- **baseplate** (`src/main.ts`, layout `baseplate`) — the original stable tab UI.
-  Keep it working; it is the fallback when the parity lane drifts.
-- **wip** (`src/main.ts`, layout `wip`) — early iteration of an original home
-  grid. Kept for reference.
-- A future fully original UI is anticipated: a tree where the maintainer is free
-  of parity constraints. Nothing is staged yet; when it exists, document it here.
+- **tmath** (`src/tmath/`) is the default layout selected through
+  `DELCC_LAYOUT=tmath`. Its information architecture and visual language aim
+  for official-client parity. Observed behaviors and deliberate differences
+  have their own evidence and limitations; this is not a blanket parity claim.
+- **baseplate** (`src/main.ts`, `DELCC_LAYOUT=baseplate`) retains the original
+  tab interface. Preserve its supported behavior when changing shared code;
+  do not assume it is a feature-equivalent fallback for `tmath`.
+- **wip** (`src/main.ts`, `DELCC_LAYOUT=wip`) retains an experimental home-grid
+  interface for reference. Its profile and authentication paths also need
+  regression coverage when shared code changes.
+
+A future original interface is a project direction, not a fourth implemented
+layout. A layout selection, a successful build and a tested user flow are
+different claims; state which one the evidence establishes.
 
 ## The non-negotiables
 
-These are the identity of the project. A successor who breaks these has forked
-it in spirit, whatever the repo says:
+1. **No telemetry, analytics or forced updates.** Automatic executable updates
+   are opt-in. Keep their behavior and the separate release-notice check
+   accurately described in the network inventory.
+2. **No hidden behavior or invented endpoints.** Implement real flows against
+   the documented API contract. An unfinished feature belongs in the
+   limitations, with its actual state visible to users.
+3. **Be explicit about risks.** Windows Run limits writes with a restricted
+   LOW-integrity token; it still permits reads and network access. Compilation,
+   debugging and distributed-worker jobs run with the user's permissions.
+   Native execution approval does not make them a complete sandbox. Local
+   credential and recovery stores have different platform/privacy limits;
+   use [SECURITY.md](SECURITY.md) for those details.
+4. **Preserve the versioning law.** The five manifests/lockfiles and both
+   READMEs carry the version in their documented machine and human spellings.
+   Keep all seven consistent. A fix to an already published release needs a
+   new version. Preserve real command exit statuses when checking a build.
+5. **Preserve the license and project identity.** The current license is
+   [PolyForm Noncommercial 1.0.0](../LICENSE). Its text governs permissions,
+   purpose restrictions and notice obligations; it does not require publishing
+   a fork's source. A license or branding change requires an explicit
+   maintainer decision. Historical ideas about other licenses are not an
+   adopted licensing plan.
+6. **Keep a usable change record.** Record the change, its reason, exact source
+   commit and relevant verification in commits and PRs. Date audit findings
+   and distinguish repairs from untested claims, local results from hosted
+   results, and source checks from executable verification.
 
-1. **No telemetry. Ever.** The network surface in SECURITY.md is closed. Any
-   change that adds a network call must update that file in the same commit.
-2. **No undocumented behavior.** delcc does only what its user can read in its
-   source and in the API contract. No hidden endpoints, no stealth features.
-3. **Honesty about its own gaps.** Known weaknesses are documented (see
-   SECURITY.md — e.g. tokens at rest), not hidden. A user-first client tells the
-   user where the bodies are buried.
-4. **The versioning law** in README.md, including the two-spellings rule and the
-   pipe-eaten-exit warning. It exists because it was violated once and cost a
-   night.
-5. **The license**: PolyForm Noncommercial 1.0.0 (pass #75, was CC BY-NC-SA
-   4.0) — non-commercial only, written for software, explicit patent grant.
-   Honest note: PolyForm has no ShareAlike clause, so a fork may keep its
-   changes closed (it stays non-commercial); the forced-open-fork property of
-   the old CC SA is gone. If that property is ever needed again, the planned
-   revisit is the Fair Core License family.
-6. **The change record.** Record what changed, why, the source commit and the
-   relevant checks in commits and PRs. The maintainer also keeps a private
-   `todo.md` ledger with build hashes and local context.
+## Release handoff
 
-## Release ritual (as practiced)
+1. Obtain the maintainer's release instruction. Select and version the intended
+   source, update the seven version carriers and bilingual feature/limitation
+   docs, then run the applicable gates on that source.
+2. Record the full source commit, tool versions, layout, native features, build
+   mode and actual command statuses. The frontend must be built before Cargo
+   embeds `dist`.
+3. Follow [RELEASE-VERIFICATION.md](RELEASE-VERIFICATION.md) to produce the
+   executable, archive, hashes, detached update signature and accompanying
+   evidence. The manual build-evidence workflow does not publish a Release.
+4. Verify that downloaded/staged assets match the intended source and each
+   claimed signature or attestation. An update signature, GitHub provenance,
+   Windows publisher signing and an independent reproducible build establish
+   different properties; do not substitute one for another.
+5. Publish the authorized release and its complete matching asset set. Preserve
+   the verification record and distinguish it from any older local preview.
+   See [CONTRIBUTING.md](../CONTRIBUTING.md#cutting-a-release).
 
-1. Record the release scope and exact source commit in its PR or release notes.
-   The maintainer may also retain a private ledger entry.
-2. Run the current gates and preserve their real exit statuses.
-   [BUILDING.md](BUILDING.md)
-3. Bump all seven version carriers under the two-spellings rule.
-4. Stage the binary, bilingual README, zip and full SHA-256 hashes. Record tool
-   versions and the checks supporting any artifact claims.
-   [RELEASE-VERIFICATION.md](RELEASE-VERIFICATION.md)
-5. Publish the authorized release using the current contributor procedure and
-   update the public feature or limitation docs when their subjects change.
-   [CONTRIBUTING.md](../CONTRIBUTING.md#cutting-a-release)
+Signing keys, GitHub permissions and account credentials are separate
+operational assets. They are intentionally absent from Git. A successor must
+arrange an authorized handoff or an explicit replacement/trust-migration plan;
+cloning this repository alone does not confer release-signing authority. Never
+put a private key or token into a public handoff record.
 
-## On the origin (for context, not for mileage)
+## Continuing the project
 
-The official client's users were tired; nobody was willing to write an
-alternative. delcc's author was one of those users, started with a mitigation
-experiment, got the OpenAPI spec, and built outward. Along the way the project
-accumulated a methodology: observe real behavior, document it, implement it
-cleanly against the public contract, write the reasoning into the code where the
-next person can find it. That methodology — not any particular feature — is the
-thing worth inheriting.
+The useful method is to observe real behavior, record the evidence, implement
+against the public contract and leave the reasoning close to the code. A
+historical probe or passing fixture has a date and scope. Recheck a relevant
+assumption when the judge, toolchain or platform changes. Do not erase a dated
+audit because a later repair supersedes it; link the repair and its evidence.
 
-## If the maintainer disappears tomorrow
+If the current maintainer leaves, use the public read order to establish the
+source state and remaining work. Forking and redistribution remain subject to
+[LICENSE](../LICENSE); public inspectability comes from publishing this
+repository. Record your changes and validation so the next maintainer can
+continue from the published history.
 
-You can fork delcc under **PolyForm Noncommercial 1.0.0** for the permitted
-purposes defined in the license. It includes noncommercial-purpose restrictions
-and notice obligations. It permits the licensor to grant other licenses, and
-contains no requirement to publish a fork's source. Public inspectability comes
-from publishing this repository. The license text governs the permissions.
-[LICENSE](../LICENSE)
-
-Use the public read order above to establish the current source and open work.
-Record your changes and validation in commits and PRs so the next maintainer
-can continue from that published history.
-
-A note on the epigraph in the README — *"and in that light, I find
-deliverance"*: it was the founder's, borrowed from something they loved, kept
-because it fit. You are allowed to keep it, or to add your own line beneath it.
-Succession is also that.
+The README epigraph is part of the founder's recorded history. Preserve that
+context when editing it, and treat any change to project identity as a
+maintainer decision.

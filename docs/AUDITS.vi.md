@@ -1,8 +1,32 @@
 # Nhật ký audit — kết quả có phạm vi và ngày tháng
 
-Bản EN và toàn bộ các wave lịch sử: [AUDITS.md](AUDITS.md). Một kết luận “clean”
-cũ chỉ có phạm vi phương pháp, fixture và ngày quan sát của nó; không chứng minh
-source hiện tại hay binary cũ không có lỗi. Các correction được giữ công khai.
+Bản tiếng Anh: [AUDITS.md](AUDITS.md). Trang này ghi báo cáo của các bên đánh
+giá và quyết định phân xử tại những phiên bản được nêu. Kết luận “không phát
+hiện lỗi” trước đây chỉ có giá trị trong phạm vi phương pháp, bộ dữ liệu kiểm
+thử và ngày quan sát của nó; không chứng minh mã nguồn hiện tại hay bản thực
+thi cũ không có lỗi. Những đính chính và phát hiện về sau được giữ lại.
+
+## Chọn đúng bản ghi để đọc
+
+Đối với mã nguồn **0.3.64-alpha chưa phát hành**, đọc các đợt ngày 1 tháng 1
+bên dưới, sau đó đọc [phân xử kho ý định nộp bài](ASSESSMENT-2027-01-01-INTENTS.vi.md)
+và [đợt xử lý bài nộp công khai/bài tập về nhà chưa rõ kết quả](ASSESSMENT-2027-01-01-UNCERTAINTY.vi.md).
+Mỗi báo cáo tách sửa đổi đã triển khai, kiểm tra đã quan sát và bằng chứng còn
+thiếu. Báo cáo về kết quả nộp bài chưa rõ là hồ sơ bàn giao cho đợt sửa hiện
+tại; hãy đọc trạng thái tại mốc được ghi, không suy ra trạng thái từ mục lục này.
+[Biên nhận phát hành ngày 1 tháng 1](RELEASE-2027-01-01.vi.md) nói về bản tải
+**v0.3.63a-alpha** riêng biệt. Sửa mã nguồn không thay thế các tệp phát hành đó.
+[Bản phân xử tài liệu ngày 2 tháng 1](DOCUMENTATION-REVIEW-2027-01-02.vi.md)
+ghi đợt rà tài liệu xuất bản và sửa bản dịch riêng với kiểm chứng hành vi
+chương trình.
+
+Các mục có ngày bên dưới giữ nguyên những gì đã biết tại từng phiên bản, kể cả
+PR khi đó còn mở và kế hoạch đã được thay thế về sau. Cách diễn đạt ở thì hiện
+tại trong mục cũ mô tả mốc lịch sử ấy. Lệnh hiện hành nằm trong
+[BUILDING.vi.md](BUILDING.vi.md), công bố an toàn hiện hành nằm trong
+[SECURITY.vi.md](SECURITY.vi.md). Hai mục lục Anh/Việt giữ cùng mã định danh các
+đợt lịch sử; không mục lục nào là lần tái hiện mới các thử nghiệm của người
+đánh giá trước.
 
 ## Phân xử đánh giá — 01/01/2027
 
@@ -24,9 +48,12 @@ scan/privacy. Ghi review đáp án testcase trống cũ có chủ ý, không mig
 [Phát hiện source, hướng sửa và kiểm chứng có phạm vi](SELF-AUDIT-2026-12-13.vi.md)
 ghi tự audit từ `108d2c4`, ứng viên 0.3.63-alpha, regression hành vi mới và các
 giới hạn chứng minh còn lại. Sửa đổi đã lên main tại `ee9cc6d`; check local và
-CI hosted đúng commit đạt cả chín job. Nguyên nhân 429 được báo trên v0.3.62a
-và review parity official client v1.1.2
-còn được xếp hàng; công bố source không đồng nghĩa phát hành binary mới.
+CI hosted đúng commit đạt cả chín job. Tại mốc ngày 13 tháng 12 đó, nguyên nhân
+429 được báo trên v0.3.62a và việc so sánh với ứng dụng chính thức v1.1.2 còn
+được xếp hàng. [Đợt 4](ASSESSMENT-2027-01-01-W4.vi.md) ghi các sửa đổi giảm số
+yêu cầu về sau; chúng không xác định mọi nguyên nhân 429 lịch sử. Công việc
+tương đương tính năng cũng cần bằng chứng trong phạm vi riêng. Công bố mã nguồn
+không đồng nghĩa phát hành bản thực thi mới.
 
 ## Phân xử review Claude Sonnet PR #5 — 2026-12-10
 
@@ -40,7 +67,7 @@ publication và readback byte tải về cho `v0.3.62a-alpha`.
 
 ## Sửa runner Windows trong phạm vi hẹp — 2026-12-10
 
-Snapshot lịch sử giữ từ main tại `0d1c273`: mục này mô tả việc chuẩn bị release trước đó chỉ sửa runner. Ứng viên tích hợp hiện tại được mô tả trong phân xử ngày 10 tháng 12 ở trên.
+Snapshot lịch sử giữ từ main tại `0d1c273`: mục này mô tả việc chuẩn bị release trước đó chỉ sửa runner. Ứng viên tích hợp về sau trong tháng 12 được mô tả trong phân xử ngày 10 tháng 12 ở trên.
 
 Chuẩn bị phát hành tạm 0.3.61-alpha tách sửa launcher hạn chế từ PR #5 lên
 main tại `d3e0af9`. Thay đổi runtime chỉ nằm trong `src-tauri/src/restrict.rs`:
@@ -281,16 +308,62 @@ các nhánh chứng cứ riêng. Gate hẹp pass không đóng tất cả. Năm 
 còn trong cây normal/build Linux; target của chrono chưa xác định. Không kết luận
 sạch ở mọi target. Pass này không publish release. Xem [xác minh phát hành](RELEASE-VERIFICATION.vi.md).
 
-## Dependency và giới hạn còn lại
+## Các báo cáo lịch sử
 
-RustSec còn sáu notice: không có trong cây normal/build Windows đã kiểm tra;
-năm notice có ở Linux; chưa quy target cho chrono. Lần quét không kiểm tra gói
-yanked. Xem bảng đầy đủ trong [SECURITY.vi.md](SECURITY.vi.md). Npm audit zero
-chỉ là kết quả có ngày cho lockfile đã kiểm tra, không là cam kết cho tương lai.
-Các hạn chế đồ hoạ/consent không-Windows/WebView khác và lịch sử adjudication
-được ghi trong [bản EN](AUDITS.md).
+Bảng này giữ kết luận tại mốc được đánh giá; “đã sửa” chỉ nói về thay đổi và
+bằng chứng được nêu ở hàng đó. Các tranh luận về chính sách được ghi lại như
+quyết định lịch sử của người bảo trì, không phải kết luận mới của đợt tài liệu.
+
+| Đợt | Bên đánh giá | Phương pháp | Kết quả tại mốc đó |
+| --- | --- | --- | --- |
+| 1–7 | Claude Sonnet 5.5 | Xem diff theo từng lượt | Các phát hiện được sửa trong lượt; đợt 7 không phát hiện thêm lỗi. |
+| 8 | Kimi K3.1 Pro qua Qoder | Rà toàn cây | 12 Medium và 18 Low; người phân xử xác nhận cả 12 Medium và sửa trong #141–#144. |
+| Đánh giá lại | Claude Sonnet 5.5 | Toàn kho tại `105f1f0` | Bốn phát hiện mã nguồn đều được xác nhận và sửa trong #145; người đánh giá tự ghi rằng rà diff bỏ sót những gì rà toàn cây có thể tìm ra. |
+| 9, toàn cây | Claude Sonnet 5.5 | Toàn cây tại `edb9553` | Hai P2 được xác nhận và sửa trong #154: màn hình khởi động lỗi chưa escape và số liệu server thô. Bổ sung quyền CI tối thiểu, ghim action bằng SHA, đường dẫn tuyệt đối cho `taskkill` và ghim mọi địa chỉ đã xác thực. Xác minh lại bốn mục đợt 8 đã sửa trong mã nguồn. |
+| 10, toàn cây | Buffy, tác tử Freebuff | Toàn cây tại `bc3530b` | Ba phát hiện mới: vị trí đối số cho phép gọi `taskkill`, bộ nhớ đệm ghim host bỏ qua cổng và giải mã base64 icon không giới hạn; cùng nhóm P2 đợt 9 đã được sửa. Khi đó câu hỏi `/submissions` không scope còn MỞ, cần quyết định phạm vi từ người bảo trì. |
+| c, phạm vi hẹp | Claude Sonnet 5.5 | Chỉ `cph.rs` tại HEAD | C1–C10; #158 gia cố lớp chấp thuận: mặc định Không, làm sạch dữ liệu hộp thoại, từ chối symlink, đưa hộp thoại khỏi async runtime, thư mục tạm độc quyền, giới hạn yêu cầu phía Rust, xác thực và tuần tự hóa registry. C1, chạy interpreter không sandbox, được chấp nhận là tư thế đã công bố; sandbox token hạn chế là việc tương lai, sau đó được triển khai cho RUN trong #159/#160 và sửa #163. Compile/debug vẫn không được bọc; xem SECURITY. |
+| 11, qua Qoder | Độc lập | Diff và ranh giới tin cậy tại `ad0c472` | Xác nhận 10 Medium trong mã nguồn kèm tái hiện; #156 sửa sáu mục: chuẩn hóa DNS pin, Job fail-closed, Stop khi step, toolchain javac, PDB cắt trước và hàng đợi sự kiện hữu hạn, cùng hai Low. Bốn mục kiến trúc được để đợt sau: ghim tên công cụ trần, cô lập probe, regex trong worker và gắn chủ sở hữu phiên. Câu hỏi `/submissions` không scope được ĐÓNG theo quyết định #155. |
+| 12, qua Qoder | Độc lập | Toàn cây và ranh giới tin cậy tại `993bf52`, cùng nhánh #162 | Một HIGH, sáu Medium, 18 Low và hai Info. HIGH: #159–#161 đã bọc cả COMPILE, khiến g++/rustc LOW không ghi được `%TEMP%` MEDIUM; biên dịch C++/Rust hỏng trong bản phát hành, được tái hiện thật. #163 miễn compile khỏi bọc, RUN vẫn sandbox fail-closed; sửa cả sáu Medium và 15 Low: công bố fallback/network, DNS pin qua redirect, ghim thực thi tên trần, phân trang contest, cắt chuỗi đúng biên ký tự, ràng buộc chủ resume, quote argv, dispatch theo cfg, kho bảo mật lúc khởi tạo và put/del ngoài luồng chính, từ chối symlink detector, cooldown hữu hạn, giới hạn request/registry, race deadline probe, GDB `wait_stopped`, vòng đời regex worker và race Stop-step. Ba Low giả thuyết được phân xử: W12-19 sửa desync tiềm ẩn kèm phần còn lại; W12-24/25 không phải lỗi hoặc chưa chứng minh với judge. DebugMode W12-22 lên #162; W12-L1..L4 sửa ở #165: Join bắn hai lần, khóa payload scoreboard, lá ca theo submission id có giới hạn, wiring chết và clamp/role/thrash của panel. Các Low đợt 11 L06/L08/L10/L11/L15/L16–L18 đóng trong #164. Giới hạn chuỗi đường dẫn/symlink/gộp hộp thoại được công bố trong SECURITY. |
+| Đợt 10 chạy lại | Claude Sonnet 5.5 | Toàn cây tại `a03b446` | S1: debug là đường thực thi không sandbox mà trang gọi được sau #159; câu “cùng phạm vi tác động” sai, được CÔNG BỐ trong #166, sandbox debug chờ quyết định người bảo trì. Low ký tự bidi/định dạng được xác nhận ở ba sink và sửa #166 bằng loại Cf tại sink. S2/S3/S4 đã công bố đúng. Nhánh Qoder phân xử trong `delcc-wave10-adjudication-and-sweep-2026-11-13.md`; lần rà riêng phát hiện Low giới hạn SSE, sửa #166, và xác minh transport/DebugMode/nhóm đợt 11. |
+| Đợt 11 chạy lại | Claude Sonnet 5.5 | Toàn kho tại `a03b446` trên GitHub | Năm mục stream: N1 panic do slice chồng nhau và N2 không giới hạn đồng thời đã sửa trong nhánh #166 chưa merge; N3 bỏ qua lỗi gửi channel khiến pump sống với trang chết nếu server còn heartbeat và N4 kiểm tra line-cap không hiệu lực được sửa #168; N5 thiếu danh mục lệnh stream trong docs sửa #168. Thiếu OFL font đi kèm được coi là quyết định cần người bảo trì; đã xác minh byte nguồn gốc, không tự đoán nội dung giấy phép. Phân xử ở `delcc-wave11-adjudication-2026-11-13.md`. |
+| 13, rà cuối | Qwen-4-Max-Preview qua Qoder | Kiểm tra lại OpenAPI trực tiếp và gate cây đã merge tại `6ab73d0` | API chính thức bỏ `is_organization_private` khỏi schema bài, được nhánh GLM xác minh live; thích ứng #169. `?ended=true` và `can_view_ended_leaderboard` khi đó chưa triển khai, chờ quyết định parity. Drill Rankings #167 được làm lại bằng danh sách bài nộp công khai toàn cục vì feed contest chỉ dành cho participation và drill cũ hiển thị hàng của chính bạn. Nhánh GLM chạy lại mọi gate đạt. |
+| 14, đợt 13 chạy lại | Claude Sonnet 5.5 | Toàn cây tại `9209bcf` | L1 race đánh thức stream-stop có thật: `notify_waiters` không giữ permit; #174 sửa bằng `notify_one` theo hình dạng tối thiểu người đánh giá đề xuất. Xác minh giấy phép font, telemetry sandbox và ghim debug đã đóng; người đánh giá tự build/kiểm tra closure plugin nhỏ. QUYẾT ĐỊNH NGƯỜI BẢO TRÌ ngày 14/11/2026: gỡ kế hoạch parity exam khỏi docs công khai; lúc đầu giữ badge, join gate nguyên văn server và scaffold NGỦ trong transport thường, chỉ nối khi public spec có route. ĐÍNH CHÍNH cùng ngày: tip sau đó bỏ hẳn scaffold khỏi cây ngoài; chỉ giữ trường hiển thị, badge và join gate. Lịch sử được viết lại để bỏ tài liệu kế hoạch khỏi cây commit #172. Kết quả kỹ thuật vẫn giữ, L1 đóng trong một ngày và ranking escape đúng. |
+| Đợt 14 chạy lại | Claude Sonnet 5.5 | Toàn cây tại tip trước viết lại `d10e4fd` | Gate của người đánh giá đều đạt, gồm scan regex secret toàn lịch sử; xác minh tip không có exam-session, vẫn có badge và cảnh báo README. Ba mục quy trình được sửa: (1) rewrite trước chưa tới main nên plan còn qua #172; viết lại chuỗi từ #172, bỏ doc khỏi mọi cây và làm sạch hai message, xác minh cây cuối byte-identical, giữ backup cũ local-only; hash cũ trong docs cố ý không còn reachable từ chuỗi mới; (2) closure bỏ sót `./x.js`, 16 chunk gồm sáu ngôn ngữ Monaco, và chưa nối CI; bổ sung resolve tương đối theo thư mục file tham chiếu, nối sau build frontend và `test:dist-closure`, control xóa chunk thất bại đúng; (3) ledger mô tả scaffold đã bỏ, được sửa. Quyết định attestation: heartbeat chỉ gửi đúng public spec và công bố thật; không giả khẳng định integrity/lockdown. Mức attestation có phân cấp, delcc chỉ báo mức thực có, ghi trong SECURITY. |
+| 15, phạm vi hẹp | Claude Sonnet 5.5 | BẢN NHÁP `device.ts` v2 chưa nối, 326 dòng; đọc cây `f4ac472` để đối chiếu | D1 mint bỏ qua bounds mà reader áp, có thể tạo entry lần tải sau làm hỏng toàn kho: sửa bằng validate và từ chối tại mint. D2 localStorage lộ contest, account VÀ thời gian mint: sửa công bố và thiết kế nối qua DPAPI. D3 `endHint` chỉ kiểm `Number.isFinite`, có thể xóa sớm hoặc giữ mãi: chặn khoảng hợp lý. D4 comment cũ được sửa; D5 giả định một cửa sổ đã ghi. Bất đồng chính sách được giữ: người đánh giá xem key theo contest/account là vượt kiểm soát integrity và chỉ audit lỗi độc lập mục đích. Người bảo trì giữ thiết kế: device key là credential tham gia, không assertion integrity/lockdown; UUID Official cũng tự mint và không gắn phần cứng; server quyết định nguyên văn; màn disclaimer có quay lại/tải Official/tiếp tục với sự thật đã nêu. Giới hạn phạm vi của người đánh giá được tôn trọng; khuyến nghị chỉ luyện tập, không thi có chấm/proctor, không đổi. |
+| 16, đợt 15 chạy lại | Claude Sonnet 5.5 | Toàn kho `95224f7`, chạy sâu bản nháp device.ts v2 bằng Node 22 type stripping, localStorage bộ nhớ, hai module chung kho, 17 probe | Gate của người đánh giá đạt; xác minh các mục đợt 14 và tự xóa chunk để kiểm độ nhạy closure. #177 H1 fallback `Date.now()`/`Math.random()` gây lớp va chạm không chấp nhận, #179 sửa fail-closed; H2 prefix `delcc-req-`/`delcc-idem-` trái comment, đổi cả hai thành UUID v4; H3 comment trích offset binary Official, đổi thành hành vi wire quan sát; H4 công bố. Chạy sâu phát hiện D7 hai mint trong một instance mất entry do read/await/write, sửa mutex chuỗi promise và đọc lại; D8 NUL trong đầu vào làm salt HKDF mơ hồ, từ chối control tại mint; D9 cap 4 đẩy nhầm entry hoạt động, đổi hết hạn trước rồi kết thúc sớm rồi cũ nhất; D10 entry không endHint giữ mãi, thêm sweep dữ liệu trước F3. D6 không có single-instance guard, ghi yêu cầu nối guard Tauri cùng commit tích hợp. D1–D3 có thật qua probe và đối chiếu mô tả bản sửa. Người đánh giá RÚT nhận định vượt integrity, đồng ý ranh giới attestation; bỏ correlation cùng máy giữa account được chấp nhận là công bố cần chính xác, bên cạnh IP/account vẫn hiện với server. Quyền cho phép của operator vẫn là quản trị của kỳ thi/judge. Điểm derivation 8/10, state 5,5/10; state sau đó có mutex, bounds, eviction và sweep. |
+| 17, đợt 16 chạy lại | Claude Sonnet 5.5 | Toàn kho tại `6715dce` | Gate phía người đánh giá đạt; D6/H1/H2/H3 đóng, rewrite đã tới nơi. Đọc #182 phát hiện lỗi từng bị đợt 10 bỏ sót: `label_dir_low` truyền con trỏ descriptor thay vì SACL, nhãn có khả năng luôn thất bại từ #159, run vẫn tiếp tục nên công bố #159–#181 không đúng thực tế. #182 sửa API; kiểm tra containment mới của #186 chứng minh route sửa vẫn lỗi `ERROR_NO_TOKEN 1008` do ghi SACL sau tạo cần SeSecurityPrivilege. Thay bằng tạo thư mục kèm nhãn (`create_dir_low`) không cần privilege đó; CI ghim đọc lại nhãn qua icacls và lỗi ghi OS error. `sandboxed` chỉ true khi đã áp dụng, compile/debug vẫn không sandbox. Code-share tải source lên judge đã công bố. zvariant_derive unmaintained và glib unsound trong zbus/Linux, vắng ở cây Windows được kiểm. Harness `tools/draft-verify-d7d10.mjs` của người bảo trì xác minh D7–D10, mutex, NUL, eviction, sweep và guard account. Test nhãn tồn tại đã có; enforcement phụ thuộc kernel policy, nửa LOW-token chạy ở mỗi Run. Khuyến nghị sử dụng không đổi. |
+| 18, GLM recarve đã phân xử | Nhánh Tencent-Hy4 GLM độc lập | #170–#173, patch Ranking, ranh giới debug/runner, docs và contract live, `recarve-2026-11-14/findings.json` | Ba lỗi Ranking tái hiện được sửa trong patch của nhánh: SW-R1 bố cục board không bài, SW-R2 refresh mất nút điểm đang focus, SW-R3 resize chỉ đổi chiều cao bỏ self-ghost. Chín mục ghi cho lượt sau đã được phân xử và đưa vào #187 ngày 28/11/2026: SW-N1 race công bố sau interrupt ở cả debug, SW-N2 leak phiên khi dispose lúc startup, SW-N3 `kill_tree` chưa kiểm rồi bỏ watcher, SW-G1 `controls()` xóa công bố sandbox, SW-G2 pin owner sống sau thay view, SW-G3 JSON pin tự click để đóng, SW-B1 locale kaa/kab còn trong bundle nên mở family `[a-z]{2,3}` cùng region ba ký tự, SW-D1 công bố đúng hai thời kỳ nguồn gốc Liberation mà không đoán. SW-B2 đóng bằng dẫn commit `0f6f07c` đã thêm counter closeBundle trước phát hiện. Hàng đợi native Hy4 trùng lặp: NQA-2/NQA-3 thay bởi #182/#186; NQA-1 cạn slot SSE đã sửa; SW-N1/N2/N3 cùng nguồn; NQA-4 đóng #180. Lượt được hẹn để sửa chín mục chính là #187. |
+
+## Công bố hiện có và quan sát lịch sử được giữ lại
+
+- Lần RustSec ngày 2 tháng 12 giữ sáu thông báo: không có trong cây normal/build
+  Windows được kiểm khi đó, năm có ở Linux, chưa quy target cho chrono. Lần
+  lịch sử đó không kiểm gói yanked. Lần scan về sau và chính sách hiện hành
+  nằm riêng trong [SECURITY.vi.md](SECURITY.vi.md); không áp tùy chọn scanner
+  hay kết luận target cũ cho lần chạy mới.
+- Chuỗi Mermaid/KaTeX bốn Low là kết quả lịch sử, không phải baseline hiện
+  hành. Ngày 2/12, sửa dependency đưa cross-spawn lên 7.1.2 và KaTeX lên
+  0.19.1 trong cây cài đặt; npm production audit mới không báo lỗi ở mọi mức.
+  Override ban đầu còn lock lồng cũ; chỉ sau hòa giải lock và `npm ci` riêng
+  mới xác nhận kết quả. Gate Chrome offline về math/chuyển đổi đã đạt. Xem
+  SECURITY để có ngày scan và các thông báo còn lại.
+- Lớp chú thích AGE dùng bitmap theo tọa độ màn hình; nét bút không đi theo
+  zoom đồ thị. Đây là ngữ nghĩa v1 được công bố từ ghi chú phát hành #152.
+- Ngoài Windows, thực thi mã nguồn production, đổi toolchain và đổi tùy chọn
+  cập nhật bị từ chối khi không có host chấp thuận native. Fixture tự cấp
+  quyền rõ ràng cho chính chúng; đó không phải bằng chứng hộp thoại production.
+- Pinch ở mức trình duyệt trong app phụ thuộc khác biệt WebView2 so với Chrome
+  ([WebView2Feedback #5179](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5179)).
+  Wheel, ctrl+wheel và nút bao phủ đầu vào WebView phát được; mã trang không
+  thể bắt cử chỉ mà WebView không phát.
+
+## Nguyên tắc
+
+Sai sót của người đánh giá được ghi lại, không che đi; phát hiện đã xác nhận
+phải được sửa, không bị gạt bằng tranh luận. Nhật ký audit chịu cùng tiêu chuẩn
+minh bạch như mã nguồn.
 
 
-## Review PR #1 cục bộ — ngày3 tháng12 năm2026
+## Review PR #1 cục bộ — ngày 3 tháng 12 năm 2026
 
 [Phân xử từng khẳng định](PR1-REVIEW-ADJUDICATION-2026-12-03.vi.md) đối chiếu review Claude Sonnet5.5 do maintainer cung cấp cho8229aee. Sửa trong phạm vi PF01/PF02/PF05/PF09; còn năm PF runtime. Đính chính base/version và nhận định send treo khi reaper chết; sửa lỗi fixture/platform CI, chờ hosted mới. Không suy ra review con người, dispatch, chữ ký hay quyền release.

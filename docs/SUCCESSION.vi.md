@@ -1,119 +1,146 @@
-# SUCCESSION.vi.md — nếu bạn đọc dòng này sau khi maintainer rời đi
+# SUCCESSION.vi.md — tiếp quản việc duy trì delcc
 
-File này tồn tại cho ngày người xây nên delcc tốt nghiệp và đi tiếp. Một dự án
-như thế này chết khi câu chuyện chỉ sống trong một cái đầu. Mọi thứ quan trọng
-đã được viết ra tại đây và tại các file mà nó trỏ tới. Nếu có thứ gì chưa được
-viết ra, hãy coi nó như chưa tồn tại — và sửa bằng cách viết nó ra. Bản gốc
-tiếng Anh: [SUCCESSION.md](SUCCESSION.md).
+*Bản tiếng Anh: [SUCCESSION.md](SUCCESSION.md).*
 
-## delcc là gì, trong một đoạn
+Đây là hướng dẫn bàn giao công khai cho người tiếp tục duy trì delcc. Tài liệu
+ghi lại mục đích của dự án, những nguyên tắc cần giữ và nơi tìm bằng chứng.
+Hướng dẫn vẫn có thể thiếu sót: hãy đối chiếu với mã nguồn hiện tại và lịch sử
+Git, rồi ghi lại những quyết định còn thiếu ở nơi người đóng góp sau có thể tìm.
 
-delcc là một client desktop độc lập, có thể kiểm toán, cho sàn lập trình thi
-đấu TMATH (`oj.tmathcoding.vn`). Nó dùng API công khai đã được tài liệu hoá
-của sàn và các dịch vụ mạng bổ sung được liệt kê trong SECURITY.vi.md. Không
-telemetry, analytics hay crash reporting. Danh mục mạng là hợp đồng.
-[SECURITY.vi.md](SECURITY.vi.md)
+## delcc là gì
 
-Nó ra đời vì
-client chính thức là closed-source, và một bộ phận người dùng muốn có thứ gì đó
-họ đọc được, kiểm toán được, tự sửa được. Nó bắt đầu như một thí nghiệm giảm
-thiểu nhỏ rồi muốn tuyết lở. Đó là toàn bộ câu chuyện — bạn không mất gì khi
-bắt đầu từ đây.
+delcc là ứng dụng máy tính độc lập cho hệ thống chấm bài lập trình thi đấu
+TMATH (`oj.tmathcoding.vn`), có mã nguồn công khai để kiểm tra. Ứng dụng dùng
+API công khai đã được tài liệu hóa của hệ thống chấm và những dịch vụ bổ sung
+được kê trong [SECURITY.vi.md](SECURITY.vi.md). Dự án cấm thu thập telemetry,
+phân tích hành vi và gửi báo cáo sự cố. Mọi thay đổi về các kết nối mạng đều
+cần quyết định của người duy trì và phải cập nhật danh mục tương ứng.
 
-## Thứ tự đọc cho maintainer mới
+Mục đích ban đầu được ghi lại là cung cấp một ứng dụng mà người dùng có thể
+đọc, kiểm toán và tự sửa. Một thử nghiệm nhỏ nhằm giảm thiểu vấn đề đã phát
+triển thành ứng dụng hiện nay. Lịch sử đó giải thích vì sao dự án tồn tại; nó
+không chứng minh mọi tính năng hiện tại đều tương đương ứng dụng chính thức
+hay mọi môi trường được hỗ trợ đều đã qua kiểm thử.
 
-1. [README.vi.md](../README.vi.md) — đây là gì, chạy thế nào, luật versioning.
-2. [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) — các mảnh ghép và lý do chúng vậy.
-3. [BUILDING.vi.md](BUILDING.vi.md) — toolchain, ghi chú theo nền tảng, gate phát hành.
-4. [SECURITY.vi.md](SECURITY.vi.md) — hợp đồng client trung thực và threat model hiện tại.
-5. Lịch sử Git, pull request và [AUDITS.vi.md](AUDITS.vi.md) — các thay đổi,
-   adjudication và giới hạn kiểm chứng đã công bố.
-6. [CONTRIBUTING.vi.md](../CONTRIBUTING.vi.md) và [AGENTS.md](../AGENTS.md) — hướng
-   dẫn đóng góp và hướng dẫn agent, cùng các gate thực thi trong
+## Thứ tự đọc dành cho người tiếp quản
+
+1. [README.vi.md](../README.vi.md) — mục đích, tính năng trong mã nguồn hiện tại,
+   giới hạn và quy tắc phiên bản. Phân biệt phiên bản mã nguồn với tệp thực thi
+   đã phát hành.
+2. [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) — các giao diện frontend và thành
+   phần native.
+3. [BUILDING.vi.md](BUILDING.vi.md) — bộ công cụ, thứ tự biên dịch, giới hạn
+   nền tảng và các bước kiểm tra bắt buộc.
+4. [SECURITY.vi.md](SECURITY.vi.md) — danh mục kết nối mạng, dữ liệu cục bộ,
+   rủi ro khi thực thi mã và công việc bảo mật còn mở.
+5. Lịch sử Git, pull request và [AUDITS.vi.md](AUDITS.vi.md) — các phát hiện
+   có ngày tháng, kết quả thẩm định và những kiểm tra làm căn cứ.
+6. [CONTRIBUTING.vi.md](../CONTRIBUTING.vi.md) và [AGENTS.md](../AGENTS.md) —
+   quy tắc cho người đóng góp và tác nhân tự động. Đối chiếu với
+   [trình chạy kiểm tra cục bộ](../scripts/check.mjs) và
    [workflow CI](../.github/workflows/ci.yml).
-7. Đặc tả OpenAPI trực tuyến là hợp đồng API công khai, chỉ đọc.
-   [OpenAPI](https://oj.tmathcoding.vn/api/v3/openapi.json)
+7. [AUTOMATIC-UPDATES.vi.md](AUTOMATIC-UPDATES.vi.md) và
+   [RELEASE-VERIFICATION.vi.md](RELEASE-VERIFICATION.vi.md) trước khi tạo hoặc
+   công bố tệp thực thi.
+8. [Đặc tả OpenAPI công khai](https://oj.tmathcoding.vn/api/v3/openapi.json)
+   khi đối chiếu hợp đồng API của hệ thống chấm.
 
-Sổ cái `todo.md`, `states.md` và các bản sao API
-(`../docs/api-docs.md`, `../tools/openapi-frontend.json`) của maintainer là tài
-liệu bàn giao riêng, tuỳ có sẵn. Clone mới chứa các nguồn công khai ở trên. Ghi
-các quyết định cần thiết cho người kế nhiệm vào commit, PR và tài liệu công khai
-sau khi bỏ chi tiết workspace riêng.
+`todo.md`, `states.md`, các bản sao tài liệu API và khu chuẩn bị phát hành của
+người duy trì là dữ liệu riêng trong workspace, có thể không có trong bản clone
+mới. Nếu được bàn giao, chúng là bằng chứng bổ sung hữu ích, không phải điều
+kiện để đọc mã nguồn công khai. Ghi các quyết định cần cho người kế nhiệm vào
+commit, PR và tài liệu công khai sau khi loại bỏ thông tin xác thực cùng các
+chi tiết riêng tư khác.
 
-## Các tree (layout)
+## Các giao diện
 
-- **tmath** (`src/tmath/`) — nhánh parity, nhánh người dùng đang chạy. Phản
-  chiếu kiến trúc thông tin và ngôn ngữ thị giác của client chính thức để việc
-  chuyển qua lại giữa hai bên không tốn công sức. Nơi hành vi chính thức quan
-  trọng (avatar, luồng contest, deadline), delcc khớp hành vi quan sát được;
-  lý do của từng hành vi được khắc vào comment trong code.
-- **baseplate** (`src/main.ts`, layout `baseplate`) — UI tab gốc ổn định. Giữ
-  nó sống; đó là phương án dự phòng khi nhánh parity trôi.
-- **wip** (`src/main.ts`, layout `wip`) — bản thử nghiệm sớm của home grid gốc.
-  Giữ để tham chiếu.
-- Một UI gốc hoàn toàn được dự tính: một tree nơi maintainer thoát khỏi ràng
-  buộc parity. Chưa có gì stage; khi nó tồn tại, hãy tài liệu hoá tại đây.
+- **tmath** (`src/tmath/`) là giao diện mặc định, được chọn qua
+  `DELCC_LAYOUT=tmath`. Cách tổ chức thông tin và hình thức của giao diện này
+  hướng tới sự tương đương với ứng dụng chính thức. Các hành vi đã quan sát
+  và những khác biệt có chủ đích có bằng chứng, giới hạn riêng; đây không
+  phải tuyên bố tương đương toàn bộ.
+- **baseplate** (`src/main.ts`, `DELCC_LAYOUT=baseplate`) giữ giao diện tab
+  ban đầu. Khi sửa mã dùng chung, cần bảo toàn các hành vi đang được hỗ trợ;
+  đừng mặc định đây là phương án thay thế có đủ tính năng như `tmath`.
+- **wip** (`src/main.ts`, `DELCC_LAYOUT=wip`) giữ giao diện trang chủ dạng lưới
+  đang thử nghiệm để tham khảo. Các luồng hồ sơ và xác thực của nó cũng cần
+  được kiểm tra hồi quy khi mã dùng chung thay đổi.
 
-## Bất di bất dịch
+Một giao diện nguyên bản trong tương lai là định hướng của dự án, không phải
+giao diện thứ tư đã được triển khai. Chọn được giao diện, biên dịch thành công
+và kiểm thử được một luồng sử dụng là ba tuyên bố khác nhau; hãy nói rõ bằng
+chứng xác nhận điều nào.
 
-Đây là bản sắc của dự án. Một successor phá những điều này đã fork nó về mặt
-tinh thần, bất kể repo ghi gì:
+## Những nguyên tắc bắt buộc
 
-1. **Không telemetry. Mãi mãi.** Bề mặt mạng trong SECURITY.vi.md là đóng. Mọi
-   thay đổi thêm lượt gọi mạng phải cập nhật file đó trong cùng commit.
-2. **Không hành vi ẩn.** delcc chỉ làm những gì người dùng đọc được trong source
-   và trong hợp đồng API. Không endpoint chui, không tính năng stealth.
-3. **Trung thực về khoảng trống của chính mình.** Điểm yếu đã biết được tài liệu
-   hoá (xem SECURITY.vi.md — ví dụ token tại máy), không bị che. Một client
-   user-first phải chỉ cho người dùng biết xác chết chôn ở đâu.
-4. **Luật versioning** trong README.md, gồm luật hai cách viết và cảnh báo
-   pipe-eaten-exit. Nó tồn tại vì từng bị vi phạm và phí mất một đêm.
-5. **Giấy phép**: PolyForm Noncommercial 1.0.0 (pass #75, trước đây là
-   CC BY-NC-SA 4.0) — chỉ phi thương mại, viết riêng cho phần mềm, có điều khoản
-   sáng chế rõ ràng. Nói thẳng: PolyForm không có ShareAlike, nên fork được phép
-   đóng thay đổi của mình (vẫn phải phi thương mại); tính "fork buộc mở" của CC
-   SA cũ không còn. Nếu cần lại tính đó, hướng revisit đã định là họ Fair Core.
-6. **Bản ghi thay đổi.** Ghi thay đổi, lý do, commit nguồn và các kiểm tra
-   liên quan trong commit và PR. Maintainer còn giữ sổ cái `todo.md` riêng với
-   hash bản build và bối cảnh tại máy.
+1. **Không telemetry, phân tích hành vi hay cập nhật ép buộc.** Người dùng phải
+   tự bật việc tự động cập nhật tệp thực thi. Danh mục mạng phải mô tả đúng
+   chức năng này và lần kiểm tra thông báo bản phát hành riêng biệt.
+2. **Không hành vi ẩn hay endpoint tự bịa.** Triển khai luồng thật theo hợp
+   đồng API đã được tài liệu hóa. Tính năng chưa hoàn thiện phải được ghi
+   trong phần giới hạn và thể hiện đúng trạng thái cho người dùng.
+3. **Nêu rõ rủi ro.** Run trên Windows dùng token hạn chế ở mức toàn vẹn LOW
+   để giới hạn thao tác ghi; chương trình vẫn có thể đọc dữ liệu và truy cập
+   mạng. Biên dịch, gỡ lỗi và tác vụ worker phân tán chạy với quyền của người
+   dùng. Việc chấp thuận thực thi qua hộp thoại native không biến chúng thành
+   một sandbox đầy đủ. Kho thông tin xác thực và kho dữ liệu khôi phục có
+   những giới hạn nền tảng, quyền riêng tư khác nhau; xem chi tiết trong
+   [SECURITY.vi.md](SECURITY.vi.md).
+4. **Giữ đúng quy tắc phiên bản.** Năm tệp manifest/khóa phụ thuộc và hai README
+   mang phiên bản theo cách viết cho máy và cho người đọc đã quy định. Cả bảy
+   phải nhất quán. Sửa một bản đã phát hành cần phiên bản mới. Khi kiểm tra
+   bản dựng, phải giữ đúng mã thoát của lệnh thực sự được chạy.
+5. **Giữ giấy phép và bản sắc dự án.** Giấy phép hiện tại là
+   [PolyForm Noncommercial 1.0.0](../LICENSE). Văn bản giấy phép quy định các
+   quyền, giới hạn mục đích sử dụng và nghĩa vụ giữ thông báo; nó không yêu
+   cầu công bố mã nguồn của bản fork. Thay đổi giấy phép hoặc nhận diện dự án
+   cần quyết định rõ ràng của người duy trì. Những ý tưởng lịch sử về giấy
+   phép khác không phải kế hoạch đổi giấy phép đã được thông qua.
+6. **Giữ bản ghi thay đổi hữu ích.** Ghi nội dung, lý do, commit nguồn đầy đủ
+   và kết quả kiểm chứng liên quan trong commit và PR. Ghi ngày cho phát hiện
+   kiểm toán, phân biệt bản sửa với tuyên bố chưa kiểm thử, kết quả cục bộ
+   với kết quả trên CI, và kiểm tra mã nguồn với xác minh tệp thực thi.
 
-## Nghi thức phát hành (như đã thực hành)
+## Bàn giao việc phát hành
 
-1. Ghi phạm vi release và commit nguồn đầy đủ trong PR hoặc release notes.
-   Maintainer có thể lưu thêm entry sổ cái riêng.
-2. Chạy các gate hiện hành và giữ exit code thật.
-   [BUILDING.vi.md](BUILDING.vi.md)
-3. Bump cả bảy nơi mang version theo luật hai cách viết.
-4. Stage binary, README song ngữ, zip và hash SHA-256 đầy đủ. Ghi phiên bản công
-   cụ và kiểm tra hỗ trợ các tuyên bố về artifact.
-   [RELEASE-VERIFICATION.vi.md](RELEASE-VERIFICATION.vi.md)
-5. Công bố release đã được cho phép theo quy trình đóng góp hiện hành, cập nhật
-   tài liệu tính năng hoặc giới hạn khi nội dung tương ứng thay đổi.
-   [CONTRIBUTING.vi.md](../CONTRIBUTING.vi.md)
+1. Có chỉ định phát hành từ người duy trì. Chọn mã nguồn dự kiến, đặt phiên
+   bản, cập nhật đủ bảy tệp cùng tài liệu tính năng/giới hạn song ngữ, rồi
+   chạy các bước kiểm tra liên quan trên chính mã nguồn đó.
+2. Ghi commit nguồn đầy đủ, phiên bản công cụ, giao diện, các feature native,
+   chế độ biên dịch và mã thoát thực tế. Phải dựng frontend trước khi Cargo
+   nhúng `dist`.
+3. Theo [RELEASE-VERIFICATION.vi.md](RELEASE-VERIFICATION.vi.md) để tạo tệp
+   thực thi, tệp nén, hash, chữ ký cập nhật tách rời và bằng chứng đi kèm.
+   Workflow tạo bằng chứng bản dựng thủ công không tự công bố Release.
+4. Xác minh các tệp đã tải xuống/chuẩn bị khớp với mã nguồn dự kiến và từng
+   chữ ký hoặc chứng thực được tuyên bố. Chữ ký cập nhật, bằng chứng nguồn
+   gốc của GitHub, chữ ký nhà phát hành Windows và bản dựng tái lập độc lập
+   xác nhận những thuộc tính khác nhau; không dùng điều này thay cho điều kia.
+5. Công bố bản phát hành đã được cho phép cùng bộ tệp khớp nhau đầy đủ. Giữ
+   bản ghi xác minh và phân biệt nó với các bản xem trước cũ trên máy.
+   Xem [CONTRIBUTING.vi.md](../CONTRIBUTING.vi.md#phát-hành).
 
-## Về nguồn gốc (để có bối cảnh, không để khoe)
+Khóa ký, quyền GitHub và thông tin xác thực tài khoản là những tài sản vận hành
+riêng. Chúng cố ý không được lưu trong Git. Người kế nhiệm cần được bàn giao
+hợp lệ hoặc có kế hoạch rõ ràng để thay thế khóa và chuyển đổi quan hệ tin cậy;
+chỉ clone repository không mang lại quyền ký bản phát hành. Không đưa khóa
+riêng hay token vào bản ghi bàn giao công khai.
 
-Người dùng client chính thức mệt mỏi; không ai chịu viết phương án thay thế.
-Tác giả delcc là một trong những người dùng đó, bắt đầu bằng một thí nghiệm giảm
-thiểu, có được OpenAPI spec, và build ra ngoài. Dọc đường dự án tích luỹ một
-phương pháp: quan sát hành vi thật, tài liệu hoá nó, hiện thực nó một cách sạch
-sẽ against hợp đồng công khai, viết lý do vào code nơi người sau tìm thấy được.
-Phương pháp đó — không phải tính năng nào cả — mới là thứ đáng được kế thừa.
+## Tiếp tục dự án
 
-## Nếu maintainer biến mất ngày mai
+Phương pháp cần giữ là quan sát hành vi thực, ghi lại bằng chứng, triển khai
+theo hợp đồng công khai và để lời giải thích gần mã liên quan. Một lần thăm dò
+lịch sử hay fixture đã chạy qua đều có ngày tháng và phạm vi. Hãy kiểm tra lại
+giả định liên quan khi hệ thống chấm, công cụ hoặc nền tảng thay đổi. Đừng xóa
+một báo cáo kiểm toán có ngày tháng chỉ vì bản sửa sau đã thay thế kết luận
+cũ; hãy liên kết bản sửa và bằng chứng của nó.
 
-Bạn có thể fork delcc theo **PolyForm Noncommercial 1.0.0** cho các mục đích
-được giấy phép cho phép. Giấy phép có hạn chế về mục đích phi thương mại và
-nghĩa vụ giữ thông báo. Bên cấp phép có thể cấp giấy phép khác, và PolyForm
-không yêu cầu công bố source của fork. Khả năng kiểm tra source công khai có
-được nhờ việc công bố repository này. Văn bản giấy phép quy định các quyền.
-[LICENSE](../LICENSE)
+Nếu người duy trì hiện tại rời đi, dùng thứ tự đọc công khai để xác định trạng
+thái mã nguồn và công việc còn lại. Việc fork và phân phối lại vẫn tuân theo
+[LICENSE](../LICENSE); khả năng kiểm tra công khai có được nhờ công bố
+repository này. Ghi lại thay đổi và kết quả kiểm chứng để người kế nhiệm sau
+có thể tiếp tục từ lịch sử đã công bố.
 
-Dùng thứ tự đọc công khai ở trên để xác định source hiện tại và công việc còn
-mở. Ghi thay đổi và kết quả kiểm chứng trong commit và PR để maintainer sau có
-thể tiếp tục từ lịch sử đã công bố.
-
-Về dòng epigraph trong README — *"and in that light, I find deliverance"*: đó
-của người sáng lập, mượn từ một thứ họ từng yêu, được giữ lại vì nó hợp. Bạn
-được phép giữ nó, hay thêm dòng của riêng bạn bên dưới. Sự kế thừa cũng là cái
-đó.
+Câu đề từ trong README thuộc về lịch sử đã ghi lại của người sáng lập. Giữ bối
+cảnh đó khi chỉnh sửa, và coi mọi thay đổi về bản sắc dự án là quyết định của
+người duy trì.

@@ -6,6 +6,8 @@ Current public receipt: [v0.3.63a-alpha, January 1 local time](RELEASE-2027-01-0
 It records the fresh repaired-source build, update signature, constrained GitHub
 provenance and successful verification of all seven public downloads. The older
 internal candidate below remains a separate historical artifact.
+The current 0.3.64-alpha source is unreleased; checks on that source do not
+retarget or revalidate a previously downloaded executable.
 
 ## Before execution
 
@@ -27,7 +29,10 @@ check the ZIP against the digest shown for that exact release asset or in its
 release notes. Stop if an expected digest is absent or differs. Matching bytes
 confirm agreement with the published digest; obtaining both through the same
 compromised channel would not authenticate the publisher. Publisher signing is
-not configured.
+not configured. `delcc.exe.sig` is a separate version-bound update signature,
+not a Windows publisher signature; the native updater checks it using the
+embedded public key. The public receipt records verification of those exact
+bytes, not of another build sharing their version label.
 Inspecting Authenticode reports the file's actual status; no SmartScreen reputation,
 trusted publisher signature or Windows catalog membership is promised here.
 Do not infer an executable's source commit from its version string alone.
@@ -49,7 +54,8 @@ build-evidence.json. The default build job only reads repository contents and up
 it does not request OIDC or publish a release. On `main` a separate job using the
 restricted `updater-signing` environment checks the executable against the build
 record, then uploads `delcc.exe.sig` as a separate artifact. A missing environment
-secret fails the main signing job. No application dependencies are installed on that runner. Match both artifacts to the same run. This is not Authenticode.
+secret fails the main signing job. No application dependencies are installed on
+that signing runner. Match both artifacts to the same run. This is not Authenticode.
 Dispatch input attest_provenance defaults to true. Keeping it enabled runs a
 separate dependent GitHub provenance job; only that job has contents:read,
 id-token:write and attestations:write. It uses the immutable actions/attest
@@ -79,11 +85,23 @@ each artifact). The workflow artifact names its archive `delcc.zip`; this differ
 from the versioned ZIP asset published on a Release. The current public release
 has verified GitHub provenance; its exact-source receipt is linked above.
 
+The following workflow-artifact example pins the v0.3.63a-alpha build's full
+source and signer revision. For another build, use its independently selected
+full source/workflow revisions; do not substitute the current branch head.
+
 ~~~sh
-gh attestation verify ./delcc.exe --repo afalseskybroken/delcc
-gh attestation verify ./delcc.zip --repo afalseskybroken/delcc
-gh attestation verify ./build-evidence.json --repo afalseskybroken/delcc
+source_sha=a75e60e315401480b04e8dba9b02414adbfd93c4
+for artifact in delcc.exe delcc.zip build-evidence.json; do
+  gh attestation verify "./$artifact" --repo afalseskybroken/delcc \
+    --signer-workflow afalseskybroken/delcc/.github/workflows/build-evidence.yml \
+    --signer-digest "$source_sha" --source-digest "$source_sha" \
+    --source-ref refs/heads/main --deny-self-hosted-runners || exit 1
+done
 ~~~
+
+The public versioned ZIP has the same archive bytes as that run's `delcc.zip`,
+as recorded in the release receipt. If verifying public downloads, use its
+actual versioned filename in the loop. Keep the verifier's real exit status.
 
 Check that the verified repository, source SHA and workflow identity match the
 intended build-evidence.yml run; a valid attestation from a different workflow
@@ -124,8 +142,10 @@ all 269 source hashes match Git, and the ZIP's EXE matches byte-for-byte. GitHub
 CLI verified EXE, ZIP and build-record attestations with --signer-workflow,
 --source-digest, --source-ref refs/heads/main and --deny-self-hosted-runners.
 See [the assessment receipt](ASSESSMENT-2026-12-31.md) for digests and limits.
-This internal artifact has not been published as a Release. The December 11
-public release still has no update signature/provenance from this workflow.
+This internal artifact was not published as a Release. At that December 31
+checkpoint the December 11 public release lacked this workflow's update
+signature/provenance. The later v0.3.63a-alpha receipt above supersedes that
+publication status with a distinct repaired-source build.
 
 January 1, 2027: this candidate contains the linked-image regression R1.
 [Assessment wave 3](ASSESSMENT-2027-01-01.md) records the repair and GDB fixture

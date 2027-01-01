@@ -3,6 +3,8 @@
 English: [AUTOMATIC-UPDATES.md](AUTOMATIC-UPDATES.md).
 
 Cài đặt → Nâng cao có tùy chọn tự động cập nhật delcc, mặc định tắt.
+Bộ cập nhật portable hỗ trợ Windows x64; không cập nhật các target native khác
+hoặc môi trường phát triển bằng trình duyệt thường.
 Mỗi lần đổi tùy chọn cần đối thoại native mặc định Không. Khi bật, ứng dụng
 kiểm tra lúc khởi động và mỗi sáu giờ khi cửa sổ hiện. Bộ cập nhật tải tệp
 Windows x64 cùng chữ ký ràng buộc phiên bản từ GitHub Releases của kho này,
@@ -20,6 +22,11 @@ GitHub API, github.com, objects.githubusercontent.com và
 release-assets.githubusercontent.com nhận lưu lượng cập nhật, không nhận
 token, cookie hay định danh tài khoản của sàn. Kiểm tra thông báo phiên bản
 hiện có là chức năng riêng và vẫn hoạt động khi tắt cập nhật tự động.
+Bộ cập nhật tắt tự dùng proxy, kiểm tra đúng URL asset của repository và chỉ
+cho chuyển hướng HTTPS tới các host đã liệt kê. Chuẩn bị giới hạn feed 1 MiB,
+chữ ký 16 KiB, executable 64 MiB, tổng thời gian 120 giây. Mạng bắt buộc proxy
+hệ thống có thể cần tải thủ công. Các giới hạn và chữ ký không chứng minh toàn
+bộ vòng đời cập nhật app đã cài hoặc build tái lập độc lập.
 
 Bản công khai đầu có bộ cập nhật này là [v0.3.63a-alpha](RELEASE-2027-01-01.vi.md).
 Bản công khai cũ và build nội bộ cũ cùng phiên bản máy cần tải thủ công để nhận
@@ -36,15 +43,23 @@ kiểm tra commit và mã băm tệp trước khi ký. Lấy `delcc.exe.sig` t�
 `delcc-update-signature-<SHA>` và tệp thực thi từ `delcc-unsigned-evidence-<SHA>`
 trong cùng lần chạy. Job chỉ tải signer native theo lock và kiểm tra SHA-512,
 không cài dependency ứng dụng hoặc chạy lifecycle script. Thiếu khóa trên main
-khiến job lỗi, không tạo kết quả xanh giả. Ràng buộc nhánh khác yêu cầu người duyệt. Provenance mặc định bật cho đầu ra của job Windows; đây là bước
+khiến job lỗi, không tạo kết quả xanh giả. Ràng buộc nhánh không có nghĩa là đã
+cấu hình yêu cầu người duyệt. Provenance mặc định bật cho đầu ra của job Windows; đây là bước
 riêng, không phải chữ ký cập nhật hay chữ ký nhà phát hành Windows Authenticode.
 
 Thêm `delcc.exe.sig` bên cạnh executable, ZIP và mã băm khi phát hành.
 Ký đúng executable với phiên bản máy trong package.json:
 
 ```powershell
-node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version 0.3.63-alpha --private-key-path <private-key-file> delcc.exe
+$machineVersion = node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version"
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the source version' }
+node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version $machineVersion --private-key-path '<private-key-file>' delcc.exe
+if ($LASTEXITCODE -ne 0) { throw 'Update signing failed' }
 ```
+
+Chạy từ đúng checkout phát hành sạch với executable đã stage của nó và đường
+dẫn khóa riêng được bảo vệ. Các placeholder không phải đường dẫn thật. Không ký
+executable lịch sử bằng version của checkout hiện tại.
 
 Trusted comment của chữ ký ràng buộc phiên bản. Bộ cập nhật đổi tag công
 khai `v0.3.63a-alpha` thành `0.3.63-alpha` để so sánh. Không dùng lại chữ

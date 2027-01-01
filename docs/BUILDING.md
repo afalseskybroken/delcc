@@ -32,7 +32,7 @@ Platform webview notes:
 ```
 cd delcc   # the clone directory is named after the repo
 npm ci
-npm run dev      # vite dev server — login/lists work in a plain browser
+npm run dev      # Vite dev server; API access requires server CORS permission
 npm run build    # tsc + vite → dist/
 ```
 
@@ -56,38 +56,52 @@ npm run tauri dev     # dev shell with hot reload. Stop it before building.
 npm run tauri build   # release bundle; targets: "all" (see src-tauri/tauri.conf.json)
 ```
 
-Windows cache note: this workspace keeps cargo's cache outside the tree — set
-`CARGO_TARGET_DIR=C:\rust-target` (PowerShell: `$env:CARGO_TARGET_DIR='C:\rust-target'`)
-before building. The checkout stays small and rebuilds reuse the same artifacts.
+On the maintainer's Windows box, Cargo output is redirected outside the tree:
+`$env:CARGO_TARGET_DIR='C:\rust-target'` in PowerShell. That location is optional
+on other machines. Shared output can be overwritten by another checkout; record
+the source SHA/layout/features and copy an owned artifact before another build.
 
 Bundle outputs per platform: Windows → MSI (WiX) + NSIS installer;
 macOS → .app/.dmg; Linux → .deb/.appimage. `productName: delcc`,
-identifier `vn.delcc.app` — changing the identifier changes the WebView data
-directory (`%LOCALAPPDATA%/<identifier>` on Windows), i.e. where profiles and
-tokens live. Do not change it casually.
+identifier `vn.delcc.app`. These are configured bundle targets, not evidence that
+each installer has been built and tested. The identifier contributes to both
+webview storage and Tauri application-data paths. On Windows, native secure
+blobs use `%APPDATA%\vn.delcc.app\secure`, separate from webview localStorage.
+Changing the identifier can strand stored profiles/tokens/preferences; it needs
+a migration decision.
 
 ### Windows specifics (proven path)
 
 1. Install VS Build Tools (C++ workload) + Rust MSVC + Node.
 2. `npm ci`, then `npm run tauri build`.
-3. First cargo build pulls ~400 crates; expect minutes, and **verify the real
-   exit code** — see the pipe-eaten-exit warning in README's versioning
-   section. A build that "succeeds" with an invalid version string is a false
+3. The first Cargo build downloads and compiles the locked dependency graph;
+   expect minutes and **verify the real exit code**. See the warning in
+   [AGENTS.md](../AGENTS.md#build-and-gate-discipline). A build that
+   "succeeds" with an invalid version string is a false
    positive from a pipe-eaten exit. This happened once; it is documented so it
    does not happen twice.
 
 ### macOS / Linux runtime coverage
 
-- Hosted Linux CI has passed locked builds, unit tests, all-target Clippy and
-  Python 3.12 producer/Rust consumer fixtures. The December 6 verification
-  record identifies the source commit and successful run.
-  [Verification record](PF04-PF06-08-VERIFICATION-2026-12-06.md)
+- Public/homework submission uncertainty uses dedicated native metadata commands.
+  Windows with `secure-store` keeps DPAPI; other native builds use bounded
+  plaintext JSON under application data with private OS permissions. This is an
+  explicit compile-time choice, not fallback after a storage failure. Credential
+  and exact-source contest recovery retain their DPAPI requirement. Native
+  metadata lifecycle, installed restart and macOS GUI behavior need their own
+  platform receipts; a successful build does not establish those results. See
+  [the uncertainty assessment](ASSESSMENT-2027-01-01-UNCERTAINTY.md).
+- Dated hosted Linux runs have passed locked builds, unit tests, all-target
+  Clippy and Python 3.12 producer/Rust consumer fixtures. The
+  [December 6 record](PF04-PF06-08-VERIFICATION-2026-12-06.md) and
+  [January 1 intent assessment](ASSESSMENT-2027-01-01-INTENTS.md) identify their
+  source/run scope. They do not establish results for later dirty source.
 - Interactive CPH and GUI lifecycle behavior on Linux, macOS execution, and
   broader Unix descendant cleanup remain separate verification work. The Unix
   runner uses process groups and readiness polling. The Windows Job Object
   memory cap applies on Windows and is enabled by default in Cargo.
-- Bundle signing/notarization (macOS) is unconfigured; unsigned binaries will
-  need Gatekeeper exceptions.
+- Bundle signing/notarization (macOS) is unconfigured. Gatekeeper can block
+  unsigned builds; this repository does not claim a verified macOS installation.
 
 ## Choosing a layout (compile-time)
 
@@ -146,7 +160,14 @@ opt-in native smokes. A failure stops the local sequence with its real status.
 | Rust unit tests | `cargo test --locked` in `src-tauri/` |
 | Rust lints | `cargo clippy --locked --all-targets -- -D warnings` — warnings are failures |
 
-The advisory policy blocks production high/critical findings; low/moderate remain reviewable. CI validates JSON and the real exit status with `scripts/check-advisory-policy.mjs`; service failures or incomplete reports fail the gate. This is not a no-growth baseline or a claim that current advisories are absent. When the advisory service is unreachable, current status is unverified.
+The advisory policy blocks production high/critical findings; low/moderate remain
+reviewable. The gate captures
+`npm audit --omit=dev --audit-level=high --json`, then passes its output path and
+actual exit status to `scripts/check-advisory-policy.mjs`. Service failures or
+incomplete reports fail the gate. A second `npm audit --audit-level=critical`
+also blocks critical findings across development dependencies. This is not a
+no-growth baseline or a claim that current advisories are absent. When the
+advisory service is unreachable, current status is unverified.
 
 The pass #75 and 2026-10-25 machine notes below are dated history, not results for the current checkout. Removed `tools/claude11/verify/*` paths are not executable current gates.
 
@@ -222,10 +243,17 @@ the Python process.
    source commit, toolchain, layout and checks in the maintainer ledger.
 3. Stage `delcc.exe`, a versioned ZIP containing that same executable as its only
    entry, and `hash.txt` containing `delcc.exe SHA256=<UPPERCASE HEX>`. The ZIP
-   for the example above is `delcc-v0.3.62a-alpha.zip`.
+   for the example above is `delcc-v0.3.62a-alpha.zip`. Signed portable updates
+   also require `delcc.exe.sig`; use the isolated main-only signer and verify the
+   detached signature against the final executable and version. Keep its private
+   key out of source, general build jobs and artifacts.
 4. Record the SHA-256 of each final file and publish the ZIP checksum separately
-   in the release notes or asset metadata. Follow [release verification](RELEASE-VERIFICATION.md)
-   for publisher identity and reproducibility limits.
+   in release notes or asset metadata. Preserve the source manifest, build record
+   and provenance assets when using the evidence workflow. Follow
+   [release verification](RELEASE-VERIFICATION.md) and
+   [publishing](PUBLISH.md) for the complete artifact contract, exact-source
+   checks and publisher/reproducibility limits. Update signing does not provide
+   Windows Authenticode or independently reproducible builds.
 
 ## CI target and feature coverage
 
@@ -234,8 +262,8 @@ custom-protocol, fonts-enum, job-mem-cap and secure-store feature checks. Linux
 installs explicit Tauri desktop prerequisites and runs locked build, unit tests
 and all-target Clippy. A successful hosted run proves those commands for that run;
 editing CI on Windows does not establish Linux execution or broader Unix sandbox
-behavior. See
-RELEASE-VERIFICATION.md for the manual unsigned evidence job.
+behavior. See [RELEASE-VERIFICATION.md](RELEASE-VERIFICATION.md) for the manual
+build, isolated signing and provenance workflow.
 
 See [automatic updates](AUTOMATIC-UPDATES.md) for the opt-in setting, signed portable assets and exit-time installation.
 
@@ -247,8 +275,10 @@ exceptions; changing global Git settings is unnecessary.
 An existing checkout may retain old CRLF bytes until those files are rewritten;
 `npm run format` applies the checked style to its listed files.
 
-Run npm run format:rust:check with rustfmt installed. This covers the updater,
-its test module and execution-consent module; it is not a whole-tree formatting
+Run `npm run format:rust:check` with Rustfmt installed. The explicit entry list
+currently contains updates.rs, execution_consent.rs, toolchain_path.rs and
+submission_warnings.rs; Rustfmt also follows their declared modules, including
+update_tests.rs. The list in package.json is authoritative, not a whole-tree formatting
 claim. Windows and Linux CI install rustfmt explicitly. Browser test launchers
 use --headless=new and hidden child consoles; automated Git children suppress
 credential prompts while preserving the caller environment.

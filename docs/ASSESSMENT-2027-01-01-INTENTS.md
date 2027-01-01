@@ -97,6 +97,14 @@ TypeScript, lint/formatting, version/i18n, Markdown/session, shared 56, frontend
 closure, all seven sequential headless browser suites and both npm advisory
 gates. Asset closure checked 106 files and 237 references; both npm audits
 reported zero vulnerabilities. The native source is unchanged; no new full
-local native battery is claimed. Hosted CI remains pending at publication and
-will be checked at the published SHA. Historical green CI for `4046ab7` does not
-validate this change. No new binary build or release is part of this repair.
+local native battery is claimed. The publication-time hosted checkpoint was
+subsequently resolved: CI **53157300431** passed all ten jobs at published SHA
+`3b816509b843a382243aa25505fb560e5d15f4ff`. Windows/Linux jobs executed build,
+unit tests, PDB producer/wire, GDB, File I/O and Clippy; all five feature jobs,
+RustSec, frontend and browser also passed. Historical green CI for `4046ab7` is
+separate evidence. No new binary build or release is part of this repair.
+
+January 1 follow-up: a separate
+[durable-uncertainty implementation](ASSESSMENT-2027-01-01-UNCERTAINTY.md) targets
+INT-4; its verification is still pending. This does not retroactively expand the
+earlier intent-store repair or close the new follow-up before its gates pass.

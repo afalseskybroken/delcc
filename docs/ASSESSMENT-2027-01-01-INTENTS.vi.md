@@ -92,6 +92,14 @@ infrastructure, legacy 32, settings 7, graph 14, production build/asset closure,
 cả bảy suite browser headless chạy tuần tự và hai gate advisory npm. Asset
 closure kiểm 106 tệp và 237 tham chiếu; cả hai npm audit báo không có lỗ hổng.
 Source native không đổi; không khẳng định một lượt native cục bộ đầy đủ mới.
-CI hosted còn chờ lúc công bố và sẽ được đối chiếu đúng SHA đã push. CI xanh cũ
-của `4046ab7` không kiểm chứng thay đổi mới này. Bản sửa không gồm biên dịch
-binary mới hay phát hành.
+Checkpoint hosted còn chờ lúc công bố sau đó đã được giải quyết: CI
+**53157300431** pass cả mười job ở SHA đã publish
+`3b816509b843a382243aa25505fb560e5d15f4ff`. Job Windows/Linux chạy build, unit
+test, producer/wire PDB, GDB, File I/O và Clippy; cả năm lựa chọn feature,
+RustSec, frontend và browser cũng pass. CI xanh cũ của `4046ab7` là bằng chứng
+riêng. Bản sửa không gồm biên dịch binary mới hay phát hành.
+
+Theo dõi ngày 1 tháng 1: một
+[triển khai lưu trạng thái chưa rõ riêng](ASSESSMENT-2027-01-01-UNCERTAINTY.vi.md)
+đang xử lý INT-4; kiểm chứng còn chờ. Điều này không mở rộng hồi tố bản sửa
+intent-store trước hoặc đóng việc theo dõi mới trước khi gate pass.

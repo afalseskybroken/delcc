@@ -6,6 +6,8 @@ Receipt công khai hiện tại: [v0.3.63a-alpha, ngày 1/1 theo giờ địa ph
 Receipt ghi build mới có bản sửa, chữ ký cập nhật, provenance GitHub có ràng buộc
 và kết quả tải lại cả bảy asset công khai. Candidate nội bộ cũ bên dưới vẫn là
 artifact lịch sử riêng.
+Mã nguồn 0.3.64-alpha hiện tại chưa phát hành; kiểm tra nguồn đó không đổi nguồn
+hay xác minh lại một executable đã tải trước đây.
 
 ## Trước khi chạy
 
@@ -24,9 +26,11 @@ Get-AuthenticodeSignature -LiteralPath .\delcc.exe | Select-Object Status, Statu
 So đủ 64 chữ số hex: đối chiếu `delcc.exe` với `hash.txt`, và đối chiếu ZIP với
 digest hiển thị cho đúng release asset đó hoặc trong release notes. Dừng nếu thiếu
 digest kỳ vọng hoặc digest khác. Byte khớp chỉ xác nhận file trùng digest đã công
-bố; nếu cùng lấy từ một kênh bị xâm nhập thì không xác thực được publisher. Chưa
-cấu hình
-publisher signing. Authenticode trả trạng thái thật của file; không hứa reputation
+bố; nếu cùng lấy từ một kênh bị xâm nhập thì không xác thực được nhà phát hành.
+Chưa cấu hình chữ ký nhà phát hành. `delcc.exe.sig` là chữ ký cập nhật riêng ràng buộc version,
+không phải chữ ký publisher Windows; updater native kiểm tra bằng khóa công
+khai nhúng. Receipt công khai ghi xác minh đúng các byte đó, không phải build
+khác cùng nhãn version. Authenticode trả trạng thái thật của file; không hứa reputation
 SmartScreen, chữ ký publisher tin cậy hay tư cách thành viên catalog Windows.
 Không suy ra source commit của exe chỉ từ chuỗi version.
 
@@ -45,7 +49,8 @@ delcc.exe, delcc.zip, hash.txt, checks.json, toolchain.txt và build-evidence.js
 Job build mặc định chỉ đọc repo và upload artifact CI, không xin OIDC hay publish
 release. Trên `main`, job riêng dùng môi trường hạn chế `updater-signing` để đối
 chiếu tệp thực thi với hồ sơ build và tải lên artifact chứa `delcc.exe.sig` nếu
-đã cấu hình secret trong môi trường đó. Dùng hai artifact cùng lần chạy. Đây
+đã cấu hình secret trong môi trường đó; thiếu secret khiến job ký trên main
+thất bại. Runner ký không cài dependency ứng dụng. Dùng hai artifact cùng lần chạy. Đây
 không phải Authenticode. Input attest_provenance mặc định true. Giữ true
 sẽ chạy job GitHub provenance phụ thuộc riêng; chỉ job đó có contents:read,
 id-token:write, attestations:write. Job dùng immutable revision actions/attest
@@ -74,11 +79,23 @@ artifact). Archive trong artifact của workflow có tên `delcc.zip`; tên này
 ZIP asset có version trên trang Release. Bản công khai hiện tại đã được xác minh
 provenance GitHub; receipt của đúng nguồn được liên kết phía trên.
 
+Ví dụ cho artifact workflow dưới đây ghim full source và revision signer của
+build v0.3.63a-alpha. Với build khác, chọn độc lập full revision nguồn/workflow
+của nó; không thay bằng head hiện tại của nhánh.
+
 ~~~sh
-gh attestation verify ./delcc.exe --repo afalseskybroken/delcc
-gh attestation verify ./delcc.zip --repo afalseskybroken/delcc
-gh attestation verify ./build-evidence.json --repo afalseskybroken/delcc
+source_sha=a75e60e315401480b04e8dba9b02414adbfd93c4
+for artifact in delcc.exe delcc.zip build-evidence.json; do
+  gh attestation verify "./$artifact" --repo afalseskybroken/delcc \
+    --signer-workflow afalseskybroken/delcc/.github/workflows/build-evidence.yml \
+    --signer-digest "$source_sha" --source-digest "$source_sha" \
+    --source-ref refs/heads/main --deny-self-hosted-runners || exit 1
+done
 ~~~
+
+ZIP có version công khai có byte archive giống `delcc.zip` của lần chạy đó,
+như receipt phát hành đã ghi. Khi kiểm tra bản tải công khai, dùng tên ZIP có
+version thật trong vòng lặp. Giữ nguyên exit status thật của verifier.
 
 Đối chiếu repo, source SHA và định danh workflow đã xác minh với đúng lần chạy
 build-evidence.yml. Attestation hợp lệ từ workflow khác không phải build đang
@@ -115,8 +132,10 @@ provenance. EXE tải thật qua kiểm tra chữ ký bằng khóa production v�
 cho EXE, ZIP và build record với ràng buộc workflow, source SHA, main và runner
 hosted. Xem [receipt đánh giá](ASSESSMENT-2026-12-31.vi.md) để biết digest và giới
 hạn. Các receipt trong tương lai vẫn phải gắn với đúng artifact và source SHA.
-Artifact nội bộ chưa được đăng Release; bản công khai 11/12 không có chữ ký hoặc
-provenance từ workflow này.
+Artifact nội bộ này không được đăng Release. Tại checkpoint 31/12 đó, bản công
+khai 11/12 thiếu chữ ký cập nhật/provenance của workflow này. Receipt
+v0.3.63a-alpha về sau ở đầu tài liệu thay thế trạng thái công bố cũ bằng một
+build riêng từ source đã sửa.
 
 Ngày 1 tháng 1 năm 2027: ứng viên này chứa regression ảnh trong liên kết R1.
 [Đánh giá đợt 3](ASSESSMENT-2027-01-01.vi.md) ghi bản sửa và chỉnh fixture GDB.

@@ -11,9 +11,9 @@ là closed-source và một bộ phận người dùng muốn có thứ gì đó
 toán được, tự sửa được. Thao tác với sàn dùng API công khai đã được tài liệu
 hoá; các yêu cầu khác phục vụ nội dung hồ sơ và cập nhật GitHub. Không có telemetry hay analytics. Toàn bộ các
 lượt gọi mạng mà delcc có thể thực hiện được liệt kê trong
-[SECURITY.md](docs/SECURITY.md); danh sách đó chính là lời cam kết.
+[SECURITY.vi.md](docs/SECURITY.vi.md); danh sách đó chính là lời cam kết.
 
-Bộ tài liệu kỹ thuật có bản tiếng Việt đầy đủ: [ARCHITECTURE.vi.md](docs/ARCHITECTURE.vi.md)
+Các hướng dẫn kỹ thuật bên dưới có bản tiếng Việt: [ARCHITECTURE.vi.md](docs/ARCHITECTURE.vi.md)
 · [BUILDING.vi.md](docs/BUILDING.vi.md) · [SECURITY.vi.md](docs/SECURITY.vi.md) ·
 [SUCCESSION.vi.md](docs/SUCCESSION.vi.md). Bản gốc tiếng Anh luôn là bản chuẩn khi
 mâu thuẫn.
@@ -22,22 +22,22 @@ mâu thuẫn.
 
 | Tài liệu | Nội dung |
 |---|---|
-| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Kiến trúc: transport, định danh, shell tmath, trình chạy CPH, phương pháp luận |
-| [BUILDING.md](docs/BUILDING.md) | Công cụ build theo từng nền tảng, bộ test, nghi thức phát hành |
-| [SECURITY.md](docs/SECURITY.md) | Toàn bộ bề mặt mạng, dữ liệu lưu trữ tại máy, các điểm yếu đã biết |
-| [SUCCESSION.md](docs/SUCCESSION.md) | Bàn giao maintainer: thứ tự đọc, những điều bất di bất dịch |
+| [ARCHITECTURE.vi.md](docs/ARCHITECTURE.vi.md) | Kiến trúc: transport, định danh, shell tmath, trình chạy CPH, phương pháp luận |
+| [BUILDING.vi.md](docs/BUILDING.vi.md) | Công cụ build theo từng nền tảng, bộ test, nghi thức phát hành |
+| [SECURITY.vi.md](docs/SECURITY.vi.md) | Toàn bộ bề mặt mạng, dữ liệu lưu trữ tại máy, các điểm yếu đã biết |
+| [SUCCESSION.vi.md](docs/SUCCESSION.vi.md) | Bàn giao maintainer: thứ tự đọc, những điều bất di bất dịch |
+| [DISTRIBUTED.vi.md](docs/DISTRIBUTED.vi.md) | Đóng góp tài nguyên tính toán hoặc mã qua PR, worker và giới hạn vận hành |
 | `todo.md` / `states.md` | Nhật ký dự án — mọi pass từ đầu đến nay, và trạng thái tính năng *(của maintainer, cố ý không nằm trong repo công khai — xem [PUBLISH.md](docs/PUBLISH.md))* |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Cách build, chạy gate, và đưa thay đổi vào — prefix commit, bộ test, tóm tắt doctrine |
+| [CONTRIBUTING.vi.md](CONTRIBUTING.vi.md) | Cách build, chạy gate, và đưa thay đổi vào — prefix commit, bộ test, tóm tắt doctrine |
 | [AGENTS.md](AGENTS.md) | Chỉ thị cố định cho coding agent làm việc trên delcc |
 
 ## Các "tree" (layout)
 
 delcc khởi động một trong ba layout (`src/main.ts`):
 
-- **tmath** (`src/tmath/`) — nhánh đồng bộ chính thức: phản chiếu cấu trúc của
-  client chính thức để chuyển qua lại giữa hai bên không tốn công sức. Đây là
-  nhánh người dùng đang chạy.
-- **baseplate** (`src/main.ts`) — UI tab gốc ổn định; chọn tường minh khi build.
+- **tmath** (`src/tmath/`) — giao diện mặc định cho người dùng. Bố cục theo
+  client chính thức, với các khác biệt được công bố bên dưới.
+- **baseplate** (`src/main.ts`) — giao diện tab gốc; chọn tường minh khi build.
 - **wip** (`src/main.ts`) — bản thử nghiệm UI gốc sớm; giữ để tham chiếu.
   Một nhánh UI gốc hoàn toàn được dự tính — xem SUCCESSION.md.
 
@@ -51,6 +51,10 @@ npm run tauri dev    # shell desktop đầy đủ (cần Rust — xem BUILDING.m
 npm run tauri build  # bundle phát hành (MSI/NSIS trên Windows)
 ```
 
+Layout mặc định là `tmath`. Hai layout cũ `baseplate` và `wip` cần được chọn
+tường minh qua `DELCC_LAYOUT`. Settings có tùy chọn
+[cập nhật tự động](docs/AUTOMATIC-UPDATES.vi.md), mặc định tắt.
+
 Browser thuần dùng `fetch` trong giới hạn CORS của server. Shell desktop cung cấp proxy native, DPAPI và trình chạy CPH cục bộ. Toàn bộ gate/build cần Node 22 LTS ≥ 22.13.0 (hoặc Node ≥ 24.0.0), cộng Rust ≥ 1.90.0.
 
 Run cục bộ, biên dịch/kiểm tra cú pháp, gỡ lỗi và đăng ký toolchain hiện cần
@@ -58,6 +62,11 @@ phê duyệt native trên Windows. Bản Linux và macOS dùng được giao di�
 công cụ ngoại tuyến, nhưng các thao tác thực thi và đổi toolchain này bị từ
 chối khi không có host phê duyệt native. CI Linux cấp quyền tường minh cho
 fixture nội bộ của riêng nó; test đạt không bật thực thi trong bản production.
+Metadata uncertainty công khai/bài tập có store native portable có chủ đích;
+lưu credential và phục hồi contest chứa source nguyên bản vẫn cần Windows
+DPAPI. Store portable không bỏ các giới hạn nền tảng hiện có đó. Restart bản
+đã cài và GUI macOS vẫn cần kiểm chứng riêng; xem
+[đánh giá uncertainty](docs/ASSESSMENT-2027-01-01-UNCERTAINTY.vi.md).
 
 ## Kiểm tra bản tải về
 
@@ -67,37 +76,51 @@ Trước khi chạy `delcc.exe`, đối chiếu SHA-256 đầy đủ với `hash
 
 Tiêu đề mô tả source chưa phát hành. Prerelease đã kiểm ngày 1 tháng 1 năm
 2027 là v0.3.63a-alpha; xem [biên bản release](docs/RELEASE-2027-01-01.vi.md).
-[Đối chiếu đánh giá mới](docs/ASSESSMENT-2027-01-01-W6.vi.md) ghi các sửa đổi
-nguồn tiếp theo và việc còn lại. Không đổi asset Release hiện có.
+[Mục lục kiểm toán](docs/AUDITS.vi.md) ghi các sửa đổi nguồn tiếp theo và việc
+còn lại, gồm [đánh giá tình trạng chưa rõ kết quả nộp bài](docs/ASSESSMENT-2027-01-01-UNCERTAINTY.vi.md).
+Các asset Release hiện có không thay đổi.
 Xem [đáp án testcase cục bộ cũ](docs/TESTCASE-EXPECTATIONS.vi.md) trước khi
 dùng lại đáp án trống đã lưu để chấm điểm.
 
 Đăng nhập (+ luồng Google) → thi → workspace → bài tập → nộp bài → poll kết
 quả; bảng xếp hạng, bộ lọc bài nộp, tài khoản, cài đặt; CPH biên dịch/chạy cục
 bộ với giới hạn theo từng test; multi-profile quick-login với silent refresh;
-i18n (EN / VI / ZH). Lỗi luôn hiện dưới dạng câu chữ dễ hiểu theo từng mã
-trạng thái — không bao giờ là mã trần.
+i18n (EN / VI / ZH). Giao diện dịch các lỗi API thường gặp; lỗi lưu trữ và
+hạ tầng khác vẫn có thể kèm thông báo chẩn đoán bằng tiếng Anh.
 
 Công cụ ngoại tuyến (chỉ cục bộ, không gì rời máy): máy tính với đồ thị f(x) —
-thu phóng bằng lăn chuột/chép tay hoặc các nút +/−/⟲, kéo để di chuyển, số trục
+thu phóng bằng lăn chuột/chụm ngón tay hoặc các nút +/−/⟲, kéo để di chuyển, số trục
 luôn cùng cỡ chữ; byte & mã hóa với trình soạn hex tự tách cặp mỗi 2 ký tự hex
 khi bạn gõ; tab đồ thị (bố cục đồ thị thuật toán) với zoom bằng lăn chuột, pan
 hai ngón, và nút đặt lại một chạm — kéo node vẫn đúng ở mọi mức zoom; và vẽ
 nháp lưu cục bộ (Excalidraw).
 
-## Hợp đồng API (chỉ đọc)
+## Hợp đồng API
 
-Bề mặt API là **chỉ-đọc** từ phía delcc — app không tự bịa endpoint. Checklist
-dạng người-đọc và bản máy của nó nằm trong workspace của maintainer (private
-có chủ đích); chuẩn công khai là spec sống của sàn:
+delcc coi hợp đồng API được tài liệu hóa là chuẩn và không tự đặt endpoint
+cho sàn. Các yêu cầu gồm thao tác đọc và thay đổi do người dùng yêu cầu, chẳng
+hạn nộp bài. Checklist và bản máy nằm trong workspace của maintainer; tài liệu
+tham chiếu công khai là OpenAPI của sàn:
 
 - `https://oj.tmathcoding.vn/api/v3/openapi.json` — tài liệu OpenAPI của chính sàn, công khai
 - `../docs/api-docs.md`, `../tools/openapi-frontend.json` — bản mirror riêng (maintainer workspace)
 - `../delcc/index.html` — tham chiếu PoC (giữ lại, không import)
 
-## theming
-Cố ý chưa theme. `src/app.css` là lane cho guest-themer
-(Claude Sonnet 5.5) — cấu trúc giữ nguyên, bảng màu là của họ.
+## Giao diện và màu sắc
+
+Settings của layout `tmath` có chế độ sáng, tối, theo hệ thống; màu nền và màu
+nhấn tùy chọn; nút đặt lại riêng về màu mặc định của theme; và tùy chọn bật/tắt
+chuyển động. Người dùng cũng có thể chỉnh tỷ lệ giao diện, phông và cỡ chữ của
+đề bài/trình soạn thảo. Đây là các tính năng bổ sung của delcc, không chứng minh
+giao diện giống hoàn toàn Official. Xem `src/tmath/settings.ts`, `preferences.ts`
+và `tmath.css` để biết phần triển khai của layout này.
+
+## Kiểm toán
+
+Các phiên kiểm toán độc lập bằng mô hình ngôn ngữ rà soát cây mã; từng phát hiện
+được đối chiếu với mã nguồn và sửa trước khi phát hành. Lịch sử kiểm toán, những
+điểm từng bị bỏ sót và các giới hạn đang được công bố nằm trong
+[docs/AUDITS.vi.md](docs/AUDITS.vi.md).
 
 ## thông báo
 
@@ -119,15 +142,13 @@ Cố ý chưa theme. `src/app.css` là lane cho guest-themer
   tắc "port trung thực": hiện thực của riêng mình, tham chiếu quan sát carve cho
   các câu hỏi parity, không có source hay asset chính thức nào trong repo (ngoại lệ
   icon của pass #135 đã được revert ở pass #137 theo wave-5 M2).
-- **Shim X-Client-Version — công khai, và chịu tải.** Sàn 426-chặn mọi client có
-  chuỗi phiên bản cũ hơn `required_version` trên feed release chính thức, mà delcc
-  không nằm trên feed đó: báo phiên bản của chính mình sẽ làm hỏng mọi lần nộp bài.
-  delcc vì vậy báo phiên bản mới nhất từ chính feed công khai mà client chính thức
-  đọc (`src/lib/api.ts`, `syncClientVersion`). oj.tmathcoding.vn **không công bố
-  Điều khoản dịch vụ nào** (đã xác minh 2026-10-29) — không có hợp đồng để tuân
-  thủ, shim này chính là thứ khiến một client độc lập có thể tồn tại. Nó được công
-  khai ở đây, trong code (nơi nó sống), và trong SECURITY.md; che giấu nó mới là
-  điều doctrine trung thực cấm, không phải bản thân shim.
+- **Shim X-Client-Version.** `src/lib/api.ts` gửi phiên bản tương thích riêng
+  với phiên bản của delcc. `syncClientVersion()` ưu tiên `required_version`
+  trong feed chính thức, chấp nhận các trường dự phòng được hỗ trợ và giữ giá
+  trị hiện có nếu đồng bộ thất bại. Các lần probe trước từng ghi nhận cơ chế
+  chặn theo phiên bản; chúng không chứng minh mọi route hiện tại đều áp dụng.
+  Header tương thích này không chứng minh sự chấp thuận chính thức, quyền sử
+  dụng client bên thứ ba hay miễn trừ chính sách của server.
 - **Thi đấu và thi có giám sát**: đừng dùng delcc trong kỳ thi có điểm, có xếp
   hạng, có giám sát, hoặc bị theo dõi dưới bất kỳ hình thức nào trừ khi ban tổ
   chức cho phép rõ ràng client bên thứ ba. Client chính thức gắn cả khối máy giám
@@ -148,9 +169,9 @@ trong [LICENSE](LICENSE)) — chọn có chủ đích, không phải mặc đị
   mệnh đề ShareAlike** — fork không bị buộc phải công khai thay đổi của mình
   (nhưng vẫn phải phi thương mại và mang các notice của giấy phép này). Ràng
   buộc không-thương-mại-hoá — bản sắc thật của dự án — giữ nguyên; tính "fork
-  buộc phải mở" là một đánh đổi được ghi lại ở đây, không giấu. Nếu dự án cần
-  lại tổ hợp phi-thương-mại + cấm-fork-đóng, hướng revisit đã định là họ giấy
-  phép Fair Core.
+  buộc phải mở" là một đánh đổi được ghi lại ở đây, không giấu. Những gợi ý
+  trước đây về họ giấy phép khác không phải kế hoạch chuyển đổi đã được thông
+  qua; thay đổi giấy phép cần quyết định tường minh của maintainer.
 - **Nói thẳng**: đây là *source-available*, không phải open source theo OSI —
   định nghĩa OSI cấm giới hạn lĩnh vực sử dụng, còn giới hạn không-thương-mại hoá
   chính là điểm của dự án này.

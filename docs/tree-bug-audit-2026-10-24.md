@@ -1,5 +1,14 @@
 # delcc-app — tree bug audit
 
+> **Historical October 24, 2026 snapshot.** Findings, line numbers, test counts
+> and “current”/“no fixes applied” statements below belong to that audit's source,
+> not today's checkout. Subsequent adjudications and repairs are indexed in
+> [AUDITS.md](AUDITS.md); current operational boundaries are in
+> [SECURITY.md](SECURITY.md) and [BUILDING.md](BUILDING.md). Private/retired tool
+> references are retained as literal historical workspace paths, not working
+> links or instructions for a fresh clone. This annotation does not rerun the
+> original experiments or independently close all 42 findings.
+
 Audit completed: **2026-10-24, Asia/Bangkok**. Review began on 2026-10-23 and resumed against the current working files.
 
 **42 findings, plus one security follow-up requiring runtime confirmation. No fixes applied.** This Markdown report is the only file created by the audit. Source, configuration, tests, return bundles, and build artifacts were not edited.
@@ -471,7 +480,7 @@ The author rule sets .update-banner to display:flex without a hidden override. T
 
 ### F07 — Unvalidated chunk IDs control recursive deletion
 
-**Location:** [unwrap-bundle.mjs:19](tools/unwrap-bundle.mjs#L19).
+**Location:** `unwrap-bundle.mjs:19` (historical reference: `tools/unwrap-bundle.mjs#L19`).
 
 chunkId is interpolated into the output path before recursive removal. A value such as “..” resolves outside the intended return directory. Even an ordinary invalid bundle deletes the previous chunk return before validation rejects it.
 
@@ -483,7 +492,7 @@ chunkId is interpolated into the output path before recursive removal. A value s
 
 ### F08 — File destinations escape the extraction boundary
 
-**Location:** [unwrap-bundle.mjs:29](tools/unwrap-bundle.mjs#L29).
+**Location:** `unwrap-bundle.mjs:29` (historical reference: `tools/unwrap-bundle.mjs#L29`).
 
 Zone validation tests the raw string prefix, while path.join later normalizes traversal. Disallowed paths are still written after merely incrementing a violation counter.
 
@@ -495,7 +504,7 @@ Zone validation tests the raw string prefix, while path.join later normalizes tr
 
 ### F33 — Exported single files become nested directories
 
-**Location:** [export-agent-tree.mjs:58](tools/export-agent-tree.mjs#L58).
+**Location:** `export-agent-tree.mjs:58` (historical reference: `tools/export-agent-tree.mjs#L58`).
 
 For file entries, set.to already contains the filename, but the code appends its basename again. Cargo.toml becomes Cargo.toml/Cargo.toml; API context and other single files are similarly malformed. With frontend export enabled, a later copy can collide with the directory created where api.ts should be.
 
@@ -507,7 +516,7 @@ For file entries, set.to already contains the filename, but the code appends its
 
 ### F34 — Nested Markdown fences truncate returned files
 
-**Location:** [unwrap-bundle.mjs:22](tools/unwrap-bundle.mjs#L22), [unwrap-bundle.mjs:31](tools/unwrap-bundle.mjs#L31).
+**Location:** `unwrap-bundle.mjs:22` (historical reference: `tools/unwrap-bundle.mjs#L22`), `unwrap-bundle.mjs:31` (historical reference: `tools/unwrap-bundle.mjs#L31`).
 
 The parser splits every FILE header regardless of fence state and captures only the first triple-backtick-delimited block. Valid Markdown containing a longer outer fence and inner code fences is truncated; literal FILE lines inside content can become false sections.
 
@@ -519,7 +528,7 @@ The parser splits every FILE header regardless of fence state and captures only 
 
 ### F35 — E2E success does not require a terminal verdict
 
-**Location:** [delcc-e2e.py:234](tools/delcc-e2e.py#L234), pending statuses at [delcc-e2e.py:52](tools/delcc-e2e.py#L52).
+**Location:** `delcc-e2e.py:234` (historical reference: `tools/delcc-e2e.py#L234`), pending statuses at `delcc-e2e.py:52` (historical reference: `tools/delcc-e2e.py#L52`).
 
 The polling loop does not validate HTTP status, omits compact pending codes such as QU, ignores is_terminal, and returns True even after all polls are exhausted.
 
@@ -531,7 +540,7 @@ The polling loop does not validate HTTP status, omits compact pending codes such
 
 ### F36 — Contest E2E polls source data as a verdict
 
-**Location:** [delcc-e2e.py:231](tools/delcc-e2e.py#L231), [api.ts:208](../src/lib/api.ts#L208). Contract: [openapi-frontend.json](../tools/openapi-frontend.json).
+**Location:** `delcc-e2e.py:231` (historical reference: `tools/delcc-e2e.py#L231`), [api.ts:208](../src/lib/api.ts#L208). Contract: `openapi-frontend.json` (historical reference: `../tools/openapi-frontend.json`).
 
 The problem-scoped singular submission endpoint used by the tool does exist, but the checked-in contract identifies it as a submission-source read. Its response contains source/language/IDs and no status or is_terminal. The contest-scoped plural submissions/{submission_id} endpoint supplies submission details.
 
@@ -543,7 +552,7 @@ The problem-scoped singular submission endpoint used by the tool does exist, but
 
 ### F37 — Solve browser tests contain stale expectations
 
-**Location:** [test-tmath-solve.mjs:132](../scripts/test-tmath-solve.mjs#L132), [test-tmath-solve.mjs:155](../scripts/test-tmath-solve.mjs#L155).
+**Location:** `test-tmath-solve.mjs:132` (historical reference: `../scripts/test-tmath-solve.mjs#L132`), `test-tmath-solve.mjs:155` (historical reference: `../scripts/test-tmath-solve.mjs#L155`).
 
 The test expects two tabs globally, but the fixture now has two sample tabs plus Input/Output tabs. It also clicks Submit twice and expects one request without accepting the new confirmation dialog; the current flow sends no request until confirmation.
 
@@ -567,7 +576,7 @@ The test appends fixture middleware after createServer returns. The installed Vi
 
 ### F39 — Historical patch replay is not idempotent
 
-**Location:** [fixpass-n16.mjs:9](tools/fixpass-n16.mjs#L9).
+**Location:** `fixpass-n16.mjs:9` (historical reference: `tools/fixpass-n16.mjs#L9`).
 
 The edit helper tests oldStr before newStr, while the new overlay markup still contains the old anchor. Replaying the patch inserts another overlay instead of skipping an already-applied change.
 

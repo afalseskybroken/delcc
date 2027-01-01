@@ -29,9 +29,9 @@ Ghi chú webview theo nền tảng:
 ## Chỉ frontend (không cần Rust)
 
 ```
-cd delcc   # the clone directory is named after the repo
+cd delcc   # thư mục clone mặc định mang tên repository
 npm ci
-npm run dev      # vite dev server — login/danh sách chạy trên trình duyệt thuần
+npm run dev      # Vite dev server; gọi API cần server cho phép CORS
 npm run build    # tsc + vite → dist/
 ```
 
@@ -46,42 +46,56 @@ Xem [đối chiếu đánh giá](ASSESSMENT-2027-01-01-W4.vi.md).
 ## Build đầy đủ (Tauri)
 
 ```
-cd delcc   # the clone directory is named after the repo
+cd delcc   # thư mục clone mặc định mang tên repository
 npm ci
 npm run tauri dev     # shell dev với hot reload. Dừng trước khi build.
 npm run tauri build   # bundle release; targets: "all" (xem src-tauri/tauri.conf.json)
 ```
 
-Ghi chú cache trên Windows: workspace này để cache của cargo ngoài cây mã nguồn —
-đặt `CARGO_TARGET_DIR=C:\rust-target` (PowerShell: `$env:CARGO_TARGET_DIR='C:\rust-target'`)
-trước khi build. Cây mã nguồn gọn, và các lần build lại dùng chung artifact.
+Trên máy Windows của maintainer, output Cargo được chuyển ra ngoài cây nguồn:
+`$env:CARGO_TARGET_DIR='C:\rust-target'` trong PowerShell. Máy khác không bắt
+buộc dùng vị trí này. Checkout khác có thể ghi đè output dùng chung; ghi SHA
+nguồn/layout/feature và sao chép artifact thuộc lần build của mình trước lần
+build tiếp theo.
 
 Bundle theo nền tảng: Windows → MSI (WiX) + installer NSIS; macOS → .app/.dmg;
-Linux → .deb/.appimage. `productName: delcc`, identifier `vn.delcc.app` — đổi
-identifier tức là đổi thư mục dữ liệu WebView (`%LOCALAPPDATA%/<identifier>` trên
-Windows), tức là nơi profile và token sống. Đừng đổi tùy tiện.
+Linux → .deb/.appimage. `productName: delcc`, identifier `vn.delcc.app`. Đây là
+target bundle được cấu hình, không phải chứng cứ mọi installer đã được build
+và thử. Identifier góp phần xác định cả kho webview lẫn thư mục dữ liệu Tauri.
+Trên Windows, blob native bảo mật nằm trong `%APPDATA%\vn.delcc.app\secure`,
+tách biệt với localStorage webview. Đổi identifier có thể làm profile/token/
+thiết lập cũ không còn được tìm thấy; cần quyết định migration.
 
 ### Windows (đường đã kiểm chứng)
 
 1. Cài VS Build Tools (workload C++) + Rust MSVC + Node.
 2. `npm ci`, rồi `npm run tauri build`.
-3. Cargo build đầu tiên kéo ~400 crate; tính bằng phút, và **xác minh exit code
-   thật** — xem cảnh báo pipe-eaten-exit ở mục versioning trong README. Một build
+3. Lần build Cargo đầu tải và biên dịch cây dependency đã khóa; có thể mất nhiều
+   phút và cần **xác minh mã thoát thật**. Xem cảnh báo trong
+   [AGENTS.md](../AGENTS.md#build-and-gate-discipline). Một build
    "thành công" với chuỗi version sai là false positive do exit code bị pipe nuốt.
    Chuyện này từng xảy ra; được ghi lại để không lặp lại.
 
 ### Phạm vi kiểm chứng runtime trên macOS / Linux
 
-- CI hosted trên Linux đã qua locked build, unit test, Clippy cho mọi target và
-  fixture producer Python 3.12/consumer Rust. Bản ghi kiểm chứng ngày 6 tháng 12
-  ghi rõ commit nguồn và lần chạy thành công.
-  [Bản ghi kiểm chứng](PF04-PF06-08-VERIFICATION-2026-12-06.vi.md)
+- Trạng thái nộp công khai/bài tập chưa rõ dùng lệnh metadata native riêng.
+  Windows có `secure-store` giữ DPAPI; build native khác dùng JSON giới hạn dạng
+  thường trong app data với quyền OS riêng tư. Đây là lựa chọn khi compile,
+  không phải fallback sau lỗi lưu trữ. Credential và phục hồi contest chứa
+  source nguyên bản vẫn cần DPAPI. Vòng đời metadata native, restart bản đã
+  cài và GUI macOS cần receipt nền tảng riêng; build thành công không xác lập
+  các kết quả đó. Xem [đánh giá uncertainty](ASSESSMENT-2027-01-01-UNCERTAINTY.vi.md).
+- Các lần chạy Linux hosted có ngày đã qua build dùng lockfile, unit test,
+  Clippy cho mọi target và fixture producer Python 3.12/consumer Rust.
+  [Bản ghi ngày 6 tháng 12](PF04-PF06-08-VERIFICATION-2026-12-06.vi.md) và
+  [đánh giá intent ngày 1 tháng 1](ASSESSMENT-2027-01-01-INTENTS.vi.md) nêu phạm
+  vi nguồn/lần chạy tương ứng; không chứng minh kết quả cho source sửa sau đó.
 - CPH tương tác và vòng đời GUI trên Linux, việc thực thi trên macOS cùng phạm
   vi dọn tiến trình con rộng hơn trên Unix vẫn cần kiểm chứng riêng. Runner Unix
   dùng process group và readiness polling. Giới hạn bộ nhớ bằng Windows Job
   Object áp dụng trên Windows và được bật mặc định trong Cargo.
-- Ký/notarize bundle (macOS) chưa cấu hình; binary unsigned sẽ cần Gatekeeper
-  exception.
+- Ký/notarize bundle macOS chưa cấu hình. Gatekeeper có thể chặn build chưa ký;
+  repository không tuyên bố đã kiểm chứng việc cài đặt trên macOS.
 
 ## Chọn layout (thời điểm build)
 
@@ -140,7 +154,13 @@ local với exit status thật.
 | Lint Rust | `cargo clippy --locked --all-targets -- -D warnings` — warning là lỗi |
 | Security markup | `node --test scripts/security-markup.test.mjs` |
 
-Policy advisory chặn high/critical production; low/moderate vẫn cần review. CI kiểm tra JSON và exit code thật bằng `scripts/check-advisory-policy.mjs`; lỗi dịch vụ hoặc báo cáo thiếu dữ liệu là gate thất bại. Không có policy “baseline không tăng” hay tuyên bố không có advisory hiện tại. Khi dịch vụ không truy cập được, trạng thái là chưa xác minh.
+Chính sách advisory chặn high/critical production; low/moderate vẫn cần review.
+Gate ghi output của `npm audit --omit=dev --audit-level=high --json`, rồi đưa
+đường dẫn báo cáo và mã thoát thật cho `scripts/check-advisory-policy.mjs`.
+Lỗi dịch vụ hoặc báo cáo thiếu dữ liệu làm gate thất bại. Lệnh thứ hai
+`npm audit --audit-level=critical` còn chặn critical trong cả dependency phát
+triển. Không có chính sách “baseline không tăng” hay tuyên bố hiện không có
+advisory. Khi dịch vụ không truy cập được, trạng thái là chưa xác minh.
 
 Các ghi chú pass #75 và lỗi máy ngày 2026-10-25 dưới đây là lịch sử có ngày, không phải kết quả của checkout hiện tại. Các đường `tools/claude11/verify/*` đã bị xoá, không phải gate đang có.
 
@@ -212,10 +232,16 @@ Ký tự phân cách đầu và ghi trọn dòng xử lý lỗi framing có th�
    toolchain, layout và kết quả kiểm tra vào sổ theo dõi của maintainer.
 3. Chuẩn bị `delcc.exe`, ZIP có tên kèm phiên bản và chỉ chứa đúng file thực thi
    này, cùng `hash.txt` ghi `delcc.exe SHA256=<UPPERCASE HEX>`. ZIP trong ví dụ
-   trên có tên `delcc-v0.3.62a-alpha.zip`.
+   trên có tên `delcc-v0.3.62a-alpha.zip`. Cập nhật portable có chữ ký còn cần
+   `delcc.exe.sig`; dùng signer cô lập chỉ dành cho main và kiểm chữ ký rời với
+   executable cùng phiên bản cuối. Không đưa khóa riêng vào source, job build
+   thông thường hay artifact.
 4. Ghi SHA-256 của từng file cuối cùng và đăng checksum ZIP riêng trong release
-   notes hoặc metadata asset. Xem [kiểm tra phát hành](RELEASE-VERIFICATION.vi.md)
-   về giới hạn xác minh nhà phát hành và khả năng tái lập bản build.
+   notes hoặc metadata asset. Khi dùng workflow chứng cứ, giữ source manifest,
+   build record và asset provenance. Xem
+   [kiểm tra phát hành](RELEASE-VERIFICATION.vi.md) và [xuất bản](PUBLISH.vi.md)
+   về bộ artifact đầy đủ, kiểm đúng source và giới hạn nhà phát hành/tái lập.
+   Chữ ký cập nhật không cung cấp Windows Authenticode hay build tái lập độc lập.
 
 ## CI theo target và feature
 
@@ -224,8 +250,8 @@ custom-protocol, fonts-enum, job-mem-cap, secure-store độc lập. Linux cài 
 desktop Tauri rõ trong workflow rồi chạy build, unit test và Clippy all-targets
 đều có khóa. Lần chạy hosted thành công chứng minh các lệnh đó trong lần chạy ấy;
 sửa workflow trên Windows local không chứng minh Linux chạy được hay sandbox Unix
-ở phạm vi rộng hơn đúng. Xem
-RELEASE-VERIFICATION.vi.md cho job chứng cứ unsigned.
+ở phạm vi rộng hơn đúng. Xem [RELEASE-VERIFICATION.vi.md](RELEASE-VERIFICATION.vi.md)
+về workflow build, ký cô lập và provenance thủ công.
 
 Xem [cập nhật tự động](AUTOMATIC-UPDATES.vi.md) về tùy chọn mặc định tắt, chữ ký và cài khi thoát.
 
@@ -237,8 +263,10 @@ cần đổi cấu hình Git toàn cục.
 Checkout đang có có thể giữ CRLF cũ đến khi file được ghi lại;
 `npm run format` áp dụng style đã kiểm cho các file trong danh sách của nó.
 
-Chạy npm run format:rust:check sau khi cài rustfmt. Gate gồm updater, test
-của nó và module consent, không tuyên bố format cả cây. CI Windows/Linux cài
+Chạy `npm run format:rust:check` sau khi cài Rustfmt. Danh sách đầu vào hiện gồm
+updates.rs, execution_consent.rs, toolchain_path.rs và submission_warnings.rs;
+Rustfmt còn theo module được khai báo, gồm update_tests.rs. Danh sách trong
+package.json là nguồn chính thức, không phải tuyên bố định dạng cả cây. CI Windows/Linux cài
 rustfmt rõ ràng. Browser chạy --headless=new, tiến trình con ẩn console và Git
 test không hỏi credential; không đổi môi trường của người dùng.
 
