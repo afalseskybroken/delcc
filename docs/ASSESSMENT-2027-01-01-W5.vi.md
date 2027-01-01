@@ -2,6 +2,11 @@
 
 *English: [ASSESSMENT-2027-01-01-W5.md](ASSESSMENT-2027-01-01-W5.md).*
 
+Tiếp theo: [đợt 6](ASSESSMENT-2027-01-01-W6.vi.md) ghi race cleanup do deletion
+chồng nhau và hướng dẫn testcase cũ. CI đúng source `53137365221` đạt cả mười
+job tại `d79cd79`; umbrella local cũng pass trong context thường của maintainer.
+Receipt sau đóng checkpoint kiểm chứng dưới đây cho SHA đó, không đổi run fail cũ.
+
 Bản follow-up độc lập xem `e7a55e9412d2d0cec51c03a0e1336d2867ae42af` so
 với `a75e60e315401480b04e8dba9b02414adbfd93c4`. Chấp nhận bốn phát hiện cụ
 thể theo phạm vi bên dưới. [Biên bản đợt 4](ASSESSMENT-2027-01-01-W4.vi.md)

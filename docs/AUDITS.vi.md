@@ -11,6 +11,10 @@ worker và CI. [Đợt 5](ASSESSMENT-2027-01-01-W5.vi.md) sửa race hồ sơ WI
 lại, semantic import cũ và fixture native portable. Giữ lịch sử Linux fail;
 source và binary release có receipt riêng.
 
+[Đợt 6](ASSESSMENT-2027-01-01-W6.vi.md) sửa cleanup bị hủy bởi thao tác hồ sơ
+legacy chồng nhau, mở rộng regression module/lifecycle/crypto và sửa tài liệu
+scan/privacy. Ghi review đáp án testcase trống cũ có chủ ý, không migration phá dữ liệu.
+
 ## Phân xử đánh giá — 30–31/12/2026
 
 [Bản đầu](ASSESSMENT-2026-12-30.vi.md) và [lần hai](ASSESSMENT-2026-12-31.vi.md) ghi consent chạy source, cập nhật opt-in, job ký riêng, báo lỗi cài đặt và media. Kết quả source không chứng minh binary đã phát hành.

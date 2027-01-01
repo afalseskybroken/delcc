@@ -15,6 +15,11 @@ remaining WIP profile races, legacy import semantics and portable native
 fixtures. The old run's Linux failure is retained; source and release
 verification have separate receipts.
 
+[Wave 6](ASSESSMENT-2027-01-01-W6.md) repairs cleanup canceled by overlapping
+legacy profile actions, expands actual-module lifecycle/crypto regressions and
+corrects scan/privacy documentation. It records deliberate review of old blank
+testcase expectations without inventing a destructive migration.
+
 ## Assessment follow-ups — December 30–31, 2026
 
 [Initial adjudication](ASSESSMENT-2026-12-30.md) and [second-wave repairs](ASSESSMENT-2026-12-31.md) cover the opt-in updater, source-execution consent, signing isolation, failure visibility, profile markup and remote-media preference. Source checks and exact build receipts are distinct from released binaries.

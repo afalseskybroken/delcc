@@ -121,13 +121,28 @@ còn lại (W12-25, giả thuyết): `%252e%252e` mã hoá KÉP sống sót qua 
 giải mã một lần. Pass sửa này không kiểm tra lại server đã triển khai, nên giả
 định lịch sử đó không phải chứng minh hiện tại về tính không thể chạm tới.
 
-Đường đọc nặng duy nhất là **chỉ mục bài tập**. Trang Bài tập có bộ lọc tiến độ
-(đã giải / đã thử / chưa đụng tới), mà API công khai không cho biết trạng thái
-giải của từng người — nên lần đầu mở, delcc đọc danh sách bài công khai theo
-từng trang (năm request song song, nhận biết trang ngắn, có chặn trên), cộng
-`solved_problems` của chính bạn và các bài nộp của chính bạn. Chỉ mục đó chỉ nằm
-trong bộ nhớ, mất khi đóng delcc, và bật bộ lọc khi quét xong; trước đó bộ lọc
-hiện rõ là bị tắt kèm dòng tiến độ. Không ghi key lưu trữ nào.
+**Trang Bài tập của giao diện TMATH mặc định thường phân trang trên máy chủ.**
+Tìm kiếm, chủ đề, nhóm và bộ lọc tiến độ được gửi tới API; trạng thái mỗi dòng
+lấy từ trường `user_progress` của máy chủ. Bộ lọc tiến độ vẫn dùng được khi chưa
+có danh mục phía client. Chọn sắp xếp toàn danh mục theo mã, tên, chủ đề, điểm
+hoặc số người giải, kể cả thứ tự đã lưu từ lần trước, có thể bắt đầu đợt quét
+đọc nhiều dữ liệu. Đợt quét đọc tối đa 300 trang danh sách bài; khi danh sách
+hoàn chỉnh, nó đọc `solved_problems` từ profile công khai của bạn và tối đa 50
+trang bài nộp của chính bạn, mỗi trang 100 dòng. Trang ngắn hoặc phản hồi hết
+danh sách dừng lượt đọc; lỗi chưa khắc phục dừng việc lên lịch trang mới và
+để chỉ mục ở trạng thái chưa hoàn chỉnh. Chặn số trang không phải chặn tổng
+số lần HTTP: phản hồi 429/5xx được thử lại có giới hạn và có chờ tăng dần.
+Các đợt quét dùng chung mức song song thích nghi, giảm sau phản hồi 429; điều
+này không bảo đảm client sẽ không bao giờ bị máy chủ giới hạn tốc độ.
+
+Chỉ mục chỉ ở trong bộ nhớ và gắn với tài khoản đang đăng nhập. Nó bị vô hiệu
+sau 60 giây khi trang Bài tập render lần tiếp theo, khi chủ động làm mới và
+khi có thay đổi liên quan tới bài nộp, điều hướng hoặc phiên. Đợt quét dở bị
+gián đoạn sẽ bị bỏ. Sắp xếp toàn danh mục dùng chỉ mục hoàn chỉnh phù hợp;
+trong lúc chưa có, trang vẫn hiển thị kết quả máy chủ kèm thông báo đang lập
+chỉ mục hoặc chưa có chỉ mục. Không lưu danh mục xuống bộ nhớ lâu dài; riêng
+tuỳ chọn sắp xếp được lưu. Xem `src/tmath/app.ts` để biết chính xác quy tắc vô
+hiệu hoá, dự phòng và giới hạn số đợt quét.
 
 ## Dữ liệu xác thực và phục hồi tại máy — bức tranh trung thực (source 0.3.62-alpha, cập nhật 2026-12-21)
 
@@ -169,6 +184,11 @@ vẫn có thể dùng mạng của host; restricted Run token không phải fire
 - drafts/filters/preferences: khoá `localStorage`, toàn bộ tiền tố `delcc-`
   (drafts, preferences, sidebar, sort orders, subs filters, con trỏ profile
   đang hoạt động)
+- Các bộ ca kiểm thử cục bộ nằm trong `localStorage` dạng thường, khoá
+  `cph-tc:<problemCode>`, dùng chung theo mã bài giữa các giao diện và không
+  tách theo tài khoản. Trình chạy cục bộ không tải chúng lên máy chủ. Đầu ra
+  mong đợi rỗng khác với ca không chấm; những mục rỗng cũ cần người dùng xem
+  xét có chủ đích. Xem [hướng dẫn đầu ra và nâng cấp](TESTCASE-EXPECTATIONS.vi.md).
 - phục hồi bài nộp contest: `submission-intents.bin` trong secure store DPAPI trên desktop;
   source, khóa idempotency UUID, contest/bài/ngôn ngữ và participation ID được giới hạn
   bốn bản ghi và bảy ngày, lọc theo username hiện tại, chỉ xóa sau khi người dùng xác nhận biên

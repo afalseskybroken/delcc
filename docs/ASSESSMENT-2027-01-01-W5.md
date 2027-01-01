@@ -2,6 +2,12 @@
 
 *Tiếng Việt: [ASSESSMENT-2027-01-01-W5.vi.md](ASSESSMENT-2027-01-01-W5.vi.md).*
 
+Follow-up: [wave 6](ASSESSMENT-2027-01-01-W6.md) records a different overlapping
+deletion cleanup race and historical testcase guidance. The previous exact-source
+CI run `53137365221` passed all ten jobs at `d79cd79`; the local umbrella also
+passed in the maintainer's normal context. These later receipts close the
+verification checkpoints below for that SHA, without changing earlier failed runs.
+
 The independent follow-up reviewed `e7a55e9412d2d0cec51c03a0e1336d2867ae42af`
 against `a75e60e315401480b04e8dba9b02414adbfd93c4`. Its four concrete findings
 are accepted with the scope below. Earlier repairs and their limits remain in

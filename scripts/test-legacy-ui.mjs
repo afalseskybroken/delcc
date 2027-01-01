@@ -5,6 +5,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { webcrypto } from 'node:crypto';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const ts=createRequire(path.join(root,'package.json'))('typescript');
@@ -205,7 +206,7 @@ function profileHarness({ durable = true, hash } = {}) {
   let active = 'A', token = pair('A'), version = 1;
   const profile = (id, locked) => ({ id, username: id, token: pair(id), locked, lockHash: locked ? { fixture: true } : null, savedPwEnc: null, needsReauth: false });
   const env = { profiles: [profile('A', true), profile('B', false)], authedId: 'A',
-    legacyLoginGeneration: 0, legacyProfileActionGeneration: 0, viewGen: 1, gAbort: null, pendingUnlock: null, pendingLockPw: null, phase: 'user', joined: false,
+    legacyLoginGeneration: 0, legacyProfileActionGeneration: 0, legacyProfileSave: null, viewGen: 1, gAbort: null, pendingUnlock: null, pendingLockPw: null, phase: 'user', joined: false,
     S: { layout: 'wip' }, $: elements.$, document: { getElementById: elements.$ }, AbortController,
     activeId: () => active, setActiveId: id => { active = id; },
     saveProfiles: rows => { writes.push(structuredClone(rows)); return writes.length === 1 ? write.promise : Promise.resolve(true); },
@@ -310,17 +311,358 @@ await test('lock preserves refresh credentials and still reports a current faile
   assert.match(h.elements.$('authmsg').textContent, /memory-only/);
 });
 
-await test('config hashing and unlock verification lose ownership after deletion or selection', async () => {
+await test('config hashing and unlock verification discard deletion, selection and input-only stale completions', async () => {
   for (const action of ['cfgSetLock', 'cfgClearLock']) {
-    const crypto = defer(), h = profileHarness({ hash: () => crypto.promise });
-    h.ctx.vault.verifyLockPw = () => crypto.promise;
-    h.elements.$('cfgLockPw').value = 'synthetic-lock';
-    const changing = h.elements.$(action).onclick(); await tick();
-    const deleting = h.elements.$('cfgDelete').onclick(); h.release(); await deleting;
-    crypto.resolve(action === 'cfgClearLock' ? true : { fixture: true }); await changing;
-    assert.equal(h.ctx.profiles.some(p => p.id === 'A'), false);
-    assert.equal(h.writes.length, 1);
+    for (const invalidation of ['delete', 'config-selection', 'profile-selection', 'input']) {
+      const crypto = defer(), h = profileHarness({ hash: () => crypto.promise });
+      h.ctx.vault.verifyLockPw = () => crypto.promise;
+      h.ctx.profiles[1].locked = true;
+      const before = structuredClone(h.ctx.profiles[0]);
+      h.elements.$('cfgLockPw').value = 'synthetic-lock';
+      const changing = h.elements.$(action).onclick(); await tick();
+      if (invalidation === 'delete') {
+        const deleting = h.elements.$('cfgDelete').onclick(); h.release(); await deleting;
+      } else if (invalidation === 'config-selection') h.elements.$('cfgProf').value = 'B';
+      else if (invalidation === 'profile-selection') h.select('B');
+      // Input changes on their own must invalidate crypto even with the same
+      // session, profile selection and action generation.
+      if (invalidation === 'input') h.elements.$('cfgLockPw').value = 'newer input';
+      const input = h.elements.$('cfgLockPw').value;
+      const phaseCount = h.phases.length;
+      crypto.resolve(action === 'cfgClearLock' ? true : { fixture: 'completed' }); await changing;
+      assert.equal(h.elements.$('cfgLockPw').value, input, `${action}/${invalidation}: preserve current input`);
+      assert.equal(h.phases.length, phaseCount);
+      if (invalidation === 'delete') {
+        assert.equal(h.ctx.profiles.some(p => p.id === 'A'), false);
+        assert.equal(h.writes.length, 1);
+      } else {
+        assert.deepEqual(structuredClone(h.ctx.profiles[0]), before, `${action}/${invalidation}: leave live profile unchanged`);
+        assert.equal(h.writes.length, 0);
+        if (invalidation === 'profile-selection') assert.equal(h.active(), 'B');
+      }
+    }
   }
+});
+
+// Execute production auth/profiles/vault modules as well as the legacy handlers.
+// Only API, native storage, DOM and timers are controlled. A new module instance
+// reads the same memory-backed durable records to model the next application boot;
+// this is not a native secure-store restart or a live token-revocation proof.
+async function storedProfileHarness({ profileResults = [true, true], authDeletion = true, holdSecondProfileWrite = false, replaceElementsOnRender = false, holdLogins = false } = {}) {
+  const elements = elementMap(), held = defer(), secondHeld = defer(), events = [], writes = [], loginRequests = [];
+  const pair = name => ({ access_token: `synthetic-${name}`, refresh_token: `synthetic-refresh-${name}`,
+    access_expires_in: 3600, refresh_expires_in: 7200, obtained_at: Date.now() });
+  const profile = id => ({ id, username: id, token: pair(id), locked: true, lockHash: null, savedPwEnc: null, needsReauth: false });
+  const disk = new Map([['auth', JSON.stringify(pair('A'))], ['profiles', JSON.stringify([profile('A'), profile('B')])]]);
+  const local = new Map([['delcc-active-profile', 'A']]);
+  let profileWrite = 0;
+  async function instance(ui = false) {
+    let timer = 0;
+    const timers = new Map();
+    const ctx = vm.createContext({ TextEncoder, TextDecoder, Uint8Array, AbortController, atob, btoa, crypto: webcrypto,
+      navigator: { onLine: true },
+      localStorage: { getItem: key => local.get(key) ?? null, setItem: (key, value) => local.set(key, value), removeItem: key => local.delete(key) },
+      window: { setTimeout: fn => { const id = ++timer; timers.set(id, fn); return id; } }, clearTimeout: id => timers.delete(id) });
+    const modules = new Map();
+    modules.set('./transport', { shellInvoke: async () => async () => { throw Error('native invocation forbidden in fixture'); } });
+    modules.set('./applog', { logInfo() {}, logError() {} });
+    modules.set('./secure', { secureGet: async name => disk.get(name) ?? null,
+      secureDel: async name => { events.push({ op: 'delete', name }); if (authDeletion) disk.delete(name); return authDeletion; },
+      securePut: async (name, value) => {
+        if (name === 'profiles') {
+          const index = profileWrite++;
+          writes.push(JSON.parse(value));
+          if (index === 0) await held.promise;
+          if (index === 1 && holdSecondProfileWrite) await secondHeld.promise;
+          if (!(profileResults[index] ?? true)) return false;
+        }
+        disk.set(name, value); return true;
+      } });
+    modules.set('./api', { api: { logout: async token => { events.push({ op: 'logout', account: token === pair('A').access_token ? 'A' : 'replacement' }); },
+      login: async name => {
+        events.push({ op: 'login', account: name });
+        if (!holdLogins) throw new Error('unexpected network login');
+        const request = defer(); loginRequests.push(request); return request.promise;
+      },
+      refresh: async () => { events.push({ op: 'refresh' }); return pair('restored'); } },
+      SessionChangedError: class extends Error {}, setRefreshHook() {}, setSessionGuardHook() {} });
+    modules.set('./server-clock', { observeServerTime() {} });
+    function load(name) {
+      if (modules.has(name)) return modules.get(name);
+      assert.ok(['./auth', './profiles', './vault'].includes(name), `unexpected production dependency ${name}`);
+      const file = path.join(root, 'src/lib', name.slice(2) + '.ts');
+      const module = { exports: {} }; modules.set(name, module.exports);
+      const run = vm.runInContext('(function(exports, require, module) {\n' + compile(fs.readFileSync(file, 'utf8')) + '\n})', ctx, { filename: file });
+      run(module.exports, load, module); modules.set(name, module.exports); return module.exports;
+    }
+    const auth = load('./auth'), profiles = load('./profiles');
+    await auth.initAuthStore(); await profiles.initProfiles();
+    if (ui) {
+      Object.assign(ctx, { profiles: profiles.loadProfiles(), auth, saveProfiles: profiles.saveProfiles, activeId: profiles.activeId,
+        setActiveId: profiles.setActiveId, upsertProfile: profiles.upsertProfile, authedId: 'A',
+        legacyProfileActionGeneration: 0, legacyLoginGeneration: 0, legacyProfileSave: null, viewGen: 1, gAbort: null, phase: 'user', pendingUnlock: null, pendingLockPw: null,
+        S: { layout: 'wip' }, joined: false, $: elements.$, document: { getElementById: elements.$ },
+        paintCfg() {}, paintProfiles() {}, render() { events.push({ op: 'render' }); if (replaceElementsOnRender) elements.map.clear(); }, bumpView() { ctx.viewGen++; },
+        cphResetFor() {}, resetLegacyLists() {}, setPhase() {}, wireAuthSimple() {}, humanError: String, vault: load('./vault'),
+        afterLogin: async () => { events.push({ op: 'afterLogin' }); },
+        msg(id, text, cls = '') { const el = elements.$(id); el.textContent = text; el.className = cls; } });
+      vm.runInContext(compile(functions(['legacyProfileActionOwner', 'profList', 'setProfList', 'activeProfile',
+        'doLogout', 'wireGoogle', 'passPromptFor', 'wireAuth', 'resumeProfile', 'doStepLogin', 'wireConfig']) + '\nwireAuth(); wireConfig();'), ctx);
+      const listener = sf.statements.find(n => ts.isExpressionStatement(n) && ts.isCallExpression(n.expression)
+        && n.expression.expression.getText(sf) === 'auth.onTokenChange');
+      assert.ok(listener, 'production legacy token listener');
+      vm.runInContext(compile(listener.getText(sf)), ctx);
+    }
+    return { ctx, auth, profiles };
+  }
+  const live = await instance(true);
+  const remove = id => { elements.$('cfgProf').value = id; return elements.$('cfgDelete').onclick(); };
+  return { ...live, elements, disk, writes, events, pair, remove, loginRequests, release: () => held.resolve(), releaseSecond: () => secondHeld.resolve(),
+    login: id => { elements.$('stepUser').value = id; elements.$('stepPass').value = 'synthetic-account-password'; return live.ctx.doStepLogin(); },
+    restart: () => instance(), select: id => { elements.$('prof').value = id; elements.$('prof').onchange(); } };
+}
+
+await test('overlapping profile deletions clear the captured active session and its stored auth record', async () => {
+  const h = await storedProfileHarness();
+  const first = h.remove('A'); await tick();
+  assert.equal(h.writes.length, 1, 'first profile write is delayed');
+  const second = h.remove('B'); await tick();
+  assert.equal(h.writes.length, 1, 'actual profile queue serializes the second write');
+  h.release(); await Promise.all([first, second]); await tick();
+  assert.equal(h.ctx.profiles.length, 0);
+  assert.deepEqual(JSON.parse(h.disk.get('profiles')), []);
+  assert.equal(h.auth.accessToken(), null); assert.equal(h.disk.has('auth'), false);
+  assert.deepEqual(h.events.filter(e => e.op === 'logout'), [{ op: 'logout', account: 'A' }]);
+  const restarted = await h.restart();
+  assert.equal(restarted.auth.accessToken(), null); assert.equal(restarted.profiles.loadProfiles().length, 0);
+  assert.equal(h.events.some(e => e.op === 'refresh'), false, 'clean restart has no credentials to refresh');
+});
+
+await test('overlapping profile persistence failures still clear active auth and expose unsaved deletion', async () => {
+  for (const profileResults of [[false, false], [true, false], [false, true]]) {
+    const h = await storedProfileHarness({ profileResults });
+    const first = h.remove('A'); await tick(); const second = h.remove('B'); await tick();
+    h.release(); await Promise.all([first, second]); await tick();
+    assert.equal(h.ctx.profiles.length, 0); assert.equal(h.auth.accessToken(), null); assert.equal(h.disk.has('auth'), false);
+    assert.deepEqual(h.events.filter(e => e.op === 'logout'), [{ op: 'logout', account: 'A' }]);
+    if (!profileResults[1]) {
+      assert.match(h.elements.$('cfgMsg').textContent + h.elements.$('authmsg').textContent, /could not be saved|deletion failed/i);
+    } else {
+      assert.deepEqual(JSON.parse(h.disk.get('profiles')), []);
+      assert.doesNotMatch(h.elements.$('authmsg').textContent, /saved login may return|credential deletion failed|deletion could not be saved/i, 'a successful final full snapshot supersedes the earlier failed save');
+    }
+  }
+});
+
+await test('failed stored-auth deletion during overlapping profile removal is reported honestly', async () => {
+  const h = await storedProfileHarness({ authDeletion: false });
+  const first = h.remove('A'); await tick(); const second = h.remove('B'); await tick();
+  h.release(); await Promise.all([first, second]); await tick();
+  assert.equal(h.auth.accessToken(), null); assert.equal(h.disk.has('auth'), true);
+  assert.match(h.elements.$('authmsg').textContent, /credential deletion failed|saved login may return/i);
+});
+
+await test('a selected locked profile cannot cancel the prior authenticated owner cleanup', async () => {
+  const h = await storedProfileHarness();
+  const first = h.remove('A'); await tick();
+  h.select('B'); assert.equal(h.profiles.activeId(), 'B');
+  h.release(); await first; await tick();
+  assert.equal(h.auth.accessToken(), null); assert.equal(h.disk.has('auth'), false);
+  assert.equal(h.profiles.activeId(), 'B', 'cleanup preserves the newer selection');
+  assert.deepEqual(h.events.filter(e => e.op === 'logout'), [{ op: 'logout', account: 'A' }]);
+  assert.deepEqual(JSON.parse(h.disk.get('profiles')).map(p => p.id), ['B']);
+});
+
+await test('profile deletion never clears a newer stored session, including the same account', async () => {
+  for (const replacement of ['same-account', 'other-account', 'pending-identity']) {
+    const h = await storedProfileHarness();
+    const first = h.remove('A'); await tick();
+    if (replacement !== 'same-account') h.ctx.authedId = replacement === 'pending-identity' ? null : 'B';
+    const fresh = h.pair(replacement); h.auth.seed(fresh); await tick();
+    if (replacement === 'same-account') h.ctx.authedId = 'A'; // replacement identity has finished binding to the same owner
+    h.release(); await first; await tick();
+    assert.equal(h.auth.accessToken(), fresh.access_token);
+    assert.equal(JSON.parse(h.disk.get('auth')).access_token, fresh.access_token);
+    assert.deepEqual(h.events.filter(e => e.op === 'logout'), []);
+  }
+});
+
+await test('deleting a selected profile never logs out a different authenticated owner', async () => {
+  const h = await storedProfileHarness();
+  h.ctx.authedId = null;
+  const replacement = h.pair('B-current'); h.auth.seed(replacement); await tick();
+  h.ctx.authedId = 'B';
+  assert.equal(h.profiles.activeId(), 'A');
+  const removing = h.remove('A'); await tick(); h.release(); await removing; await tick();
+  assert.equal(h.auth.accessToken(), replacement.access_token);
+  assert.equal(JSON.parse(h.disk.get('auth')).access_token, replacement.access_token);
+  assert.equal(h.profiles.activeId(), null);
+  assert.deepEqual(h.events.filter(e => e.op === 'logout'), []);
+});
+
+await test('failed or pending local unlock cannot cancel captured-session cleanup or resurrect a login', async () => {
+  for (const outcome of ['rejected-before-delete-finishes', 'late-rejected', 'late-verified']) {
+    const h = await storedProfileHarness(), verification = defer();
+    const removing = h.remove('A'); await tick();
+    const version = h.auth.sessionVersion();
+    h.ctx.profiles.find(p => p.id === 'B').lockHash = { fixture: true };
+    h.ctx.vault.verifyLockPw = () => verification.promise;
+    h.elements.$('stepUser').value = 'B'; h.elements.$('stepPass').value = 'synthetic-lock';
+    const unlocking = h.ctx.doStepLogin(); await tick();
+    assert.equal(h.auth.sessionVersion(), version, 'local verification has not started a credential intent');
+    assert.equal(h.ctx.authedId, 'A', 'local verification retains the real credential owner');
+    if (outcome === 'rejected-before-delete-finishes') {
+      verification.resolve(false); await unlocking;
+      assert.match(h.elements.$('authmsg').textContent, /wrong lock password/);
+    }
+    h.release(); await removing; await tick();
+    assert.equal(h.auth.accessToken(), null); assert.equal(h.disk.has('auth'), false);
+    if (outcome !== 'rejected-before-delete-finishes') {
+      verification.resolve(outcome === 'late-verified'); await unlocking; await tick();
+    }
+    assert.equal(h.auth.accessToken(), null); assert.equal(h.ctx.authedId, null);
+    assert.equal(h.ctx.pendingUnlock, null);
+    assert.deepEqual(Array.from(h.ctx.profiles, p => p.id), ['B']);
+    assert.deepEqual(h.events.filter(e => e.op === 'logout'), [{ op: 'logout', account: 'A' }]);
+    assert.equal(h.events.some(e => e.op === 'login' || e.op === 'afterLogin'), false, 'obsolete local unlock never starts or restores a login');
+  }
+});
+
+await test('logout waits for the latest profile snapshot and reports its failure in the replacement view', async () => {
+  const h = await storedProfileHarness({ profileResults: [true, false], holdSecondProfileWrite: true, replaceElementsOnRender: true });
+  const oldStatus = h.elements.$('cfgMsg');
+  const first = h.remove('A'); await tick(); const second = h.remove('B'); await tick();
+  h.release(); await tick(); await tick();
+  assert.equal(h.writes.length, 2, 'the second serialized profile write has started and is held');
+  assert.equal(h.auth.accessToken(), null); assert.equal(h.disk.has('auth'), false);
+  assert.deepEqual(h.events.filter(e => e.op === 'logout'), [{ op: 'logout', account: 'A' }]);
+  assert.equal(h.events.some(e => e.op === 'render'), false, 'doLogout must wait for the pending newest snapshot before replacing status nodes');
+  h.releaseSecond(); await Promise.all([first, second]); await tick();
+  assert.equal(h.events.filter(e => e.op === 'render').length, 1);
+  assert.notEqual(h.elements.$('cfgMsg'), oldStatus, 'render replaced the old config status element');
+  assert.match(h.elements.$('authmsg').textContent, /credential deletion failed|saved login may return/i);
+  assert.equal(h.elements.$('authmsg').className, 'err');
+  assert.deepEqual(JSON.parse(h.disk.get('profiles')).map(p => p.id), ['B'], 'failed deletion remains on disk and must stay visibly unacknowledged');
+});
+
+await test('a newer session owns the view while an earlier logout drains a delayed profile write', async () => {
+  const h = await storedProfileHarness({ profileResults: [true, false], holdSecondProfileWrite: true, replaceElementsOnRender: true });
+  const first = h.remove('A'); await tick(); const second = h.remove('B'); await tick();
+  h.release(); await tick(); await tick();
+  assert.equal(h.auth.accessToken(), null);
+  const replacement = h.pair('C-new'); h.auth.seed(replacement); h.ctx.authedId = 'C'; await tick();
+  h.elements.map.clear(); h.elements.$('authmsg').textContent = 'replacement login';
+  h.releaseSecond(); await Promise.all([first, second]); await tick();
+  assert.equal(h.auth.accessToken(), replacement.access_token);
+  assert.equal(JSON.parse(h.disk.get('auth')).access_token, replacement.access_token);
+  assert.equal(h.elements.$('authmsg').textContent, 'replacement login');
+  assert.equal(h.events.some(e => e.op === 'render'), false, 'older logout cannot replace the newer view');
+  assert.deepEqual(h.events.filter(e => e.op === 'logout'), [{ op: 'logout', account: 'A' }]);
+});
+
+await test('a failed replacement password login cannot strand a deleted active session', async () => {
+  for (const order of ['login-rejects-first', 'deletion-finishes-first']) {
+    const h = await storedProfileHarness({ holdLogins: true });
+    const deleting = h.remove('A'); await tick();
+    const login = h.login('B'); await tick();
+    assert.equal(h.loginRequests.length, 1);
+    assert.equal(h.auth.accessToken(), h.pair('A').access_token);
+    assert.equal(h.ctx.authedId, 'A', 'pending credential request still has the original token owner');
+    if (order === 'login-rejects-first') {
+      h.loginRequests[0].reject(new Error('synthetic rejected password')); await tick();
+      assert.equal(h.auth.accessToken(), null, 'failed account request cleans its still-owned deleted credentials before awaiting profile persistence');
+      h.release(); await Promise.all([deleting, login]);
+    } else {
+      h.release(); await deleting;
+      assert.equal(h.auth.accessToken(), null, 'completed deletion cannot retain A just because another account login is pending');
+      h.loginRequests[0].reject(new Error('synthetic rejected password')); await login;
+    }
+    await tick();
+    assert.equal(h.auth.accessToken(), null); assert.equal(h.ctx.authedId, null);
+    assert.equal(h.disk.has('auth'), false);
+    assert.deepEqual(Array.from(h.ctx.profiles, p => p.id), ['B']);
+    assert.deepEqual(h.events.filter(e => e.op === 'logout'), [{ op: 'logout', account: 'A' }]);
+    assert.equal(h.events.some(e => e.op === 'afterLogin'), false);
+  }
+});
+
+await test('successful replacement password credentials survive delayed deletion of their prior owner', async () => {
+  const h = await storedProfileHarness({ holdLogins: true });
+  const deleting = h.remove('A'); await tick();
+  const login = h.login('B'); await tick();
+  const replacement = h.pair('B-password'); h.loginRequests[0].resolve(replacement); await login; await tick();
+  assert.equal(h.auth.accessToken(), replacement.access_token); assert.equal(h.ctx.authedId, 'B');
+  h.release(); await deleting; await tick();
+  assert.equal(h.auth.accessToken(), replacement.access_token);
+  assert.equal(JSON.parse(h.disk.get('auth')).access_token, replacement.access_token);
+  assert.deepEqual(Array.from(h.ctx.profiles, p => p.id), ['B']);
+  assert.deepEqual(h.events.filter(e => e.op === 'logout'), []);
+  assert.equal(h.events.filter(e => e.op === 'afterLogin').length, 1);
+});
+
+await test('a newer seeded session survives an obsolete password rejection and profile deletion', async () => {
+  const h = await storedProfileHarness({ holdLogins: true });
+  const deleting = h.remove('A'); await tick();
+  const login = h.login('B'); await tick();
+  h.ctx.authedId = null; const replacement = h.pair('C-seeded'); h.auth.seed(replacement); await tick(); h.ctx.authedId = 'C';
+  h.loginRequests[0].reject(new Error('synthetic obsolete rejection')); await login;
+  h.release(); await deleting; await tick();
+  assert.equal(h.auth.accessToken(), replacement.access_token); assert.equal(h.ctx.authedId, 'C');
+  assert.equal(JSON.parse(h.disk.get('auth')).access_token, replacement.access_token);
+  assert.deepEqual(h.events.filter(e => e.op === 'logout'), []);
+  assert.equal(h.events.some(e => e.op === 'afterLogin'), false);
+});
+
+await test('consecutive failed password attempts retain the original owner until its deletion clears auth', async () => {
+  for (const order of ['both-reject-before-delete', 'delete-between-rejections', 'delete-before-rejections']) {
+    const h = await storedProfileHarness({ holdLogins: true });
+    const deleting = h.remove('A'); await tick();
+    const first = h.login('B'); await tick(); const second = h.login('B'); await tick();
+    assert.equal(h.loginRequests.length, 2); assert.equal(h.ctx.authedId, 'A');
+    assert.equal(h.auth.accessToken(), h.pair('A').access_token);
+    if (order === 'delete-before-rejections') { h.release(); await deleting; }
+    h.loginRequests[0].reject(new Error('synthetic obsolete password')); await tick();
+    assert.equal(h.auth.accessToken(), null, 'even an obsolete UI request must clear its still-owned removed account');
+    if (order === 'delete-between-rejections') { h.release(); await deleting; }
+    h.loginRequests[1].reject(new Error('synthetic latest password')); await tick();
+    if (order === 'both-reject-before-delete') { h.release(); await deleting; }
+    await Promise.all([first, second]);
+    await tick();
+    assert.equal(h.auth.accessToken(), null); assert.equal(h.ctx.authedId, null); assert.equal(h.disk.has('auth'), false);
+    assert.deepEqual(h.events.filter(e => e.op === 'logout'), [{ op: 'logout', account: 'A' }]);
+    assert.equal(h.events.some(e => e.op === 'afterLogin'), false);
+    assert.deepEqual(Array.from(h.ctx.profiles, p => p.id), ['B']);
+  }
+});
+
+await test('fresh credential installation detaches its prior profile owner before any identity binding', async () => {
+  const h = await storedProfileHarness();
+  const original = h.ctx.profiles.find(p => p.id === 'A').token.access_token;
+  const replacement = h.pair('B-fresh'); h.auth.seed(replacement); await tick();
+  assert.equal(h.ctx.authedId, null, 'fresh credentials await identity binding without inheriting the previous profile owner');
+  assert.equal(h.ctx.profiles.find(p => p.id === 'A').token.access_token, original, 'fresh token never overwrites another saved profile');
+  const deleting = h.remove('A'); await tick(); h.release(); await deleting; await tick();
+  assert.equal(h.auth.accessToken(), replacement.access_token);
+  assert.equal(JSON.parse(h.disk.get('auth')).access_token, replacement.access_token);
+  assert.deepEqual(h.events.filter(e => e.op === 'logout'), []);
+});
+
+await test('profile resume binds the new owner after fresh seed and persists refresh only to that profile', async () => {
+  const h = await storedProfileHarness();
+  const original = h.ctx.profiles.find(p => p.id === 'A').token.access_token;
+  h.profiles.setActiveId('B');
+  const resuming = h.ctx.resumeProfile(h.ctx.profiles.find(p => p.id === 'B')); await tick();
+  assert.equal(h.ctx.authedId, 'B', 'fresh seed must run before binding the resumed owner');
+  assert.equal(h.ctx.profiles.find(p => p.id === 'A').token.access_token, original);
+  assert.equal(h.ctx.profiles.find(p => p.id === 'B').token.access_token, h.pair('restored').access_token);
+  assert.equal(h.writes.length, 1, 'refresh queues one owning-profile snapshot');
+  assert.equal(h.writes[0].find(p => p.id === 'A').token.access_token, original);
+  assert.equal(h.writes[0].find(p => p.id === 'B').token.access_token, h.pair('restored').access_token);
+  h.release(); await resuming; await tick();
+  assert.equal(JSON.parse(h.disk.get('auth')).access_token, h.pair('restored').access_token);
+  assert.equal(JSON.parse(h.disk.get('profiles')).find(p => p.id === 'B').token.access_token, h.pair('restored').access_token);
+  assert.deepEqual(h.events.filter(e => e.op === 'logout'), []);
+  assert.equal(h.events.filter(e => e.op === 'afterLogin').length, 1);
 });
 
 console.log(`legacy UI audit: ${tests.length} checks passed`);

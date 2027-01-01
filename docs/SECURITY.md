@@ -192,13 +192,27 @@ parser decodes `%25`→`%` once and does not re-scan) and passes the client guar
 assumed a single server decode. This repair pass did not re-test the deployed
 server, so that historical assumption is not current proof of non-reachability.
 
-The one read-heavy path is the **problems index**. The Problems page has progress
-filters (solved / attempted / untouched), and the public API exposes no per-user
-solved state — so on first visit delcc reads the public problem list page by page
-(five requests in flight, short-page detection, hard page cap), plus your own
-`solved_problems` and your own submissions. That index lives in memory only, is
-dropped when delcc closes, and enables the filters once it completes; until then
-the filters are visibly disabled with a progress line. No storage key is written.
+The default TMATH **Problems page normally uses server pagination**. Search, topic,
+group and progress filters are sent to the API; row progress comes from the server's
+`user_progress` field. Progress filters remain usable without a client catalogue.
+Selecting a global column sort (code, name, topic, points or solver count), including
+a saved sort on a later visit, can instead start a read-heavy catalogue scan. It
+reads up to 300 problem-list pages and, after a complete list, your public profile's
+`solved_problems` and up to 50 pages of your own submissions, at 100 rows per page.
+Short pages/end-of-list responses stop the walk; unrecovered errors stop further
+scheduling and leave the index incomplete. These page caps bound scheduling, not
+the number of HTTP attempts: 429/5xx responses have bounded retries with backoff.
+Scans share adaptive concurrency that decreases after 429 responses; this does
+not guarantee that the server will never rate-limit the client.
+
+The index is kept only in memory, associated with the signed-in account and
+invalidated after 60 seconds when the Problems page next renders, on explicit
+refresh and relevant submission/navigation/session changes. An interrupted
+incomplete scan is discarded. Global sorting uses a complete compatible index;
+while it is unavailable, the page still uses server results and shows an indexing
+or unavailable notice. No catalogue is written to persistent storage; the sort
+preference itself is saved. See `src/tmath/app.ts` for the precise invalidation,
+fallback and scan-attempt rules.
 
 ## Authentication and recovery data at rest — the honest picture (0.3.62-alpha source, updated 2026-12-21)
 
@@ -236,6 +250,11 @@ stored session (secure-store blob and localStorage keys).
 - drafts/filters/preferences: `localStorage` keys, all prefixed `delcc-`
   (drafts, preferences, sidebar, sort orders, subs filters, the active-profile
   pointer)
+- Local testcase pools use plain `localStorage` keys `cph-tc:<problemCode>` and
+  are shared by problem code across layouts, not isolated by account. They are
+  not uploaded by the local runner. Empty expected output and an unscored case
+  have different meanings; older empty entries need deliberate user review. See
+  [testcase expectation and upgrade guidance](TESTCASE-EXPECTATIONS.md).
 - pending contest recovery: `submission-intents.bin` in the DPAPI store on desktop; the
   exact source, UUID idempotency key, contest/problem/language and participation ID are
   bounded to four records and seven days, filtered by the current username, and removed

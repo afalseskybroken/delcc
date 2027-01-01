@@ -788,6 +788,7 @@ function legacyProfileActionOwner() {
     && login === legacyLoginGeneration && owner === authedId && selection === activeId();
 }
 auth.onTokenChange((t) => {
+  if (auth.currentSaveKind() === "fresh") { authedId = null; return; }
   if (!t || !authedId) return;
   const p = profiles.find((x) => x.id === authedId);
   if (p) { p.token = t; p.needsReauth = false; return setProfList(upsertProfile(profList(), p)); }
@@ -803,6 +804,17 @@ async function doLogout() {
   const clearing = auth.logout();
   const session = auth.sessionVersion();
   const cleared = await Promise.all([clearing, profileCleared]);
+  // A second deletion may have queued another complete profile snapshot while
+  // the first deletion/logout waited. Drain through the newest snapshot before
+  // replacing its status nodes, so a late failure remains visible after render.
+  let pending = legacyProfileSave;
+  while (pending) {
+    const durable = await pending;
+    if (session !== auth.sessionVersion() || auth.accessToken()) return;
+    cleared[1] = durable; // the latest full snapshot covers earlier profile writes
+    if (pending === legacyProfileSave) break;
+    pending = legacyProfileSave;
+  }
   if (session !== auth.sessionVersion() || auth.accessToken()) return;
   cphResetFor(null);
   S.contest = S.problem = null; S.mode = null; S.part = null; joined = false;
@@ -815,8 +827,8 @@ async function doLogout() {
 async function resumeProfile(p: Profile) {
   p = { ...p };
   const attempt = ++legacyLoginGeneration, view = viewGen;
-  authedId = p.id;
   auth.seed(p.token);
+  authedId = p.id;
   const session = auth.sessionVersion();
   const alive = () => attempt === legacyLoginGeneration && view === viewGen && session === auth.sessionVersion();
   // validates + rotates; listener persists the new pair. A refresh failure is
@@ -846,7 +858,8 @@ async function resumeProfile(p: Profile) {
 }
 
 function profList(): Profile[] { return profiles; }
-function setProfList(l: Profile[]): Promise<boolean> { profiles = l; return saveProfiles(l); }
+let legacyProfileSave: Promise<boolean> | null = null;
+function setProfList(l: Profile[]): Promise<boolean> { profiles = l; return legacyProfileSave = saveProfiles(l); }
 function activeProfile(): Profile | undefined {
   return profiles.find((x) => x.id === activeId()) ?? profiles[0];
 }
@@ -1024,13 +1037,20 @@ async function doStepLogin() {
   const alive = () => attempt === legacyLoginGeneration && view === viewGen && session === auth.sessionVersion();
   const login = async (password: string): Promise<boolean> => {
     if (!alive()) return false;
+    const owner = authedId, credentials = auth.getToken();
     const pending = auth.login(name, password);
     session = auth.sessionVersion();
-    await pending;
+    try { await pending; }
+    catch (e) {
+      // Failed requests advance the intent version without replacing credentials.
+      // Their cleanup must survive UI changes, but never clear a newer token.
+      if (credentials && credentials === auth.getToken() && owner && owner === authedId
+        && !profiles.some((p) => p.id === owner)) await doLogout();
+      throw e;
+    }
     return alive();
   };
   try {
-    authedId = null;
     let p = profiles.find((x) => x.username === name);
     if (p) p = { ...p }; // crypto continuations never mutate the live profile before ownership is rechecked
     let usedSaved = false;
@@ -1101,20 +1121,26 @@ function wireConfig() {
     const id = ($("cfgProf") as HTMLSelectElement).value;
     if (!id) return;
     const owns = legacyProfileActionOwner(), status = $("cfgMsg");
+    const session = auth.sessionVersion(), owner = authedId, credentials = auth.getToken();
+    // Unrelated profile actions may supersede repainting, but cannot cancel
+    // credential cleanup for this same authenticated session. A replacement
+    // login installs a different token; pending/failed login intents retain the
+    // old token object, while a refresh may rotate it within the same version.
+    const ownsSession = () => owner === id && owner === authedId
+      && (session === auth.sessionVersion() || (credentials !== null && credentials === auth.getToken()));
     const name = profiles.find((p) => p.id === id)?.username ?? id;
     const durable = await setProfList(profList().filter((p) => p.id !== id));
+    if (ownsSession()) {
+      if (activeId() === id) setActiveId(null);
+      await doLogout();
+      return;
+    }
     if (!owns()) {
       status.textContent = durable ? `profile ${name} deleted.` : `Profile deletion for ${name} could not be saved. Retry before closing.`;
       status.className = durable ? "" : "err";
       return;
     }
-    if (activeId() === id) {
-      setActiveId(null);
-      const clearing = doLogout(), logoutSession = auth.sessionVersion();
-      await clearing;
-      if (!durable && logoutSession === auth.sessionVersion() && !auth.accessToken()) msg("authmsg", "Profile deletion could not be saved. The saved login may return after restart.", "err");
-      return;
-    }
+    if (activeId() === id) setActiveId(null);
     paintCfg(); paintProfiles();
     msg("cfgMsg", durable ? "profile deleted." : "Profile deletion could not be saved. Retry before closing.", durable ? "" : "err");
   };

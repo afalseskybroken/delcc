@@ -439,6 +439,34 @@ test('Explicit empty expectations remain distinct from unscored cases through im
  assert.deepEqual(plain(c.loadCases('again').map(x=>x.expected)),[null,'']);
 });
 
+test('Historical version-1 blank expectations require explicit review and retain intentional no-output checks',async()=>{
+ const original=JSON.stringify([
+  {id:'legacy-blank',input:'unknown old answer',expected:''},
+  {id:'intentional-blank',input:'must print nothing',expected:''},
+  {id:'unscored',input:'input only',expected:null},
+ ]);
+ const storage=new Map([['cph-tc:upgrade',original]]);
+ const f=await fixture(['cph'],{storage});const c=f.get('cph');
+ const rows=c.loadCases('upgrade');
+ assert.deepEqual(plain(rows.map(x=>x.expected)),['','',null]);
+ assert.equal(storage.get('cph-tc:upgrade'),original,'reading must not rewrite ambiguous historical data');
+ const backup=c.exportCasePool('upgrade');
+ assert.equal(JSON.parse(backup).version,1);
+ assert.deepEqual(JSON.parse(backup).cases.map(x=>x.expected),['','',null]);
+ // Corrected reimport is append-only: it cannot identify and remove an old
+ // scored-empty row merely because the same input now has no known answer.
+ assert.equal(c.importCasePool('upgrade',JSON.stringify({format:'delcc-cases',version:1,cases:[{input:'unknown old answer',expected:null}]})).added,1);
+ assert.deepEqual(plain(c.loadCases('upgrade').filter(x=>x.input==='unknown old answer').map(x=>x.expected)),['',null]);
+ // The user reviews the old row and explicitly marks only that row unscored.
+ const reviewed=c.loadCases('upgrade');reviewed.find(x=>x.id==='legacy-blank').expected=null;
+ assert.equal(c.saveCases('upgrade',reviewed),true);
+ assert.deepEqual(plain(c.loadCases('upgrade').map(x=>x.expected)),[null,'',null,null]);
+ assert.equal(c.importCasePool('reviewed',c.exportCasePool('upgrade')).added,3);
+ assert.deepEqual(plain(c.loadCases('reviewed').map(x=>x.expected)),[null,'',null]);
+ assert.equal(c.importCasePool('backup',backup).added,3);
+ assert.deepEqual(plain(c.loadCases('backup').map(x=>x.expected)),['','',null]);
+});
+
 test('Public and homework successful receipts retain encoded destinations, payloads and IDs',async()=>{
  for(const homework of [false,true]) {
   const calls=[],receipt={submission_id:314,detail:'accepted'};
