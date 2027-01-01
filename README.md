@@ -68,7 +68,7 @@ Before running `delcc.exe`, compare its full SHA-256 with `hash.txt` for that ex
 
 This heading describes unreleased source. The prerelease verified on January 1,
 2027 is v0.3.63a-alpha; see its [release receipt](docs/RELEASE-2027-01-01.md).
-The [new assessment follow-up](docs/ASSESSMENT-2027-01-01-W4.md) records the
+The [new assessment follow-up](docs/ASSESSMENT-2027-01-01-W5.md) records the
 subsequent source repairs and remaining work. Existing release assets are unchanged.
 
 Login (+ Google flow) → contests → workspace → problem → submit → verdict

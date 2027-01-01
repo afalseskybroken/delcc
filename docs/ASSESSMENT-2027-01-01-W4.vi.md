@@ -2,6 +2,10 @@
 
 *English: [ASSESSMENT-2027-01-01-W4.md](ASSESSMENT-2027-01-01-W4.md).*
 
+Tiếp theo: [đợt 5](ASSESSMENT-2027-01-01-W5.vi.md) ghi lỗi fixture Linux
+thực tế và sửa ba lỗi giao diện cũ còn lại. Kết quả local bên dưới không
+chứng minh run hosted đã thất bại đó đạt.
+
 Báo cáo mới xem commit `a75e60e315401480b04e8dba9b02414adbfd93c4`, nguồn
 của v0.3.63a-alpha đã phát hành. Đợt này đối chiếu lỗi cụ thể, giới hạn thiết
 kế và phần chưa kiểm chứng. Mã nguồn chuyển sang **0.3.64-alpha**, chưa có

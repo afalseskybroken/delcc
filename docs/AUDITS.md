@@ -7,6 +7,14 @@ named revisions. A historical “clean” verdict is limited by its method, fixt
 and observation date; it does not establish that the current source or an older
 released binary is defect-free. Corrections and later findings remain visible.
 
+## Assessment follow-ups — January 1, 2027
+
+[Wave 4](ASSESSMENT-2027-01-01-W4.md) records durability, progress, toolchain,
+worker and CI repairs. [Wave 5](ASSESSMENT-2027-01-01-W5.md) corrects its
+remaining WIP profile races, legacy import semantics and portable native
+fixtures. The old run's Linux failure is retained; source and release
+verification have separate receipts.
+
 ## Assessment follow-ups — December 30–31, 2026
 
 [Initial adjudication](ASSESSMENT-2026-12-30.md) and [second-wave repairs](ASSESSMENT-2026-12-31.md) cover the opt-in updater, source-execution consent, signing isolation, failure visibility, profile markup and remote-media preference. Source checks and exact build receipts are distinct from released binaries.

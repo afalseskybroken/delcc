@@ -2,6 +2,10 @@
 
 *Tiếng Việt: [ASSESSMENT-2027-01-01-W4.vi.md](ASSESSMENT-2027-01-01-W4.vi.md).*
 
+Follow-up: [wave 5](ASSESSMENT-2027-01-01-W5.md) records the actual Linux
+fixture failures and repairs three remaining legacy-layout defects. The
+earlier local verification below does not establish that failed hosted run.
+
 The new independent assessment reviewed commit
 `a75e60e315401480b04e8dba9b02414adbfd93c4`, the source of the published
 v0.3.63a-alpha release. This follow-up adjudicates its concrete claims and

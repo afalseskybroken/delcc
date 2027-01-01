@@ -31,7 +31,7 @@ function importHarness({rows=[],detail}={}){
     cphImportState:{page:1,remaining:[],exhausted:false,active:false},
     auth:{accessToken:()=> 'token',sessionVersion:()=>9},
     api:{submissions:async(_token,query)=>{assert.equal(query.page_size,20);return rows;},submission:async(_token,id)=>{details.push(id);return detail(id);}},
-    cph:{newCase:()=>({id:`id-${++nextId}`,input:'',expected:''}),saveCases:(code,cases)=>{saved.push([code,structuredClone(cases)]);return true;}},
+    cph:{newCase:()=>({id:`id-${++nextId}`,input:'',expected:null}),saveCases:(code,cases)=>{saved.push([code,structuredClone(cases)]);return true;}},
     ApiError:class ApiError extends Error{constructor(status){super('fixture');this.status=status;}},
     $:elements.$,window:{setTimeout,clearTimeout},clearTimeout,
     renderCphCases(){},humanError:String,paintCphStatus:async()=>{},
@@ -169,6 +169,158 @@ await test('Legacy cases explicitly toggle empty expected output and unscored st
   expected.oninput();assert.equal(state.cases[0].expected,'answer');
   checkbox.checked=false;checkbox.onchange();assert.equal(state.cases[0].expected,null);
   assert.match(host.innerHTML,/data-field="expected"[^>]* disabled/);assert.equal(saves,3);
+});
+
+await test('submission import preserves unavailable, empty and fallback answers through save and scoring', async () => {
+  const cases = [
+    { input: 'missing' }, { input: 'null', output: null }, { input: 'invalid', output: 3 },
+    { input: 'empty', output: '', answer: 'must not replace empty' },
+    { input: 'fallback', output: null, answer: 'answer' },
+    { input: 'same' }, { input: 'same', answer: null }, { input: 'same', output: '' },
+  ];
+  const h = importHarness({ rows: [{ id: 1, problem: 'A' }],
+    detail: async () => ({ id: 1, problem: 'A', can_view_detail: true, cases }) });
+  await h.ctx.run();
+  assert.deepEqual(h.cphUi.cases.map(c => [c.input, c.expected]), [
+    ['missing', null], ['null', null], ['invalid', null], ['empty', ''],
+    ['fallback', 'answer'], ['same', null], ['same', ''],
+  ]);
+  assert.deepEqual(h.saved.at(-1)[1].map(c => c.expected), [null, null, null, '', 'answer', null, '']);
+  const selected = [];
+  h.ctx.cphExecute = async rows => { selected.push(...rows); return { results: rows.map(c => ({ id: c.id, verdict: 'AC', time_ms: 1 })) }; };
+  vm.runInContext(compile(declaration('mockSubmit') + '\nglobalThis.mock=mockSubmit;'), h.ctx);
+  await h.ctx.mock();
+  assert.deepEqual(selected.map(c => [c.input, c.expected]), [['empty', ''], ['fallback', 'answer'], ['same', '']]);
+  assert.match(h.elements.$('cphMockOut').textContent, /3\/3 case/);
+  await h.ctx.run();
+  assert.equal(h.cphUi.cases.length, 7, 'reimport must not duplicate either expectation state');
+});
+
+// Run the actual config, selector, resume and Google handoff handlers together.
+// Only DOM, secure persistence, OAuth/network and cryptography are controlled.
+function profileHarness({ durable = true, hash } = {}) {
+  const elements = elementMap(), write = defer(), identity = defer(), refresh = defer();
+  const writes = [], logouts = [], phases = [], logins = [];
+  const pair = name => ({ access_token: `synthetic-${name}`, refresh_token: `synthetic-refresh-${name}`, access_expires_in: 3600, refresh_expires_in: 7200 });
+  let active = 'A', token = pair('A'), version = 1;
+  const profile = (id, locked) => ({ id, username: id, token: pair(id), locked, lockHash: locked ? { fixture: true } : null, savedPwEnc: null, needsReauth: false });
+  const env = { profiles: [profile('A', true), profile('B', false)], authedId: 'A',
+    legacyLoginGeneration: 0, legacyProfileActionGeneration: 0, viewGen: 1, gAbort: null, pendingUnlock: null, pendingLockPw: null, phase: 'user', joined: false,
+    S: { layout: 'wip' }, $: elements.$, document: { getElementById: elements.$ }, AbortController,
+    activeId: () => active, setActiveId: id => { active = id; },
+    saveProfiles: rows => { writes.push(structuredClone(rows)); return writes.length === 1 ? write.promise : Promise.resolve(true); },
+    upsertProfile: (rows, p) => { const i = rows.findIndex(x => x.id === p.id); if (i < 0) rows.push(p); else rows[i] = p; return rows; },
+    auth: { sessionVersion: () => version, accessToken: () => token?.access_token, getToken: () => token,
+      seed: value => { token = value; version++; }, silentRefresh: () => refresh.promise,
+      logout: async () => { logouts.push(token?.access_token); token = null; version++; return true; } },
+    api: { me: () => identity.promise },
+    vault: { hashLockPw: hash ?? (async () => ({ fixture: true })), verifyLockPw: async () => true },
+    require: id => { assert.equal(id, './lib/google'); return { googleLogin: async () => pair('B'), GoogleAbort: class extends Error {} }; },
+    msg: (id, text, cls = '') => { const el = elements.$(id); el.textContent = text; el.className = cls; },
+    setPhase: (...args) => phases.push(args), paintCfg() {}, paintProfiles() {},
+    wireAuthSimple() {}, doStepLogin() {}, humanError: String, SessionChangedError: class extends Error {}, ApiError: class extends Error {},
+    bumpView: () => { ctx.viewGen++; }, cphResetFor() {}, resetLegacyLists() {}, render() {},
+    afterLogin: async name => { logins.push(name); ctx.viewGen++; },
+  };
+  const ctx = vm.createContext(env);
+  vm.runInContext(compile(functions(['legacyProfileActionOwner', 'profList', 'setProfList', 'passPromptFor',
+    'wireGoogle', 'wireAuth', 'resumeProfile', 'doLogout', 'wireConfig']) + '\nwireAuth(); wireConfig();'), ctx);
+  elements.$('cfgProf').value = 'A';
+  phases.length = 0;
+  return { ctx, elements, write, identity, refresh, writes, logouts, phases, logins,
+    release: () => write.resolve(durable), active: () => active, token: () => token, pair,
+    select: id => { elements.$('prof').value = id; elements.$('prof').onchange(); },
+    startLock: () => { ctx.profiles.find(p => p.id === 'A').locked = false; elements.$('stepPass').value = 'synthetic-lock'; return elements.$('lockBtn').onclick(); },
+  };
+}
+
+await test('delayed deletion cannot log out the real Google identity handoff for a newer account', async () => {
+  for (const durable of [true, false]) {
+    const h = profileHarness({ durable });
+    const deleting = h.elements.$('cfgDelete').onclick();
+    const google = h.elements.$('oauthBtn').onclick();
+    await tick();
+    assert.equal(h.token().access_token, 'synthetic-B');
+    assert.equal(h.ctx.authedId, null, 'identity binding is still pending');
+    h.release(); await deleting;
+    assert.deepEqual(h.logouts, []);
+    assert.equal(h.token().access_token, 'synthetic-B');
+    assert.match(h.elements.$('cfgMsg').textContent, durable ? /A deleted/ : /A could not be saved/);
+    h.identity.resolve({ username: 'B' }); await google;
+    assert.equal(h.active(), 'B'); assert.equal(h.ctx.authedId, 'B');
+    assert.deepEqual(h.logins, ['B']);
+    assert.deepEqual(h.ctx.profiles.map(p => p.id), ['B']);
+  }
+});
+
+await test('delayed lock persistence cannot replay selection across actual profile resume or locked selection', async () => {
+  for (const locked of [false, true]) {
+    const h = profileHarness(); h.ctx.profiles[1].locked = locked;
+    const locking = h.startLock(); await tick();
+    assert.equal(h.writes.length, 1);
+    h.select('B'); const phaseCount = h.phases.length;
+    h.release(); await locking;
+    assert.equal(h.active(), 'B'); assert.equal(h.phases.length, phaseCount);
+    if (!locked) {
+      assert.equal(h.token().access_token, 'synthetic-B'); assert.equal(h.ctx.authedId, 'B');
+      h.refresh.resolve(h.pair('B')); await tick();
+      assert.deepEqual(h.logins, ['B']);
+    }
+  }
+});
+
+await test('deletion warning cannot overwrite a replacement login while the original logout finishes', async () => {
+  const h = profileHarness({ durable: false }), finishLogout = defer();
+  const logout = h.ctx.auth.logout;
+  h.ctx.auth.logout = async () => { await logout(); return finishLogout.promise; };
+  const deleting = h.elements.$('cfgDelete').onclick();
+  h.release(); await tick();
+  assert.deepEqual(h.logouts, ['synthetic-A']);
+  const google = h.elements.$('oauthBtn').onclick(); await tick();
+  h.identity.resolve({ username: 'B' }); await google;
+  finishLogout.resolve(true); await deleting;
+  assert.equal(h.token().access_token, 'synthetic-B');
+  assert.equal(h.active(), 'B'); assert.equal(h.ctx.authedId, 'B');
+  assert.equal(h.elements.$('authmsg').textContent, '');
+});
+
+await test('stale hash completion cannot mutate the live profile, clear newer input or resurrect a deleted profile', async () => {
+  for (const action of ['select', 'delete']) {
+    const hashing = defer(), h = profileHarness({ hash: () => hashing.promise });
+    const locking = h.startLock(); await tick();
+    assert.equal(h.ctx.profiles[0].locked, false, 'live profile stays unchanged while hashing');
+    if (action === 'select') h.select('B');
+    else { const deleting = h.elements.$('cfgDelete').onclick(); h.release(); await deleting; }
+    h.elements.$('stepPass').value = 'newer input';
+    hashing.resolve({ fixture: true }); await locking;
+    assert.equal(h.elements.$('stepPass').value, 'newer input');
+    if (action === 'select') { assert.equal(h.writes.length, 0); assert.equal(h.active(), 'B'); }
+    else assert.equal(h.ctx.profiles.some(p => p.id === 'A'), false);
+  }
+});
+
+await test('lock preserves refresh credentials and still reports a current failed persistence', async () => {
+  const hashing = defer(), h = profileHarness({ durable: false, hash: () => hashing.promise });
+  const locking = h.startLock(); await tick();
+  const rotated = h.pair('A-rotated'); h.ctx.profiles[0].token = rotated;
+  hashing.resolve({ fixture: true }); await tick();
+  assert.equal(h.writes[0][0].token.access_token, rotated.access_token);
+  h.release(); await locking;
+  assert.equal(h.ctx.profiles[0].locked, true); assert.equal(h.active(), 'A');
+  assert.match(h.elements.$('authmsg').textContent, /memory-only/);
+});
+
+await test('config hashing and unlock verification lose ownership after deletion or selection', async () => {
+  for (const action of ['cfgSetLock', 'cfgClearLock']) {
+    const crypto = defer(), h = profileHarness({ hash: () => crypto.promise });
+    h.ctx.vault.verifyLockPw = () => crypto.promise;
+    h.elements.$('cfgLockPw').value = 'synthetic-lock';
+    const changing = h.elements.$(action).onclick(); await tick();
+    const deleting = h.elements.$('cfgDelete').onclick(); h.release(); await deleting;
+    crypto.resolve(action === 'cfgClearLock' ? true : { fixture: true }); await changing;
+    assert.equal(h.ctx.profiles.some(p => p.id === 'A'), false);
+    assert.equal(h.writes.length, 1);
+  }
 });
 
 console.log(`legacy UI audit: ${tests.length} checks passed`);

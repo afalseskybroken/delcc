@@ -67,7 +67,7 @@ Trước khi chạy `delcc.exe`, đối chiếu SHA-256 đầy đủ với `hash
 
 Tiêu đề mô tả source chưa phát hành. Prerelease đã kiểm ngày 1 tháng 1 năm
 2027 là v0.3.63a-alpha; xem [biên bản release](docs/RELEASE-2027-01-01.vi.md).
-[Đối chiếu đánh giá mới](docs/ASSESSMENT-2027-01-01-W4.vi.md) ghi các sửa đổi
+[Đối chiếu đánh giá mới](docs/ASSESSMENT-2027-01-01-W5.vi.md) ghi các sửa đổi
 nguồn tiếp theo và việc còn lại. Không đổi asset Release hiện có.
 
 Đăng nhập (+ luồng Google) → thi → workspace → bài tập → nộp bài → poll kết

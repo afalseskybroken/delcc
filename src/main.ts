@@ -777,6 +777,16 @@ let pendingLockPw: string | null = null; // bridges the two-step unlock so step 
 
 let authedId: string | null = null; // profile that owns the live session
 let legacyLoginGeneration = 0;
+let legacyProfileActionGeneration = 0;
+
+function legacyProfileActionOwner() {
+  const action = ++legacyProfileActionGeneration, view = viewGen;
+  const session = auth.sessionVersion(), login = legacyLoginGeneration;
+  const active = activeId(), owner = authedId;
+  return (selection = active) => action === legacyProfileActionGeneration
+    && view === viewGen && session === auth.sessionVersion()
+    && login === legacyLoginGeneration && owner === authedId && selection === activeId();
+}
 auth.onTokenChange((t) => {
   if (!t || !authedId) return;
   const p = profiles.find((x) => x.id === authedId);
@@ -912,6 +922,7 @@ function wireAuth() {
     } else setPhase("pass", passPromptFor(cur));
   }
   sel.onchange = () => {
+    legacyProfileActionGeneration++;
     const p = profiles.find((x) => x.id === sel.value);
     if (!p) return;
     setActiveId(p.id);
@@ -926,7 +937,11 @@ function wireAuth() {
   ($("lockBtn") as HTMLButtonElement).onclick = async () => {
     const name = uEl.value.trim();
     if (!name) return;
+    const owns = legacyProfileActionOwner();
+    const password = pEl.value;
+    const alive = () => owns() && uEl.value.trim() === name && pEl.value === password;
     let p = profiles.find((x) => x.username === name);
+    if (p) p = { ...p }; // no live mutation while password hashing or verification is pending
     if (!p) {
       if (!pEl.value) {
         msg("authmsg", "type the lock password first — it guards the baked-in login.", "err");
@@ -935,10 +950,15 @@ function wireAuth() {
       }
       p = { id: "p-" + Date.now().toString(36), username: name, locked: true,
             lockHash: await vault.hashLockPw(pEl.value), savedPwEnc: null, needsReauth: false, token: null };
+      if (!alive()) return;
       pEl.value = "";
     } else if (!p.locked) {
       p.locked = true;
-      if (pEl.value) { p.lockHash = await vault.hashLockPw(pEl.value); p.savedPwEnc = null; pEl.value = ""; }
+      if (pEl.value) {
+        p.lockHash = await vault.hashLockPw(pEl.value);
+        if (!alive()) return;
+        p.savedPwEnc = null; pEl.value = "";
+      }
       else if (!p.lockHash) {
         msg("authmsg", "type the lock password first — it guards the baked-in login.", "err");
         setPhase("pass", "new lock password");
@@ -948,7 +968,9 @@ function wireAuth() {
       // F03: removing an armed lock proves the lock password first — a click must
       // never strip the gate off a stored session.
       if (!pEl.value) { msg("authmsg", "type the lock password to remove the lock.", "err"); setPhase("pass", "lock password"); return; }
-      if (!(await vault.verifyLockPw(pEl.value, p.lockHash))) { msg("authmsg", "wrong lock password — lock stays.", "err"); return; }
+      const verified = await vault.verifyLockPw(pEl.value, p.lockHash);
+      if (!alive()) return;
+      if (!verified) { msg("authmsg", "wrong lock password — lock stays.", "err"); return; }
       p.locked = false; p.lockHash = null; p.savedPwEnc = null; // locking = forgetting — see lib/vault.ts
       pEl.value = "";
     } else {
@@ -959,9 +981,15 @@ function wireAuth() {
         return;
       }
       p.lockHash = await vault.hashLockPw(pEl.value);
+      if (!alive()) return;
       pEl.value = "";
     }
-    const durable = await setProfList(upsertProfile(profList(), p)); setActiveId(p.id);
+    // A refresh can rotate credentials without changing session ownership.
+    const current = profiles.find((x) => x.id === p.id);
+    if (current) { p.token = current.token; p.needsReauth = current.needsReauth; }
+    setActiveId(p.id); // select now; a delayed write must never replay this selection
+    const durable = await setProfList(upsertProfile(profList(), p));
+    if (!owns(p.id) || uEl.value.trim() !== name) return;
     paintProfiles(); setPhase("pass", passPromptFor(p));
     if (!durable) msg("authmsg", "Profile change is memory-only: saving failed. Retry before closing.", "err");
   };
@@ -1072,11 +1100,19 @@ function wireConfig() {
   ($("cfgDelete") as HTMLButtonElement).onclick = async () => {
     const id = ($("cfgProf") as HTMLSelectElement).value;
     if (!id) return;
+    const owns = legacyProfileActionOwner(), status = $("cfgMsg");
+    const name = profiles.find((p) => p.id === id)?.username ?? id;
     const durable = await setProfList(profList().filter((p) => p.id !== id));
+    if (!owns()) {
+      status.textContent = durable ? `profile ${name} deleted.` : `Profile deletion for ${name} could not be saved. Retry before closing.`;
+      status.className = durable ? "" : "err";
+      return;
+    }
     if (activeId() === id) {
       setActiveId(null);
-      await doLogout();
-      if (!durable) msg("authmsg", "Profile deletion could not be saved. The saved login may return after restart.", "err");
+      const clearing = doLogout(), logoutSession = auth.sessionVersion();
+      await clearing;
+      if (!durable && logoutSession === auth.sessionVersion() && !auth.accessToken()) msg("authmsg", "Profile deletion could not be saved. The saved login may return after restart.", "err");
       return;
     }
     paintCfg(); paintProfiles();
@@ -1085,28 +1121,39 @@ function wireConfig() {
   ($("cfgSetLock") as HTMLButtonElement).onclick = async () => {
     const id = ($("cfgProf") as HTMLSelectElement).value;
     const v = ($("cfgLockPw") as HTMLInputElement).value;
-    const p = profiles.find((x) => x.id === id);
-    if (!p || !v) { msg("cfgMsg", "pick a profile and type the new lock password.", "err"); return; }
+    const original = profiles.find((x) => x.id === id);
+    if (!original || !v) { msg("cfgMsg", "pick a profile and type the new lock password.", "err"); return; }
+    const owns = legacyProfileActionOwner(), p = { ...original };
     p.locked = true; p.lockHash = await vault.hashLockPw(v);
+    if (!owns() || ($("cfgProf") as HTMLSelectElement).value !== id || ($("cfgLockPw") as HTMLInputElement).value !== v) return;
+    p.token = profiles.find((x) => x.id === id)?.token ?? null;
+    p.needsReauth = profiles.find((x) => x.id === id)?.needsReauth ?? p.needsReauth;
     p.savedPwEnc = null; // new key — old savedPwEnc (if any) can't be decrypted with it, next login re-saves
     ($("cfgLockPw") as HTMLInputElement).value = "";
     const durable = await setProfList(upsertProfile(profList(), p));
+    if (!owns()) return;
     paintCfg(); paintProfiles();
     msg("cfgMsg", durable ? `lock set on ${p.username}.` : "Lock change is memory-only: saving failed. Retry before closing.", durable ? "ok" : "err");
   };
   ($("cfgClearLock") as HTMLButtonElement).onclick = async () => {
     const id = ($("cfgProf") as HTMLSelectElement).value;
     const v = ($("cfgLockPw") as HTMLInputElement).value;
-    const p = profiles.find((x) => x.id === id);
-    if (!p) return;
+    const original = profiles.find((x) => x.id === id);
+    if (!original) return;
+    const owns = legacyProfileActionOwner(), p = { ...original };
     // F03 (site 2): removing an armed lock proves the lock password first.
     if (p.lockHash) {
       if (!v) { msg("cfgMsg", "type that profile's lock password to remove the lock.", "err"); return; }
-      if (!(await vault.verifyLockPw(v, p.lockHash))) { msg("cfgMsg", "wrong lock password — lock stays.", "err"); return; }
+      const verified = await vault.verifyLockPw(v, p.lockHash);
+      if (!owns() || ($("cfgProf") as HTMLSelectElement).value !== id || ($("cfgLockPw") as HTMLInputElement).value !== v) return;
+      if (!verified) { msg("cfgMsg", "wrong lock password — lock stays.", "err"); return; }
       ($("cfgLockPw") as HTMLInputElement).value = "";
     }
     p.locked = false; p.lockHash = null; p.savedPwEnc = null; // locking = forgetting — see lib/vault.ts
+    p.token = profiles.find((x) => x.id === id)?.token ?? null;
+    p.needsReauth = profiles.find((x) => x.id === id)?.needsReauth ?? p.needsReauth;
     const durable = await setProfList(upsertProfile(profList(), p));
+    if (!owns()) return;
     paintCfg(); paintProfiles();
     msg("cfgMsg", durable ? `lock removed from ${p.username} — saved login was tied to it, log in again next time.` : "Lock change is memory-only: saving failed. Retry before closing.", durable ? "ok" : "err");
   };
@@ -1951,7 +1998,7 @@ function cphNormalizeKey(s: string): string {
 }
 
 function cphCphKeyFor(c: cph.CphCase): string {
-  return JSON.stringify([cphNormalizeKey(c.input), cphNormalizeKey(c.expected || "")]);
+  return JSON.stringify([cphNormalizeKey(c.input), c.expected == null ? null : cphNormalizeKey(c.expected)]);
 }
 
 function collectImportedCases(cs: unknown[], pool: cph.CphCase[], seen: Set<string>, limit: number) {
@@ -1963,7 +2010,7 @@ function collectImportedCases(cs: unknown[], pool: cph.CphCase[], seen: Set<stri
     const rawExpected = row.output ?? row.answer;
     if (typeof input !== "string" || input.length > CASE_TEXT_LIMIT) continue;
     if (typeof rawExpected === "string" && rawExpected.length > CASE_TEXT_LIMIT) continue;
-    const cand = { ...cph.newCase(), input, expected: typeof rawExpected === "string" ? rawExpected : "" };
+    const cand = { ...cph.newCase(), input, expected: typeof rawExpected === "string" ? rawExpected : null };
     const k = cphCphKeyFor(cand);
     if (seen.has(k)) continue;
     seen.add(k);
