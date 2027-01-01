@@ -60,20 +60,27 @@ async function readStore(): Promise<Store> {
   }
   let intents: PendingSubmissionIntent[] = [];
   let rewrite = false;
-    if (raw && byteLength(raw) <= MAX_STORE_BYTES) {
-    try {
-      const parsed = JSON.parse(raw) as Partial<Store>;
-      if (parsed?.version === 1 && Array.isArray(parsed.intents)) {
-        intents = parsed.intents.slice(0, MAX_INTENTS).filter(validIntent).filter(freshIntent);
-        rewrite = intents.length !== parsed.intents.length;
-      }
-    } catch { /* corrupt local recovery data is ignored, never executed */ }
+  if (raw !== null) {
+    if (typeof raw !== "string" || byteLength(raw) > MAX_STORE_BYTES) throw new Error("Pending submission recovery data exceeds its safety limit; no record was changed.");
+    let parsed: Partial<Store>;
+    try { parsed = JSON.parse(raw) as Partial<Store>; }
+    catch { throw new Error("Pending submission recovery data is corrupt; no record was changed."); }
+    if (parsed?.version !== 1 || !Array.isArray(parsed.intents) || parsed.intents.length > MAX_INTENTS || !parsed.intents.every(validIntent)) {
+      throw new Error("Pending submission recovery data is invalid; no record was changed.");
+    }
+    const ids = new Set(parsed.intents.map(x => x.id.toLowerCase()));
+    if (ids.size !== parsed.intents.length) throw new Error("Pending submission recovery data contains duplicate IDs; no record was changed.");
+    intents = parsed.intents.filter(freshIntent).map(x => ({ ...x }));
+    rewrite = intents.length !== parsed.intents.length;
   }
-  cache = { version: 1, intents };
+  const next: Store = { version: 1, intents };
   if (rewrite) {
-    try { await persist(cache); } catch { /* retain the filtered view if cleanup is unavailable */ }
+    try { await persist(next); } catch { /* retain the expired-record-free view if cleanup is unavailable */ }
   }
-  return cache;
+  // Publish only after the expiry cleanup settles. A concurrent save must await
+  // this read rather than race a late cleanup write with its new recovery data.
+  cache = next;
+  return next;
   })();
   const pendingRead = readChain;
   try { return await pendingRead; }
@@ -111,7 +118,17 @@ export function savePendingSubmissionIntent(intent: PendingSubmissionIntent): Pr
   return serialized(async () => {
     if (!validIntent(intent) || !freshIntent(intent)) throw new Error("Pending submission recovery data is invalid or expired; no submission was sent.");
     const current = await readStore();
-    const intents = current.intents.filter(x => x.id !== intent.id || x.owner.toLocaleLowerCase("en-US") !== intent.owner.toLocaleLowerCase("en-US"));
+    const existing = current.intents.find(x => x.id.toLowerCase() === intent.id.toLowerCase());
+    if (existing) {
+      if (existing.owner.toLocaleLowerCase("en-US") !== intent.owner.toLocaleLowerCase("en-US")) {
+        throw new Error("Pending submission ID is already owned by another account.");
+      }
+      if (existing.contestKey !== intent.contestKey || existing.problemCode !== intent.problemCode || existing.languageKey !== intent.languageKey || existing.participationId !== intent.participationId || existing.source !== intent.source) {
+        throw new Error("Pending submission ID already has a different retry payload.");
+      }
+      return; // Re-saving the same intent preserves its original recovery bytes.
+    }
+    const intents = current.intents;
     if (intents.length >= MAX_INTENTS) throw new Error("There are too many unresolved submissions. Resolve one before submitting again.");
     await persist({ version: 1, intents: [...intents, { ...intent }] });
   });

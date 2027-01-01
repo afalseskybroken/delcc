@@ -58,6 +58,45 @@ test('Pending-intent cache reload observes a persisted browser record',async()=>
  await m.savePendingSubmissionIntent(intent);m.resetPendingSubmissionIntentCacheForTests();
  assert.deepEqual(plain(await m.listPendingSubmissionIntents('alice')),[intent]);
 });
+
+test('Unreadable pending-intent stores reject every mutation without replacing recovery bytes',async()=>{
+ const key='delcc-submission-intents-v1',id='9a7b317f-e038-4c76-aed4-72fdd399410a';
+ const intent={id,owner:'Alice',contestKey:'c',problemCode:'p',languageKey:'PY3',participationId:1,source:'print(1)',createdAt:Date.now()};
+ const invalid=[['empty',''],['oversized','x'.repeat(248*1024+1)],['corrupt JSON','{broken'],['unknown version',JSON.stringify({version:2,intents:[intent]})],['wrong root','null'],['missing rows',JSON.stringify({version:1})],['invalid row',JSON.stringify({version:1,intents:[intent,{id:'bad'}]})],['too many rows',JSON.stringify({version:1,intents:Array.from({length:5},()=>intent)})],['duplicate IDs',JSON.stringify({version:1,intents:[intent,{...intent,id:id.toUpperCase()}]})]];
+ const failures=[];
+ for(const native of[false,true])for(const[name,raw]of invalid){
+  const storage=new Map([[key,raw]]);let durable=raw,writes=0;
+  const stubs=native?{'./transport':{shellInvoke:async()=>async(command,args)=>{if(command==='secure_get')return durable;assert.equal(command,'secure_put');writes++;durable=args.plaintext;}}}:{};
+  const f=await fixture(['submission-intents'],{storage,stubs}),m=f.get('submission-intents');
+  const operations=[()=>m.listPendingSubmissionIntents('alice'),()=>m.savePendingSubmissionIntent({...intent,id:'4c0a22df-965e-4a5b-877b-5b8b4e587822'}),()=>m.acknowledgePendingSubmissionIntent(id,'alice')];
+  for(let i=0;i<operations.length;i++){try{await operations[i]();failures.push(`${native?'secure':'browser'} ${name}: operation ${i} accepted`);}catch(error){if(!/recovery data.*no record was changed/i.test(error.message))failures.push(`${native?'secure':'browser'} ${name}: operation ${i} gave an unrelated error`);}}
+  if((native?durable:storage.get(key))!==raw||writes!==0)failures.push(`${native?'secure':'browser'} ${name}: recovery bytes replaced`);
+  if(!native){storage.set(key,JSON.stringify({version:1,intents:[intent]}));if(JSON.stringify(plain(await m.listPendingSubmissionIntents('alice')))!==JSON.stringify([intent]))failures.push(`browser ${name}: failed read poisoned cache`);}
+ }
+ assert.deepEqual(failures,[]);
+});
+
+test('Existing pending-intent IDs cannot acquire another owner or a different retry payload',async()=>{
+ const storage=new Map(),f=await fixture(['submission-intents'],{storage}),m=f.get('submission-intents');
+ const intent={id:'9a7b317f-e038-4c76-aed4-72fdd399410a',owner:'Alice',contestKey:'c',problemCode:'p',languageKey:'PY3',participationId:1,source:'print(1)',createdAt:Date.now()};
+ await m.savePendingSubmissionIntent(intent);const original=storage.get('delcc-submission-intents-v1');
+ for(const change of[{owner:'Bob'},{id:intent.id.toUpperCase(),owner:'Bob'},{contestKey:'other'},{problemCode:'other'},{languageKey:'cpp'},{participationId:2},{source:'print(2)'}]){await assert.rejects(m.savePendingSubmissionIntent({...intent,...change}),/already|different/i);assert.equal(storage.get('delcc-submission-intents-v1'),original);}
+ await m.savePendingSubmissionIntent({...intent,owner:'ALICE',createdAt:Date.now()+1});
+ assert.equal(storage.get('delcc-submission-intents-v1'),original);
+});
+
+test('Pending-intent expiry cleanup finishes before a concurrent durable save can publish',async()=>{
+ const cleanup=defer(),id='9a7b317f-e038-4c76-aed4-72fdd399410a';
+ const old={id,owner:'Alice',contestKey:'c',problemCode:'p',languageKey:'PY3',participationId:1,source:'old',createdAt:Date.now()-8*24*60*60*1000};
+ let durable=JSON.stringify({version:1,intents:[old]}),writes=0;
+ const f=await fixture(['submission-intents'],{stubs:{'./transport':{shellInvoke:async()=>async(command,args)=>{if(command==='secure_get')return durable;assert.equal(command,'secure_put');writes++;if(writes===1)await cleanup.promise;durable=args.plaintext;}}}}),m=f.get('submission-intents');
+ const reading=m.listPendingSubmissionIntents('alice');await flush();assert.equal(writes,1);
+ const next={...old,id:'4c0a22df-965e-4a5b-877b-5b8b4e587822',source:'new',createdAt:Date.now()};
+ const saving=m.savePendingSubmissionIntent(next);await flush();const whileHeld=writes;cleanup.resolve();
+ await Promise.all([reading,saving]);assert.equal(whileHeld,1);
+ assert.deepEqual(JSON.parse(durable).intents,[next]);
+ m.resetPendingSubmissionIntentCacheForTests();assert.deepEqual(plain(await m.listPendingSubmissionIntents('alice')),[next]);
+});
 test('Workspace reads send both opening parameters or neither',async()=>{
  const urls=[];
  const f=await fixture(['api'],{stubs:{'./device':{deviceId:()=>'device-fixture'},'./server-clock':{observeServerTime(){}},

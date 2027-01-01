@@ -191,9 +191,19 @@ vẫn có thể dùng mạng của host; restricted Run token không phải fire
   xét có chủ đích. Xem [hướng dẫn đầu ra và nâng cấp](TESTCASE-EXPECTATIONS.vi.md).
 - phục hồi bài nộp contest: `submission-intents.bin` trong secure store DPAPI trên desktop;
   source, khóa idempotency UUID, contest/bài/ngôn ngữ và participation ID được giới hạn
-  bốn bản ghi và bảy ngày, lọc theo username hiện tại, chỉ xóa sau khi người dùng xác nhận biên
-  nhận hoặc chủ động bỏ bản ghi. Trình duyệt phát triển dùng `delcc-submission-intents-v1`
+  bốn bản ghi và bảy ngày, lọc theo username hiện tại. Bản ghi hợp lệ ngoài giới hạn
+  tuổi/dung sai đồng hồ tương lai hiện có bị loại và có thể được xóa khi đọc; ngoài
+  ra chỉ xóa sau xác nhận biên nhận hoặc chủ động bỏ bản ghi. Hết hạn và bỏ bản ghi
+  không thể hủy bài nộp trên máy chấm. JSON hỏng, dữ liệu quá lớn, phiên bản không
+  hỗ trợ, quá số bản ghi, UUID trùng hoặc dòng không hợp lệ làm từ chối đọc và thao tác thay đổi
+  tiếp theo, giữ nguyên byte đã lưu. Không thay UUID đã thuộc owner khác hoặc có
+  payload gửi lại khác. Lưu lại cùng intent giữ nguyên byte ban đầu. Trình
+  duyệt phát triển dùng `delcc-submission-intents-v1`
   trong localStorage. Đây là dữ liệu phục hồi nhạy cảm, không phải token, và không ghi log.
+  Không tự retry. Xem [đối chiếu nhánh intent cũ](ASSESSMENT-2027-01-01-INTENTS.vi.md).
+  Kho không đọc được không có reset tự động hay UI phục hồi riêng: giữ bản sao
+  tệp gốc hoặc giá trị lưu trữ của trình duyệt phát triển trước khi sửa có chủ
+  đích hay điều tra hỗ trợ.
 - token + profile đã lưu: blob mã hoá DPAPI tại
   `%APPDATA%\vn.delcc.app\secure\*.bin` (như trên)
 - Với bài dùng tệp, Run tạo thư mục riêng cho từng ca kiểm thử, tách khỏi

@@ -257,10 +257,19 @@ stored session (secure-store blob and localStorage keys).
   [testcase expectation and upgrade guidance](TESTCASE-EXPECTATIONS.md).
 - pending contest recovery: `submission-intents.bin` in the DPAPI store on desktop; the
   exact source, UUID idempotency key, contest/problem/language and participation ID are
-  bounded to four records and seven days, filtered by the current username, and removed
-  only after explicit receipt acknowledgement or deliberate discard. Plain-browser development
+  bounded to four records and seven days and filtered by the current username. Valid
+  records outside the existing age/future-clock tolerance are excluded and may be
+  removed on load; otherwise removal follows receipt acknowledgement or deliberate
+  discard. Expiry and discard cannot cancel a submission on the judge. Corrupt JSON,
+  oversized data, unsupported versions, excessive record counts, duplicate UUIDs or invalid rows reject
+  reads and subsequent mutations without overwriting the stored bytes. A saved UUID
+  belonging to another owner or carrying a different retry payload cannot be replaced.
+  Re-saving an identical intent retains its original bytes. Plain-browser development
   uses `delcc-submission-intents-v1` in localStorage. This is recovery data, not a token;
-  it remains sensitive source code and is never logged.
+  it remains sensitive source code and is never logged. No retry is automatic. See the
+  [historical intent-work review](ASSESSMENT-2027-01-01-INTENTS.md). An unreadable
+  store has no automatic reset or dedicated recovery UI: preserve its raw file or
+  browser-development storage value before deliberate repair or support investigation.
 - tokens + saved profiles: DPAPI-protected blobs at
   `%APPDATA%\vn.delcc.app\secure\*.bin` (see above)
 - For file-based problems, Run creates a fresh working directory per test
