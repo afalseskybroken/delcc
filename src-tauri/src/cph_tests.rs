@@ -788,21 +788,23 @@ with open("answer.out", "w") as f:
         // pass #101: the old flat {lang: path} map and the new {overrides,
         // confirmed_fixed} document must both load; unrecognizable JSON is ignored.
         let state = CphState::default();
-        let dir = std::env::temp_dir().join(format!("delcc-cph-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = new_tmp_dir(JOB_SEQ.fetch_add(1, Ordering::SeqCst)).unwrap();
+        let old_cpp = dir.join("old-g++.exe").to_string_lossy().into_owned();
+        let python = dir.join("python.exe").to_string_lossy().into_owned();
+        let fixed_cpp = dir.join("fixed-g++.exe").to_string_lossy().into_owned();
         state.set_persist_dir(dir.clone());
         // old format
-        std::fs::write(dir.join("cph-overrides.json"), r#"{"cpp":"C:\\old\\g++.exe"}"#).unwrap();
+        std::fs::write(dir.join("cph-overrides.json"), serde_json::json!({"cpp": old_cpp}).to_string()).unwrap();
         state.load_persisted_overrides();
-        assert_eq!(lock(&state.0.allowed).overrides.get("cpp").map(String::as_str), Some(r"C:\old\g++.exe"));
+        assert_eq!(lock(&state.0.allowed).overrides.get("cpp"), Some(&old_cpp));
         // new format (overrides + confirmed_fixed)
-        std::fs::write(dir.join("cph-overrides.json"), r#"{"overrides":{"python":"C:\\new\\python.exe"},"confirmed_fixed":["C:\\MinGW\\bin\\g++.exe"]}"#).unwrap();
+        let document = serde_json::json!({"overrides": {"python": python}, "confirmed_fixed": [fixed_cpp]});
+        std::fs::write(dir.join("cph-overrides.json"), document.to_string()).unwrap();
         state.load_persisted_overrides();
         {
             let allowed = lock(&state.0.allowed);
-            assert_eq!(allowed.overrides.get("python").map(String::as_str), Some(r"C:\new\python.exe"));
-            assert!(allowed.confirmed_fixed.contains(r"C:\MinGW\bin\g++.exe"));
+            assert_eq!(allowed.overrides.get("python"), Some(&python));
+            assert!(allowed.confirmed_fixed.contains(&fixed_cpp));
         }
         // save writes the new document shape
         state.save_persisted_overrides();
@@ -834,26 +836,30 @@ with open("answer.out", "w") as f:
     #[test]
     fn binary_validation_accepts_live_detected_toolchains() {
         let inner = Inner::default();
-        lock(&inner.allowed).detected.entry("cpp".into()).or_default().insert("C:\\mingw\\bin\\g++.exe".into());
-        assert!(validate_binary(&inner, "cpp", "C:\\mingw\\bin\\g++.exe").is_ok());
+        let binary = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        lock(&inner.allowed).detected.entry("cpp".into()).or_default().insert(binary.clone());
+        assert!(validate_binary(&inner, "cpp", &binary).is_ok());
         // detected for cpp, demanded for python — rejected
-        assert!(validate_binary(&inner, "python", "C:\\mingw\\bin\\g++.exe").is_err());
+        assert!(validate_binary(&inner, "python", &binary).is_err());
     }
 
     #[test]
     fn binary_validation_accepts_registered_overrides_per_language() {
         let inner = Inner::default();
-        lock(&inner.allowed).overrides.insert("cpp".into(), "C:\\tc\\g++-custom.exe".into());
-        assert!(validate_binary(&inner, "cpp", "C:\\tc\\g++-custom.exe").is_ok());
-        assert!(validate_binary(&inner, "python", "C:\\tc\\g++-custom.exe").is_err());
+        let binary = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        lock(&inner.allowed).overrides.insert("cpp".into(), binary.clone());
+        assert!(validate_binary(&inner, "cpp", &binary).is_ok());
+        assert!(validate_binary(&inner, "python", &binary).is_err());
     }
 
     #[test]
     fn run_blocking_rejects_unknown_binary_before_any_process_work() {
         let inner = Arc::new(Inner::default());
+        // A real native absolute path reaches the allowlist on every OS, without
+        // depending on whether a particular shell happens to be on PATH.
         let req = CphRunRequest {
             lang_key: "cpp".into(),
-            binary: "cmd.exe".into(),
+            binary: std::env::current_exe().unwrap().to_string_lossy().into_owned(),
             source: "int main(){}".into(),
             cases: vec![], file_io: None,
             time_limit_ms: 1000,
@@ -862,7 +868,7 @@ with open("answer.out", "w") as f:
         };
         match run_blocking(inner, req) {
             Err(e) => assert!(e.contains("not an allowed"), "{e}"),
-            Ok(_) => panic!("cph_run accepted binary 'cmd.exe'"),
+            Ok(_) => panic!("cph_run accepted an unapproved executable"),
         }
     }
 
@@ -870,17 +876,17 @@ with open("answer.out", "w") as f:
     fn override_registry_persists_across_a_relaunch() {
         // pass #96: the confirm dialog must only ever fire for a genuinely new/changed
         // override — which only holds if the registry survives relaunches.
-        let dir = std::env::temp_dir().join(format!("delcc-test-ovr-{}-{}", std::process::id(), JOB_SEQ.load(Ordering::Relaxed)));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = new_tmp_dir(JOB_SEQ.fetch_add(1, Ordering::SeqCst)).unwrap();
+        let binary = dir.join("g++.exe").to_string_lossy().into_owned();
         let s1 = CphState::default();
         s1.set_persist_dir(dir.clone());
-        lock(&s1.0.allowed).overrides.insert("cpp".into(), "C:\\tc\\g++.exe".into());
+        lock(&s1.0.allowed).overrides.insert("cpp".into(), binary.clone());
         s1.save_persisted_overrides();
 
         let s2 = CphState::default();
         s2.set_persist_dir(dir.clone());
         s2.load_persisted_overrides();
-        assert_eq!(lock(&s2.0.allowed).overrides.get("cpp").map(|v| v.as_str()), Some("C:\\tc\\g++.exe"));
+        assert_eq!(lock(&s2.0.allowed).overrides.get("cpp"), Some(&binary));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
