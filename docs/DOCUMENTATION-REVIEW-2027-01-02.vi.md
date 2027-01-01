@@ -224,3 +224,22 @@ bộ ngày 2 tháng 1 này không tuyên bố CI hosted đạt. Việc công b�
 hosted phải gắn với đúng commit đã công bố; lần chạy ở head trước không
 kiểm chứng được thay đổi sau. Không ký hay thay executable đã cài trong
 lượt này.
+
+## Biên nhận công bố và đính chính tiếp theo
+
+Mốc trước công bố ở trên được giữ làm lịch sử. Commit ứng dụng
+`6a42dd39180d8281afcb3d9c89c3779f33702d34` và đợt tài liệu tại
+`8ff6de1ee01081d390460bfb716ab4a56a29a704` đã công bố lên main không
+force. [CI 53178029936](https://github.com/afalseskybroken/delcc/actions/runs/53178029936)
+đạt cả mười job ở `8ff6de1`, gồm các bước smoke native Windows/Linux đã
+thực thi và năm job feature độc lập. Mốc cục bộ cũ không thay thế biên nhận
+đúng source này.
+
+[Phân xử kế tiếp](ASSESSMENT-2027-01-02.vi.md) chấp nhận DOC-R1/DOC-R2:
+các notice Excalidraw riêng được bổ sung cục bộ, không do archive npm đã khóa
+cung cấp. Thông báo và hướng dẫn an toàn hiện hành sửa ghi nhận đó ở cả hai
+ngôn ngữ. [Danh mục phông](font-provenance.json) nay ghi việc bổ sung toàn
+văn OFL JetBrains và byte khớp AGE; các chuỗi tác giả/biến đổi trước đó cùng
+việc tái tạo AGE vẫn còn mở. Những cập nhật này hoàn thiện DOC-6, giữ nguyên
+kết luận có ngày ở trên. Công bố source không tạo Release hay kiểm chứng
+executable đang chạy.

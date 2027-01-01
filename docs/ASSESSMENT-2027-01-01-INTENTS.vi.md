@@ -103,3 +103,18 @@ Theo dõi ngày 1 tháng 1: một
 [triển khai lưu trạng thái chưa rõ riêng](ASSESSMENT-2027-01-01-UNCERTAINTY.vi.md)
 đang xử lý INT-4; kiểm chứng còn chờ. Điều này không mở rộng hồi tố bản sửa
 intent-store trước hoặc đóng việc theo dõi mới trước khi gate pass.
+
+## Biên nhận theo dõi cuối ngày 2 tháng 1
+
+Mốc còn chờ ở trên là lịch sử. Bản sửa source cho INT-4 đã công bố tại
+`6a42dd39180d8281afcb3d9c89c3779f33702d34`, tiếp theo là commit tài liệu
+`8ff6de1ee01081d390460bfb716ab4a56a29a704`.
+[CI 53178029936](https://github.com/afalseskybroken/delcc/actions/runs/53178029936)
+đúng source kết thúc thành công cả mười job. Các bước build/test native,
+producer/wire PDB, GDB, File I/O và Clippy trên Windows/Linux đều đạt; cả năm
+job feature độc lập cũng đạt. [Báo cáo uncertainty](ASSESSMENT-2027-01-01-UNCERTAINTY.vi.md)
+ghi bộ kiểm tra cục bộ cuối. Restart/đổi feature bản đã cài, toàn bộ vòng
+chuyển trang, hành vi liên process/mất điện và bằng chứng hệ thống chấm thật
+vẫn còn mở. Xem [phân xử ngày 2 tháng 1](ASSESSMENT-2027-01-02.vi.md) cho
+phát hiện tiếp theo. Source `0.3.64-alpha` vẫn chưa phát hành; việc công bố
+source không thay binary đang chạy.

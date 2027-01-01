@@ -108,3 +108,18 @@ January 1 follow-up: a separate
 [durable-uncertainty implementation](ASSESSMENT-2027-01-01-UNCERTAINTY.md) targets
 INT-4; its verification is still pending. This does not retroactively expand the
 earlier intent-store repair or close the new follow-up before its gates pass.
+
+## January 2 final follow-up receipt
+
+The pending checkpoint above is historical. INT-4's source repair was published
+as `6a42dd39180d8281afcb3d9c89c3779f33702d34`, followed by documentation
+commit `8ff6de1ee01081d390460bfb716ab4a56a29a704`. Exact-source
+[CI 53178029936](https://github.com/afalseskybroken/delcc/actions/runs/53178029936)
+completed successfully with all ten jobs. Windows/Linux native build, tests,
+PDB producer/wire, GDB, File I/O and Clippy steps succeeded; all five independent
+feature jobs also succeeded. The [uncertainty report](ASSESSMENT-2027-01-01-UNCERTAINTY.md)
+records the final local battery. Installed restart/feature switching, complete
+route composition, independent-process/power-loss behavior and live judge proof
+remain open. See the [January 2 adjudication](ASSESSMENT-2027-01-02.md) for
+subsequent findings. Source `0.3.64-alpha` remains unreleased; no running binary
+was replaced by these source publications.

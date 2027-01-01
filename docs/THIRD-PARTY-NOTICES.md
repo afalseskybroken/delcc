@@ -47,28 +47,35 @@ open-source libraries, credited here with their licenses.
   debounced).
 - **The Excalidraw font set** shipped under `public/excalidraw/fonts/` (five
   families: Excalifont, Nunito, Liberation Sans, Cascadia Code, ComicShanns —
-  byte-identical to the npm package's own set) carries its own licenses, bundled
-  alongside the files in pass #170: OFL-1.1 for Excalifont (© 2024 Excalidraw),
-  Cascadia Code (© 2020 Microsoft Corporation), Liberation Sans (— see the
-  provenance note below), Nunito (© 2014 The Nunito Project
-  Authors); MIT for ComicShanns (© 2018 Shannon Miwa and the modifier chain
-  embedded in the font — Jesus Gonzalez, Rodrigo Batista de Moraes, Fini Jastrow,
-  Kyle Beechly). Each `LICENSE-*.txt` sits next to the files it covers; the
-  copyright lines were extracted from the font files' own name tables (the
-  authoritative source), not guessed. Vietnamese mirror:
+  copied from the npm package's font set) has separately sourced notices added
+  locally in pass #170. These five complete `LICENSE-*.txt` files are not files
+  supplied by the locked npm 0.18.1 archive. Their headers attribute texts
+  to the Excalifont page/font metadata, `microsoft/cascadia-code`,
+  `liberationfonts/liberation-fonts`, the Google Fonts Nunito family, and
+  `shannpersand/comic-shanns` plus the embedded modifier credits. The
+  [inventory](font-provenance.json) maps each notice filename to its header's
+  source attribution; those header assertions are not newly authenticated
+  pinned upstream revisions.
+  The retained texts identify OFL-1.1 for Excalifont, Cascadia Code and Nunito,
+  and MIT for ComicShanns. Their headers and embedded font metadata are evidence
+  to inspect, not independent authentication of every exact binary's terms.
+  The Liberation notice's applicability remains unresolved below. The archive
+  has OFL-related information in some source maps; absence of standalone
+  notices does not mean it contains no licensing information. Vietnamese mirror:
   [THIRD-PARTY-NOTICES.vi.md](THIRD-PARTY-NOTICES.vi.md).
   **THE LIBERATION PROVENANCE NOTE (pass #187, the wave-16 SW-D1 finding):** the
   shipped Liberation binary is version 1.05 whose name-table metadata points at
   the Ascender-2007 era, while the supplied LICENSE-Liberation.txt attributes the
   Google-2010/Red-Hat-2012 releases. Both facts are stated here deliberately: the
-  file ships as-found from the npm package (byte-identical, never regenerated),
-  the copyright line above is the font's own table (the authoritative source for
-  what THIS binary is), and the LICENSE file is the package's own license text.
-  This metadata/license mismatch remains a provenance review item; the package's
-  supplied license alone does not establish the terms for this exact historical
-  binary. No license text was invented to reconcile them. An auditor should
-  inspect the binary metadata and supplied license, then establish the exact
-  upstream provenance before treating this question as resolved.
+  font is byte-identical to the locked npm 0.18.1 dev/prod files and to
+  Excalidraw source commit `a2ec2889babf7d2295469c6d90ebe77fae57df84`. The
+  adjacent LICENSE-Liberation.txt was added locally from the source named in
+  its header; it is absent from that npm archive. Immediate byte identity
+  establishes the copied distribution, while the earlier font-author,
+  transformation and applicable-license chain remains unverified. Do not
+  substitute a different-era license based only on the family name. See the
+  [January 2 adjudication](ASSESSMENT-2027-01-02.md) and
+  [font evidence inventory](font-provenance.json) for hashes and limits.
 - The official client's graph tool loads this same editor by name
   ("Đang mở Another Graph Editor…"); its sketch tab loads Excalidraw
   (also MIT) — delcc's sketch tab runs on that same basis.
@@ -85,11 +92,15 @@ open-source libraries, credited here with their licenses.
 
 The three bundled `public/age/JetBrainsMono-*.ttf` files identify themselves
 in their name tables as JetBrains Mono 2.211, copyright 2020 The JetBrains Mono
-Project Authors, under SIL Open Font License 1.1. This checkout has no complete
-adjacent font license text, and an exact upstream-byte comparison remains open.
-The AGE MIT text below does not establish the fonts' licensing. The embedded
-identification narrows the provenance task; it does not establish that the
-existing notices cover every bundled file.
+Project Authors, under SIL Open Font License 1.1. At the prior review checkpoint,
+the checkout lacked complete adjacent font license text. The complete
+[OFL text](../public/age/OFL-JetBrainsMono.txt) is now included unchanged from
+JetBrains author commit `bb91b14fbbf0c5295165d993983571b9e70eaca8`. All three
+fonts match AGE commit `c11b36ad704b71831a70ccea43af5f52ff9a62f5` byte for
+byte. The author commit's Regular/Bold files differ, so the earlier
+author-distribution/transformation chain remains open. Notice delivery and
+immediate copy provenance do not close that chain. The AGE MIT text below
+is separate from the font notice. See the [inventory](font-provenance.json).
 
 - React and ReactDOM (MIT), copyright Facebook, Inc. and its affiliates, are
   bundled by the graph and sketch tools. [Full notice](licenses/react-MIT.txt).

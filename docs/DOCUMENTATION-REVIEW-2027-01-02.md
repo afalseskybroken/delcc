@@ -231,3 +231,22 @@ access. This January 2 local verification checkpoint does not claim a hosted
 CI pass. Publication and hosted results must be associated with the exact
 published commit; a run on an earlier head cannot validate a later change.
 No installed executable was signed or replaced in this wave.
+
+## Subsequent publication receipt and corrections
+
+The pre-publication checkpoint above is retained as history. Application
+commit `6a42dd39180d8281afcb3d9c89c3779f33702d34` and this documentation
+wave at `8ff6de1ee01081d390460bfb716ab4a56a29a704` were published non-force
+on main. [CI 53178029936](https://github.com/afalseskybroken/delcc/actions/runs/53178029936)
+passed all ten jobs at `8ff6de1`, including actual Windows/Linux native smoke
+steps and the five independent feature jobs. The older local checkpoint does
+not supersede that exact-source receipt.
+
+The [next adjudication](ASSESSMENT-2027-01-02.md) accepts DOC-R1/DOC-R2:
+the standalone Excalidraw notices were added locally, rather than supplied
+by the locked npm archive. Current notices/security guidance correct that
+attribution in both languages. JetBrains full OFL delivery and exact AGE-copy
+identity are now recorded in the [font inventory](font-provenance.json); the
+earlier font-author/transformation chains and AGE regeneration remain open.
+These updates refine DOC-6 without rewriting the dated conclusions above.
+No source publication creates a Release or validates a running executable.

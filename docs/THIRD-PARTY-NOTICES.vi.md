@@ -44,26 +44,33 @@ bên dưới. Bản tiếng Anh: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md
   lưu cục bộ ở khóa localStorage delcc-sketch-scene, gồm các phần tử và tệp ảnh
   được chúng tham chiếu, với thao tác ghi có debounce.
 - **Bộ phông Excalidraw** dưới public/excalidraw/fonts/ gồm năm họ: Excalifont,
-  Nunito, Liberation Sans, Cascadia Code và ComicShanns. Chúng là các tệp nguyên
-  byte từ bộ phông của package npm, có giấy phép riêng được đặt cạnh ở pass
-  #170: OFL-1.1 cho Excalifont (© 2024 Excalidraw), Cascadia Code (© 2020
-  Microsoft Corporation), Liberation Sans (xem ghi chú nguồn gốc bên dưới),
-  Nunito (© 2014 The Nunito Project Authors); MIT cho ComicShanns (© 2018
-  Shannon Miwa và chuỗi tác giả sửa đổi ghi trong phông: Jesus Gonzalez,
-  Rodrigo Batista de Moraes, Fini Jastrow, Kyle Beechly). Mỗi LICENSE-*.txt nằm
-  cạnh các tệp mà nó bao phủ. Dòng bản quyền được trích từ bảng tên trong
-  chính tệp phông, không được phỏng đoán.
+  Nunito, Liberation Sans, Cascadia Code và ComicShanns, được sao chép từ bộ
+  phông của package npm. Năm tệp LICENSE-*.txt đầy đủ được bổ sung cục bộ ở
+  pass #170 từ các nguồn riêng; chúng không có trong archive npm 0.18.1 đã
+  khóa. Phần đầu các notice lần lượt ghi nguồn là trang Excalifont/metadata
+  phông, microsoft/cascadia-code, liberationfonts/liberation-fonts, họ Nunito
+  trên Google Fonts và shannpersand/comic-shanns cùng ghi công người sửa đổi
+  được nhúng trong phông. [Danh mục](font-provenance.json) ánh xạ từng tên
+  tệp notice với nguồn ghi trong header; các lời ghi nhận đó chưa được xác
+  thực lại thành revision upstream đã ghim. Các văn bản giữ lại ghi OFL-1.1 cho Excalifont,
+  Cascadia Code và Nunito, MIT cho ComicShanns. Header và metadata phông là
+  bằng chứng để kiểm tra, không tự xác thực điều khoản của từng binary cụ thể.
+  Việc áp dụng notice Liberation vẫn chưa được xác lập như ghi dưới đây.
+  Một số source map trong archive có thông tin OFL; thiếu notice riêng không
+  có nghĩa package không chứa bất kỳ thông tin giấy phép nào.
 
   **Ghi chú nguồn gốc Liberation (pass #187, phát hiện wave-16 SW-D1):** binary
   Liberation được phân phối là phiên bản 1.05, có metadata bảng tên chỉ về thời
   Ascender-2007, trong khi LICENSE-Liberation.txt đi kèm ghi các bản
-  Google-2010/Red-Hat-2012. Cả hai dữ kiện đều được giữ rõ: phông lấy nguyên
-  byte từ package npm, không được tạo lại; metadata trong phông mô tả chính
-  binary đó, còn tệp giấy phép là văn bản đi kèm package. Sự không khớp này vẫn
-  cần kiểm tra nguồn gốc; riêng giấy phép package chưa xác lập điều khoản cho
-  đúng binary lịch sử này. Không tự soạn giấy phép để dung hòa hai bên. Người
-  kiểm toán cần xem metadata, văn bản đi kèm và xác lập nguồn gốc upstream
-  chính xác trước khi coi vấn đề đã được giải quyết.
+  Google-2010/Red-Hat-2012. Phông khớp nguyên byte với các tệp dev/prod trong
+  npm 0.18.1 đã khóa và source Excalidraw tại commit
+  a2ec2889babf7d2295469c6d90ebe77fae57df84. LICENSE-Liberation.txt đặt cạnh
+  được bổ sung cục bộ từ nguồn ghi trong header, không có trong archive npm
+  đó. Việc khớp byte xác lập bản phân phối đã sao chép; chuỗi trước đó từ tác
+  giả phông qua biến đổi và giấy phép áp dụng vẫn chưa được xác minh. Không
+  thay bằng giấy phép của giai đoạn khác chỉ dựa vào tên họ phông. Xem
+  [phân xử ngày 2 tháng 1](ASSESSMENT-2027-01-02.vi.md) và
+  [danh mục bằng chứng phông](font-provenance.json) để biết hash và giới hạn.
 - Công cụ đồ thị của client chính thức gọi chính editor này theo tên
   (“Đang mở Another Graph Editor…”); tab vẽ nháp của họ tải Excalidraw (cũng
   dùng MIT). Tab vẽ nháp delcc dùng cùng cơ sở thư viện đó.
@@ -80,11 +87,15 @@ bên dưới. Bản tiếng Anh: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md
 
 Ba tệp public/age/JetBrainsMono-*.ttf được đóng gói tự nhận diện trong bảng tên
 là JetBrains Mono 2.211, bản quyền 2020 The JetBrains Mono Project Authors,
-theo SIL Open Font License 1.1. Checkout này chưa có toàn văn giấy phép phông
-đặt cạnh; việc đối chiếu chính xác từng byte với bản upstream vẫn còn mở.
-Văn bản MIT của AGE bên dưới không xác lập giấy phép của những phông đó.
-Thông tin nhận diện được nhúng giúp thu hẹp việc kiểm tra nguồn gốc, nhưng
-không chứng minh các notice hiện có đã bao phủ mọi tệp được đóng gói.
+theo SIL Open Font License 1.1. Tại mốc rà trước, checkout chưa có toàn văn
+giấy phép đặt cạnh. Nay đã bổ sung nguyên văn
+[OFL](../public/age/OFL-JetBrainsMono.txt) từ commit của tác giả JetBrains
+bb91b14fbbf0c5295165d993983571b9e70eaca8. Cả ba phông khớp từng byte với
+AGE tại c11b36ad704b71831a70ccea43af5f52ff9a62f5. Các tệp Regular/Bold ở
+commit tác giả khác byte, nên chuỗi bản phân phối của tác giả và phép biến
+đổi trước đó vẫn còn mở. Bổ sung notice và xác lập nguồn sao chép trực tiếp
+không đóng chuỗi này. Văn bản MIT của AGE bên dưới tách biệt với notice
+phông. Xem [danh mục](font-provenance.json).
 
 - React và ReactDOM (MIT), bản quyền Facebook, Inc. và các đơn vị liên kết,
   được đóng gói cho công cụ đồ thị và vẽ nháp.

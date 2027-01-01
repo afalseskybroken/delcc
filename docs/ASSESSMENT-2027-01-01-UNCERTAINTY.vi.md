@@ -252,3 +252,21 @@ lịch sử judge thật và thu hồi server vẫn là ranh giới chứng minh
 Fixture và compile không đóng các nhánh đó. Publish và hosted CI đúng commit
 vẫn pending trong báo cáo cục bộ này; không tuyên bố Release mới hoặc thay
 binary đang chạy.
+
+## Biên nhận công bố và CI đúng source ngày 2 tháng 1
+
+Mốc còn chờ công bố ở trên đã được giải quyết. Bản sửa ứng dụng
+`6a42dd39180d8281afcb3d9c89c3779f33702d34` và đợt tài liệu tiếp theo
+`8ff6de1ee01081d390460bfb716ab4a56a29a704` đã đẩy lên main không force.
+[CI 53178029936](https://github.com/afalseskybroken/delcc/actions/runs/53178029936)
+đạt cả mười job ở SHA đầy đủ thứ hai, gồm build/test, producer/wire PDB, GDB,
+File I/O và Clippy Windows/Linux, RustSec, frontend, browser và cả năm job
+feature độc lập. Lượt đọc API GitHub ngày 2 tháng 1 xác nhận đúng head và
+kết luận từng job/bước; không khẳng định đã đọc lại raw log hay kiểm binary.
+
+Bộ kiểm tra cục bộ cuối với 70 test shared và kết quả native ở trên giữ
+nguồn bằng chứng riêng. Kiểm chứng nền tảng/restart/đổi feature bản đã cài,
+toàn bộ vòng chuyển trang, liên process/mất điện, updater đóng gói và hệ
+thống chấm thật vẫn còn mở. [Phân xử audit ngày 2 tháng 1](ASSESSMENT-2027-01-02.vi.md)
+ghi đợt rà kế tiếp và bản sửa hẹp cho trạng thái UI cũ. Source
+`0.3.64-alpha` vẫn chưa phát hành.

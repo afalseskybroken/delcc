@@ -8,6 +8,11 @@ thi cũ không có lỗi. Những đính chính và phát hiện về sau đư�
 
 ## Chọn đúng bản ghi để đọc
 
+[Phân xử audit ngày 2 tháng 1](ASSESSMENT-2027-01-02.vi.md) là đợt theo dõi
+mới nhất: ghi việc chấp nhận các bản sửa trước, sửa trạng thái UI cũ, đính
+chính nguồn notice, [danh mục bằng chứng phông](font-provenance.json) và
+biên nhận cuối đúng source của đợt uncertainty/tài liệu trước.
+
 Đối với mã nguồn **0.3.64-alpha chưa phát hành**, đọc các đợt ngày 1 tháng 1
 bên dưới, sau đó đọc [phân xử kho ý định nộp bài](ASSESSMENT-2027-01-01-INTENTS.vi.md)
 và [đợt xử lý bài nộp công khai/bài tập về nhà chưa rõ kết quả](ASSESSMENT-2027-01-01-UNCERTAINTY.vi.md).

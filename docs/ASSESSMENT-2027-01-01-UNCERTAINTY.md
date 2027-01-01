@@ -277,3 +277,21 @@ execution, live judge history and server revocation remain unexecuted proof
 boundaries. Fixture and compilation results do not close those branches.
 Publication and exact-commit hosted CI remain pending in this local report;
 no new Release or replacement of the running binary is claimed.
+
+## January 2 publication and exact-source CI receipt
+
+The pending publication checkpoint above was resolved. Application repair
+`6a42dd39180d8281afcb3d9c89c3779f33702d34` and documentation follow-up
+`8ff6de1ee01081d390460bfb716ab4a56a29a704` were pushed non-force to main.
+[CI 53178029936](https://github.com/afalseskybroken/delcc/actions/runs/53178029936)
+passed all ten jobs at the latter full SHA, including successful Windows/Linux
+build/test, PDB producer/wire, GDB, File I/O and Clippy steps, RustSec, frontend,
+browser and all five independent feature jobs. January 2 read-only GitHub API
+verification confirmed the exact head and job/step conclusions; that API check
+does not claim a new raw-log review or a binary verification.
+
+The final 70-shared local battery and native results above remain separately
+attributed. Installed platform/restart/feature switching, full route composition,
+cross-process/power-loss, packaged updater and live judge proofs remain open.
+The [January 2 audit adjudication](ASSESSMENT-2027-01-02.md) records the next
+review and narrow stale-status repair. Source `0.3.64-alpha` remains unreleased.

@@ -488,12 +488,17 @@ delcc's own language surface (en/vi-VN/zh-CN — Excalidraw's loader try/catches
 dynamic import and falls back to the English strings, so picking a dropped language
 inside the sketch's own picker renders English, it cannot crash). Both removals run
 in the build (`vite.config.ts`, the delcc-slim-dist plugin) — no post-build file
-surgery, nothing upstream patched. License hygiene (pass #170): the five shipped families
-carry the package-supplied license texts in
-`public/excalidraw/fonts/LICENSE-*.txt`. The Liberation binary's historical
-metadata and supplied license differ; an exact-origin review remains open.
-The AGE JetBrainsMono fonts also lack an adjacent license text in this checkout.
-Bundling a package's text does not resolve the terms for every exact font binary.
+surgery, nothing upstream patched. The five standalone font notices under
+`public/excalidraw/fonts/LICENSE-*.txt` were added locally in pass #170 from
+the separate sources identified in their headers. They are not standalone
+files supplied by the locked npm 0.18.1 archive; some archive source maps do
+contain OFL-related information. The Liberation binary's historical metadata
+and adjacent notice differ; its earlier author/transform/license chain remains
+open despite the exact npm/Excalidraw byte match. The AGE JetBrainsMono fonts
+now have a complete adjacent OFL text from a pinned JetBrains author commit,
+with exact hashes recorded; their earlier transformation chain remains open.
+Notice delivery and immediate copy identity do not establish every exact
+font binary's complete provenance.
 See [third-party notices](THIRD-PARTY-NOTICES.md) for the per-family attribution
 and open provenance questions.
 

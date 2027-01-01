@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "recorded_on": "2027-01-02",
+  "reviewed_base_commit": "8ff6de1ee01081d390460bfb716ab4a56a29a704",
+  "method": "Current repository bytes compared read-only with captured pinned upstream inputs and locked archive; no retrieved code executed",
+  "limits": [
+    "Byte identity establishes immediate copying origin, not authenticated authorship or complete historical terms",
+    "This inventory does not reproduce the missing earlier font transformations",
+    "AGE source regeneration remains a separate open task",
+    "This inventory and notice addition change no font bytes, existing notice text, dependencies or project license"
+  ],
+  "fonts": [
+    {
+      "path": "public/age/JetBrainsMono-Regular.ttf",
+      "bytes": 114908,
+      "sha256": "928827971b0c2a88935817b2acea5b29c1132fb76aa1d162d4f0734482872de0",
+      "embedded_version": "2.211",
+      "embedded_license_identification": "SIL Open Font License 1.1",
+      "immediate_source": "https://github.com/anAcc22/another_graph_editor/blob/c11b36ad704b71831a70ccea43af5f52ff9a62f5/public/JetBrainsMono-Regular.ttf",
+      "immediate_source_comparison": "exact captured bytes",
+      "adjacent_notice": "public/age/OFL-JetBrainsMono.txt",
+      "earlier_author_distribution_and_transform": "unresolved"
+    },
+    {
+      "path": "public/age/JetBrainsMono-Bold.ttf",
+      "bytes": 114832,
+      "sha256": "b389edb3fc9343b8a3bbc9a0eb9bb28297f98b24e1f28341e914e7680105e9c3",
+      "embedded_version": "2.211",
+      "embedded_license_identification": "SIL Open Font License 1.1",
+      "immediate_source": "https://github.com/anAcc22/another_graph_editor/blob/c11b36ad704b71831a70ccea43af5f52ff9a62f5/public/JetBrainsMono-Bold.ttf",
+      "immediate_source_comparison": "exact captured bytes",
+      "adjacent_notice": "public/age/OFL-JetBrainsMono.txt",
+      "earlier_author_distribution_and_transform": "unresolved"
+    },
+    {
+      "path": "public/age/JetBrainsMono-SemiBold.ttf",
+      "bytes": 114904,
+      "sha256": "4730fddf5f26ddee24c48f736e711c34b2de32dc24eccc7fbfbebf7b1ee0e259",
+      "embedded_version": "2.211",
+      "embedded_license_identification": "SIL Open Font License 1.1",
+      "immediate_source": "https://github.com/anAcc22/another_graph_editor/blob/c11b36ad704b71831a70ccea43af5f52ff9a62f5/public/JetBrainsMono-SemiBold.ttf",
+      "immediate_source_comparison": "exact captured bytes",
+      "adjacent_notice": "public/age/OFL-JetBrainsMono.txt",
+      "earlier_author_distribution_and_transform": "unresolved"
+    },
+    {
+      "path": "public/excalidraw/fonts/Liberation/LiberationSans-Regular.woff2",
+      "bytes": 70668,
+      "sha256": "006a2b28cbbeeaec937d1b367d0949f5f48ef4b2e7b4e1d8dc7a799d2d639be8",
+      "embedded_version": "1.05",
+      "embedded_copyright_era": "Ascender 2007",
+      "immediate_source": "https://github.com/excalidraw/excalidraw/blob/a2ec2889babf7d2295469c6d90ebe77fae57df84/packages/excalidraw/fonts/Liberation/LiberationSans-Regular.woff2",
+      "immediate_source_comparison": "exact captured bytes and locked npm dev/prod members",
+      "adjacent_notice": "public/excalidraw/fonts/LICENSE-Liberation.txt",
+      "notice_applicability": "unresolved: adjacent Google-2010/Red-Hat-2012 attribution differs from embedded metadata",
+      "earlier_author_distribution_and_transform": "unresolved"
+    }
+  ],
+  "restored_notice": {
+    "path": "public/age/OFL-JetBrainsMono.txt",
+    "bytes": 4399,
+    "sha256": "b2fe5e8987594e9ffd1d2ca52a2f5d73eb8335243893c5d6254b5ad69269591d",
+    "source": "https://github.com/JetBrains/JetBrainsMono/blob/bb91b14fbbf0c5295165d993983571b9e70eaca8/OFL.txt",
+    "comparison": "unchanged complete captured author-commit OFL, also equal to captured Google Fonts import",
+    "scope": "restores notice delivery under embedded license identification; earlier font transformation remains unresolved"
+  },
+  "existing_excalidraw_notices": [
+    {
+      "path": "public/excalidraw/fonts/LICENSE-Cascadia.txt",
+      "bytes": 4811,
+      "sha256": "34e9b27313b66d4620cc92ffd27bc3a2acc3ba458a17424e0d546a8df28b2f31",
+      "origin_kind": "notice added locally, absent as complete member of locked npm archive",
+      "header_attribution": "microsoft/cascadia-code LICENSE; local header assertion, revision not established here"
+    },
+    {
+      "path": "public/excalidraw/fonts/LICENSE-ComicShanns.txt",
+      "bytes": 1862,
+      "sha256": "03b4288b0d2ba18f8dfa5fe127dd16d5d51635c7aeee953d50bc367de44c6bcc",
+      "origin_kind": "notice added locally, absent as complete member of locked npm archive",
+      "header_attribution": "shannpersand/comic-shanns MIT identification plus embedded modifier credits; local header assertion"
+    },
+    {
+      "path": "public/excalidraw/fonts/LICENSE-Excalifont.txt",
+      "bytes": 4670,
+      "sha256": "e6d5aa85d2f54553584ac0c39aa4c9459da43828f67f0669d6778320c09eee97",
+      "origin_kind": "notice added locally, absent as complete member of locked npm archive",
+      "header_attribution": "official Excalifont page license identification plus embedded copyright; local header assertion"
+    },
+    {
+      "path": "public/excalidraw/fonts/LICENSE-Liberation.txt",
+      "bytes": 4661,
+      "sha256": "9a80387cfe232ace142f086448f187f041b33d93cc08dfa3fd2163df8bfa81b4",
+      "origin_kind": "notice added locally, absent as complete member of locked npm archive",
+      "header_attribution": "liberationfonts/liberation-fonts LICENSE; local header assertion, applicability unresolved"
+    },
+    {
+      "path": "public/excalidraw/fonts/LICENSE-Nunito.txt",
+      "bytes": 4607,
+      "sha256": "8896e7a6cff64455107b40e0dd47477d6fe9aeaa638380fd990e806c69d7f48b",
+      "origin_kind": "notice added locally, absent as complete member of locked npm archive",
+      "header_attribution": "google/fonts Nunito OFL.txt; local header assertion, revision not established here"
+    }
+  ],
+  "locked_excalidraw_archive": {
+    "package": "@excalidraw/excalidraw",
+    "version": "0.18.1",
+    "url": "https://registry.npmjs.org/@excalidraw/excalidraw/-/excalidraw-0.18.1.tgz",
+    "bytes": 31234066,
+    "sha256": "b280d4b364b65cba264c5aa4e7435cc2ce6421eabbbef9765a56997a0fadf534",
+    "integrity": "sha512-6i5Gt7IDTOH//qa0Z315Ly5iVRhjWpu2whrlQFqkuwrkKUWgRsMk0P5qdE7bpyDpai7jeLeWYkyj1eVAfni1lw==",
+    "members": 1029,
+    "liberation_members": [
+      "package/dist/dev/fonts/Liberation/LiberationSans-Regular.woff2",
+      "package/dist/prod/fonts/Liberation/LiberationSans-Regular.woff2"
+    ],
+    "standalone_notice_members": [],
+    "source_map_license_information": "Some source maps contain OFL-related information; no claim of total absence of licensing information"
+  },
+  "negative_author_comparisons": [
+    {
+      "weight": "Regular",
+      "bundled_bytes": 114908,
+      "bundled_sha256": "928827971b0c2a88935817b2acea5b29c1132fb76aa1d162d4f0734482872de0",
+      "author_commit_bytes": 164176,
+      "author_commit_sha256": "08546b840f12407615e5bdf257bfdd2b42fc49a020ee51e4fd766ad2587f4bc5",
+      "byte_equal": false,
+      "bundled_glyphs": 1168,
+      "author_commit_glyphs": 1179
+    },
+    {
+      "weight": "Bold",
+      "bundled_bytes": 114832,
+      "bundled_sha256": "b389edb3fc9343b8a3bbc9a0eb9bb28297f98b24e1f28341e914e7680105e9c3",
+      "author_commit_bytes": 165372,
+      "author_commit_sha256": "46fe456f11a4ebb5d8a621c033227dfd72a4783958e56f004057a7a3d884948e",
+      "byte_equal": false,
+      "bundled_glyphs": 1168,
+      "author_commit_glyphs": 1179
+    }
+  ]
+}

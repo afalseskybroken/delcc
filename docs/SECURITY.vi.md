@@ -451,13 +451,16 @@ không CDN trong app phát hành thành không CDN ở mọi môi trường.
 ## Giấy phép font của Sketch (pass #170)
 
 Năm họ font đi kèm tab Vẽ nháp qua @excalidraw/excalidraw là Excalifont, Nunito,
-Liberation Sans, Cascadia Code và ComicShanns. Từ pass #170, các bản văn giấy
-phép do package cung cấp được đóng gói tại
-`public/excalidraw/fonts/LICENSE-*.txt`. Metadata lịch sử của binary Liberation
-khác với giấy phép đi kèm; việc xác minh chính xác nguồn gốc vẫn còn mở. Các
-font JetBrainsMono của AGE cũng chưa có bản văn giấy phép cạnh tệp trong
-checkout này. Đóng gói giấy phép của package không tự xác định được điều khoản
-áp dụng cho từng binary font cụ thể. Xem [thông báo bên thứ ba](THIRD-PARTY-NOTICES.vi.md)
+Liberation Sans, Cascadia Code và ComicShanns. Năm notice riêng tại
+`public/excalidraw/fonts/LICENSE-*.txt` được bổ sung cục bộ ở pass #170 từ
+các nguồn ghi trong header. Chúng không phải các tệp riêng được cung cấp
+trong archive npm 0.18.1 đã khóa; một số source map của archive vẫn có thông
+tin OFL. Metadata lịch sử của binary Liberation khác notice đặt cạnh; chuỗi
+tác giả/biến đổi/giấy phép trước đó vẫn còn mở dù byte khớp npm/Excalidraw.
+Các phông JetBrainsMono của AGE nay có toàn văn OFL đặt cạnh từ commit tác
+giả JetBrains đã ghim, kèm hash chính xác; chuỗi biến đổi trước đó vẫn còn
+mở. Việc phân phối notice và xác lập nguồn sao chép trực tiếp không chứng
+minh toàn bộ nguồn gốc của từng binary phông. Xem [thông báo bên thứ ba](THIRD-PARTY-NOTICES.vi.md)
 để biết ghi công theo từng họ font và những câu hỏi nguồn gốc chưa giải quyết.
 
 Gọn bundle (pass #171, lệnh của He): dist không còn hai lớp byte chết — font fallback
