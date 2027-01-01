@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
+import { webcrypto } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const require=createRequire(path.join(repo,'package.json'));
@@ -23,6 +24,55 @@ let checks=0;async function test(name,run){if(process.env.AUDIT_FRONTEND_ONLY&&!
 const APP='src/tmath/app.ts', SOLVE='src/tmath/solve.ts', MAIN='src/main.ts';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const t=(key,vars={})=>key+':'+Object.values(vars).join('|');
+await test('Uncertain submit status cannot cross a session switch during a deferred recovery repaint',async()=>{
+  for(const homework of [false,true]) for(const replaceSession of [false,true]) {
+    const storage=new Map(),repaint=defer(),writes=[];let repainting=false,posts=0,redirects=0;
+    class ApiError extends Error {}
+    class SubmissionOutcomeUncertainError extends Error {}
+    const context=vm.createContext({exports:{},window:{},crypto:webcrypto,TextEncoder,btoa,
+      require:id=>{assert.equal(id,'./transport');return {shellInvoke:async()=>null};},
+      localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
+    });
+    vm.runInContext(compile(source('src/lib/submission-uncertainty.ts')),context);
+    const store=context.exports;
+    const status={hidden:true,classList:{toggle(){}},set textContent(value){writes.push({value,session:context.session});}};
+    const scope={owner:'alice',scope:homework?'homework:c1':'public',problemCode:'A'};
+    const id='9a7b317f-e038-4c76-aed4-72fdd399410a';
+    Object.assign(context,{ApiError,SubmissionOutcomeUncertainError,session:1,
+      submitting:false,debugging:false,debugBusy:false,disposed:false,switchingLanguage:false,language:'PY3',
+      pendingLoading:false,pendingBusy:false,noReceiptInFlight:false,noReceiptBlocked:false,
+      noReceiptScope:scope,contestMode:false,pendingOwner:'alice',problem:{can_submit:true},
+      ownsSession:()=>context.session===1,source:()=> 'print(1)',violates:()=>false,contestEligible:()=>true,
+      args:{code:'A',contestKey:homework?'c1':null,onSubmissions:()=>redirects++},
+      token:()=> 'fixture-token',saved(){},controls(){},t:key=>key,$:()=>status,
+      newSubmissionIntentKey:()=>id,
+      beginUnreceiptedSubmission:store.beginUnreceiptedSubmission,
+      finishUnreceiptedSubmission:store.finishUnreceiptedSubmission,
+      paintPending:async()=>{repainting=true;await repaint.promise;},
+    });
+    const dispatch=async(language,code)=>{
+      posts++;assert.equal(language,'PY3');assert.equal(code,'print(1)');
+      assert.equal((await store.readUnreceiptedSubmission(scope)).attempt.id,id);
+      throw new SubmissionOutcomeUncertainError();
+    };
+    context.api={submitPublic:(_token,_code,language,code)=>dispatch(language,code)};
+    if(homework)context.args.submit=dispatch;
+    vm.runInContext(compile(variables(SOLVE,['note'])+'\n'+declaration(SOLVE,'submit')+'\nglobalThis.run=submit;'),context);
+    const pending=context.run();await settle();
+    assert.equal(repainting,true);assert.equal(posts,1);
+    assert.deepEqual(writes,[{value:'problem.submitting',session:1}]);
+    const before=await store.readUnreceiptedSubmission(scope);
+    assert.equal(before.attempt.id,id);assert.equal(before.inFlight,false);
+    if(replaceSession)context.session++; // Keep the pane mounted to isolate session ownership.
+    repaint.resolve();await pending;
+    assert.deepEqual(writes,replaceSession?[{value:'problem.submitting',session:1}]:[
+      {value:'problem.submitting',session:1},{value:'problem.submitUncertainNoReceipt',session:1},
+    ]);
+    assert.equal(redirects,0);assert.equal(posts,1);assert.equal(context.submitting,false);
+    const after=await store.readUnreceiptedSubmission(scope);
+    assert.equal(after.attempt.id,id);assert.equal(after.inFlight,false);
+  }
+});
 await test('A05 HTML interpolation escapes hostile variables exactly once',()=>{const keys=new Set(['problem.confirmBody','drafts.deleteConfirm','subs.showDetails','contests.acBanner']);const payload='A & <tag> "quotes" &amp;';const env={text:(key,vars)=>esc(t(key,vars)),problem:{name:payload},args:{code:'fallback'},d:{name:payload},s:{id:payload},workspace:{accepted_problem_count:payload,next_problem_requirement:payload},String};let seen=0;for(const file of[APP,SOLVE]){const sf=ast(file);function walk(n){if(ts.isCallExpression(n)&&n.expression.getText(sf)==='text'&&ts.isStringLiteral(n.arguments[0])&&keys.has(n.arguments[0].text)){const key=n.arguments[0].text;const result=vm.runInNewContext(compile(n.getText(sf)),env);const expected=esc(t(key,key==='contests.acBanner'?{n:payload,r:payload}:{v:payload}));assert.equal(result,expected,key);seen++;}ts.forEachChild(n,walk);}walk(sf);}assert.equal(seen,4);});
 await test('A05 textContent and direct ARIA/title sinks do not use HTML translations',()=>{for(const file of[APP,'src/tmath/settings.ts','src/tmath/community.ts']){const sf=ast(file);function walk(n){if(ts.isBinaryExpression(n)&&ts.isPropertyAccessExpression(n.left)&&['textContent','title'].includes(n.left.name.text)&&ts.isCallExpression(n.right))assert.notEqual(n.right.expression.getText(sf),'text',file);if(ts.isCallExpression(n)&&ts.isPropertyAccessExpression(n.expression)&&n.expression.name.text==='setAttribute'&&ts.isStringLiteral(n.arguments[0])&&['title','aria-label'].includes(n.arguments[0].text)&&ts.isCallExpression(n.arguments[1]))assert.notEqual(n.arguments[1].expression.getText(sf),'text',file);ts.forEachChild(n,walk);}walk(sf);}});
 await test('A06 retained fulfilled identity cannot cross a session switch or bind a profile',async()=>{const bootstrap=defer();let version=1,token='fixture-A',writes=0;const auth={sessionVersion:()=>version,accessToken:()=>token,getToken:()=>({access_token:token})};const app={user:null,stopped:false,go(){},syncContestState(){}};app.identify=method(APP,'identify',{auth,api:{me:async()=>({username:'A',gravatar_hash:'present'})},raw:()=>bootstrap.promise});const finish=vm.runInNewContext(compile(`(function(){const finish=${expression(APP,'finish')};return finish;})`),{auth,alive:()=>true,loadProfiles:()=>[],upsertProfile:(_,p)=>[p],saveProfiles:()=>writes++,setActiveId(){},boundOwner:null,logInfo(){}}).call(app);const pending=finish();await settle();version=2;token='fixture-B';bootstrap.reject(Error('session changed'));await pending;assert.equal(app.user,null);assert.equal(writes,0);});

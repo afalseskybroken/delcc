@@ -106,7 +106,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
   // Official — on submit Official jumps to the Submissions tab instead). Hidden when
   // empty; an all-clear run/compile leaves nothing here, errors carry the .tm-error tone.
   const note = (msg: string, tone: "muted" | "error" = "muted"): void => {
-    const el = $("[data-solve-status]"); if (!el || disposed) return;
+    const el = $("[data-solve-status]"); if (!el || disposed || !ownsSession()) return;
     el.hidden = !msg; el.textContent = msg; el.classList.toggle("tm-error", tone === "error");
   };
   let pendingBusy = false;
