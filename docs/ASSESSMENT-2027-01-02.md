@@ -255,6 +255,15 @@ or unresolved heading-anchor candidate. Anchor matching is a local approximation
 Ten font/notice size/hash checks passed, the unchanged complete OFL is present
 in built output, and existing fonts/notices/vendor source/dependencies/lockfiles
 remain unchanged. Native source was not changed; a new full local Cargo battery
-is not claimed. Exact-source hosted CI for this new wave must still be checked
-after publication; the prior green run belongs to `8ff6de1`. Source remains
-unreleased, and no new binary, tag or Release is claimed.
+is not claimed.
+
+The repairs were published non-force on main in application commit
+`3044cb2e614fb3118f7b8b76a302b4f8d92ae54b` and documentation/notice commit
+`5f9e48acc456839ece17d6315c49ad0416354a3d`.
+[CI 53188414995](https://github.com/afalseskybroken/delcc/actions/runs/53188414995)
+passed all ten jobs at the latter full SHA. The Windows/Linux native build,
+tests, PDB producer/wire, hostile-I/O, GDB, File I/O and Clippy steps succeeded,
+as did all five independent feature configurations. GitHub API job/step
+conclusions were checked against that source. This addendum records the
+completed wave. Source remains unreleased, and no new executable, tag or
+Release is claimed.

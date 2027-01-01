@@ -236,6 +236,15 @@ Review độc lập tài liệu song ngữ đạt; kiểm liên kết cục bộ
 Mười kiểm tra kích thước/hash phông/notice đạt, toàn văn OFL nguyên byte có
 trong output build; phông/notice cũ, mã vendor, dependency và lockfile không
 đổi. Source native không thay đổi; không tuyên bố một lượt Cargo cục bộ đầy
-đủ mới. CI hosted đúng source của đợt mới vẫn cần kiểm sau công bố; run xanh
-trước thuộc `8ff6de1`. Source vẫn chưa phát hành; không khẳng định binary,
-tag hay Release mới.
+đủ mới.
+
+Các bản sửa đã công bố lên main không force qua commit ứng dụng
+`3044cb2e614fb3118f7b8b76a302b4f8d92ae54b` và commit tài liệu/notice
+`5f9e48acc456839ece17d6315c49ad0416354a3d`.
+[CI 53188414995](https://github.com/afalseskybroken/delcc/actions/runs/53188414995)
+đạt cả mười job tại SHA đầy đủ thứ hai. Các bước build/test native,
+producer/wire PDB, hostile-I/O, GDB, File I/O và Clippy Windows/Linux đều
+thành công, cùng cả năm cấu hình feature độc lập. Kết luận job/bước từ API
+GitHub đã được đối chiếu đúng source đó. Phần bổ sung này ghi đợt đã hoàn
+tất. Source vẫn chưa phát hành; không khẳng định executable, tag hay Release
+mới.
