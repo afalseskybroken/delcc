@@ -2,23 +2,23 @@
 
 Bản EN: [RELEASE-VERIFICATION.md](RELEASE-VERIFICATION.md).
 
-Receipt công khai hiện tại: [v0.3.63a-alpha, ngày 1/1 theo giờ địa phương](RELEASE-2027-01-01.vi.md).
-Receipt ghi build mới có bản sửa, chữ ký cập nhật, provenance GitHub có ràng buộc
-và kết quả tải lại cả bảy asset công khai. Candidate nội bộ cũ bên dưới vẫn là
-artifact lịch sử riêng.
-Mã nguồn 0.3.64-alpha hiện tại chưa phát hành; kiểm tra nguồn đó không đổi nguồn
-hay xác minh lại một executable đã tải trước đây.
+Receipt công khai hiện tại: [v0.3.64a-alpha, ngày 2/1/2027](RELEASE-2027-01-02.vi.md).
+Receipt ghi build Windows x64 đúng nguồn, chữ ký cập nhật ràng buộc phiên bản,
+provenance GitHub có ràng buộc và kết quả kiểm cả bảy tệp tải công khai.
+[Receipt v0.3.63a-alpha](RELEASE-2027-01-01.vi.md) và candidate nội bộ bên dưới
+vẫn là bản ghi lịch sử riêng. Commit nguồn hay tài liệu về sau không đổi nguồn
+hay xác minh lại executable đã tải trước đó.
 
 ## Trước khi chạy
 
 Dùng `delcc.exe`, ZIP asset có tên theo version và `hash.txt` của cùng một
-release. Dùng đúng tên asset trên trang release; với `v0.3.63a-alpha`, ZIP asset là
-`delcc-v0.3.63a-alpha.zip`. `hash.txt` chỉ chứa SHA-256 của executable, không
+release. Dùng đúng tên asset trên trang release; với `v0.3.64a-alpha`, ZIP asset là
+`delcc-v0.3.64a-alpha.zip`. `hash.txt` chỉ chứa SHA-256 của executable, không
 có digest của ZIP. Trong PowerShell:
 
 ~~~powershell
 Get-FileHash -LiteralPath .\delcc.exe -Algorithm SHA256
-Get-FileHash -LiteralPath .\delcc-v0.3.63a-alpha.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\delcc-v0.3.64a-alpha.zip -Algorithm SHA256
 Get-Content -LiteralPath .\hash.txt
 Get-AuthenticodeSignature -LiteralPath .\delcc.exe | Select-Object Status, StatusMessage, SignerCertificate
 ~~~
@@ -60,7 +60,7 @@ Release không tự dispatch luồng này. Workflow Windows unsigned mặc đị
 thành công trên hosted runner cho source commit
 30f660838380e0dcaefa331d589cca032359bdb6 trong run 48478288502. Run lịch sử đó
 chỉ xác minh đường artifact mặc định; provenance chưa được bật khi ấy. Luồng
-hiện tại đã được xác minh và ghi receipt ở phần cuối tài liệu.
+hiện tại đã được xác minh và có biên nhận được liên kết phía trên.
 
 `scripts/write-build-evidence.mjs` yêu cầu thư mục gốc của checkout và danh sách
 file tracked không rỗng. Nó từ chối khi file tracked hoặc index có thay đổi,
@@ -102,8 +102,9 @@ build-evidence.yml. Attestation hợp lệ từ workflow khác không phải bui
 được khẳng định. GitHub provenance gắn digest với workflow GitHub; không phải
 chữ ký publisher Authenticode, reputation SmartScreen hay independent
 reproducibility. Tắt provenance thì artifact không có attestation và verify phải
-fail. Mặc định mới không tạo attestation cho build cũ. Mỗi artifact cần receipt
-xác minh riêng; receipt candidate ngày 31/12 được ghi bên dưới.
+fail. Mặc định mới không tạo attestation cho build cũ. Mỗi bản build và kết quả
+xác minh thực tế cần biên nhận riêng, kể cả biên nhận công khai hiện tại được
+liên kết phía trên.
 
 ## Phần chưa được chứng minh
 

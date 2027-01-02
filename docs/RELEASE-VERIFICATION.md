@@ -2,24 +2,24 @@
 
 *Tiếng Việt: [RELEASE-VERIFICATION.vi.md](RELEASE-VERIFICATION.vi.md).*
 
-Current public receipt: [v0.3.63a-alpha, January 1 local time](RELEASE-2027-01-01.md).
-It records the fresh repaired-source build, update signature, constrained GitHub
-provenance and successful verification of all seven public downloads. The older
-internal candidate below remains a separate historical artifact.
-The current 0.3.64-alpha source is unreleased; checks on that source do not
-retarget or revalidate a previously downloaded executable.
+Current public receipt: [v0.3.64a-alpha, January 2, 2027](RELEASE-2027-01-02.md).
+It records the exact-source Windows x64 build, version-bound update signature,
+constrained GitHub provenance and verification of all seven public downloads.
+The [v0.3.63a-alpha receipt](RELEASE-2027-01-01.md) and the internal candidate
+below remain separate historical records. A later source or documentation
+commit does not retarget or revalidate a previously downloaded executable.
 
 ## Before execution
 
 Use `delcc.exe`, the versioned ZIP asset and `hash.txt` from the exact same
 release. Use the exact asset name shown on the release page; for
-`v0.3.63a-alpha`, the ZIP asset is
-`delcc-v0.3.63a-alpha.zip`. `hash.txt` contains only the executable SHA-256; it
+`v0.3.64a-alpha`, the ZIP asset is
+`delcc-v0.3.64a-alpha.zip`. `hash.txt` contains only the executable SHA-256; it
 does not contain the ZIP digest. In PowerShell:
 
 ~~~powershell
 Get-FileHash -LiteralPath .\delcc.exe -Algorithm SHA256
-Get-FileHash -LiteralPath .\delcc-v0.3.63a-alpha.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\delcc-v0.3.64a-alpha.zip -Algorithm SHA256
 Get-Content -LiteralPath .\hash.txt
 Get-AuthenticodeSignature -LiteralPath .\delcc.exe | Select-Object Status, StatusMessage, SignerCertificate
 ~~~
@@ -65,7 +65,7 @@ does not publish a release. A release never automatically dispatches this flow.
 The default unsigned Windows workflow completed successfully on the hosted runner
 for source commit 30f660838380e0dcaefa331d589cca032359bdb6 in run 48478288502.
 That historical run validated the default artifact path only. Provenance was
-not enabled then. The current verified path is recorded below.
+not enabled then. The current verified path is linked above.
 
 `scripts/write-build-evidence.mjs` requires the checkout root and a nonempty
 tracked file list. It refuses dirty tracked files or index, a mismatched

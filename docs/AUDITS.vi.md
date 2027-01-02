@@ -13,14 +13,16 @@ mới nhất: ghi việc chấp nhận các bản sửa trước, sửa trạng 
 chính nguồn notice, [danh mục bằng chứng phông](font-provenance.json) và
 biên nhận cuối đúng source của đợt uncertainty/tài liệu trước.
 
-Đối với mã nguồn **0.3.64-alpha chưa phát hành**, đọc các đợt ngày 1 tháng 1
-bên dưới, sau đó đọc [phân xử kho ý định nộp bài](ASSESSMENT-2027-01-01-INTENTS.vi.md)
-và [đợt xử lý bài nộp công khai/bài tập về nhà chưa rõ kết quả](ASSESSMENT-2027-01-01-UNCERTAINTY.vi.md).
-Mỗi báo cáo tách sửa đổi đã triển khai, kiểm tra đã quan sát và bằng chứng còn
-thiếu. Báo cáo về kết quả nộp bài chưa rõ là hồ sơ bàn giao cho đợt sửa hiện
-tại; hãy đọc trạng thái tại mốc được ghi, không suy ra trạng thái từ mục lục này.
+[Biên nhận phát hành ngày 2 tháng 1](RELEASE-2027-01-02.vi.md) ghi bản tải
+Windows x64 **v0.3.64a-alpha** đã xác minh, commit nguồn binary đầy đủ, build,
+kiểm tra chữ ký/provenance và lần tải lại cả bảy tệp công khai. Đọc các đợt
+ngày 1 tháng 1 bên dưới, [phân xử kho ý định nộp bài](ASSESSMENT-2027-01-01-INTENTS.vi.md)
+và [đợt xử lý bài nộp công khai/bài tập về nhà chưa rõ kết quả](ASSESSMENT-2027-01-01-UNCERTAINTY.vi.md)
+để biết quyết định sửa cùng bằng chứng còn thiếu. Mô tả chưa phát hành/đang
+chờ trong các báo cáo giữ nguyên mốc lịch sử.
 [Biên nhận phát hành ngày 1 tháng 1](RELEASE-2027-01-01.vi.md) nói về bản tải
-**v0.3.63a-alpha** riêng biệt. Sửa mã nguồn không thay thế các tệp phát hành đó.
+**v0.3.63a-alpha** riêng biệt, có byte được giữ nguyên. Commit tài liệu về sau
+không đổi nguồn hay CI của bất kỳ binary nào.
 [Bản phân xử tài liệu ngày 2 tháng 1](DOCUMENTATION-REVIEW-2027-01-02.vi.md)
 ghi đợt rà tài liệu xuất bản và sửa bản dịch riêng với kiểm chứng hành vi
 chương trình.

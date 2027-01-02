@@ -70,15 +70,16 @@ DPAPI. Store portable không bỏ các giới hạn nền tảng hiện có đó
 
 ## Kiểm tra bản tải về
 
-Trước khi chạy `delcc.exe`, đối chiếu SHA-256 đầy đủ với `hash.txt` của đúng bản phát hành. Hash chứng minh byte khớp bản ghi; nó không tự xác thực nhà phát hành. Chưa cấu hình chữ ký publisher Windows (Authenticode). Mã nguồn hiện kiểm chữ ký updater tách rời; bản tải `v0.3.62a-alpha` ngày 11 tháng 12 có trước tính năng này và không có chữ ký cập nhật. Xem [hướng dẫn kiểm tra](docs/RELEASE-VERIFICATION.vi.md) và giới hạn bằng chứng nguồn/build ở đó.
+Trước khi chạy `delcc.exe`, đối chiếu SHA-256 đầy đủ với `hash.txt` của đúng bản phát hành. Hash chứng minh byte khớp bản ghi; nó không tự xác thực nhà phát hành. Chưa cấu hình chữ ký publisher Windows (Authenticode). Bản `v0.3.64a-alpha` đã xác minh có chữ ký updater tách rời ràng buộc phiên bản và provenance GitHub có ràng buộc. Bản tải `v0.3.62a-alpha` ngày 11 tháng 12 có trước hỗ trợ updater và cần cập nhật thủ công. Xem [hướng dẫn kiểm tra](docs/RELEASE-VERIFICATION.vi.md) và giới hạn bằng chứng nguồn/build ở đó.
 
 ## Tính năng hiện có (v0.3.64a-alpha)
 
-Tiêu đề mô tả source chưa phát hành. Prerelease đã kiểm ngày 1 tháng 1 năm
-2027 là v0.3.63a-alpha; xem [biên bản release](docs/RELEASE-2027-01-01.vi.md).
-[Mục lục kiểm toán](docs/AUDITS.vi.md) ghi các sửa đổi nguồn tiếp theo và việc
-còn lại, gồm [đánh giá tình trạng chưa rõ kết quả nộp bài](docs/ASSESSMENT-2027-01-01-UNCERTAINTY.vi.md).
-Các asset Release hiện có không thay đổi.
+Prerelease Windows x64 đã xác minh là v0.3.64a-alpha; xem
+[biên nhận phát hành ngày 2 tháng 1](docs/RELEASE-2027-01-02.vi.md) để biết
+commit nguồn đầy đủ, đúng tệp tải, chữ ký và bằng chứng build.
+[Mục lục kiểm toán](docs/AUDITS.vi.md) ghi các bản sửa nguồn và bằng chứng còn
+thiếu, gồm [đánh giá tình trạng chưa rõ kết quả nộp bài](docs/ASSESSMENT-2027-01-01-UNCERTAINTY.vi.md).
+Các asset v0.3.63a-alpha trước đó được giữ nguyên.
 Xem [đáp án testcase cục bộ cũ](docs/TESTCASE-EXPECTATIONS.vi.md) trước khi
 dùng lại đáp án trống đã lưu để chấm điểm.
 

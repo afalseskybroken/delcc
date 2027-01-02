@@ -14,14 +14,16 @@ follow-up: it records accepted prior repairs, the stale-status fix, corrected
 notice attribution, the [font evidence inventory](font-provenance.json), and
 the exact-source final receipt for the previous uncertainty/docs wave.
 
-For the unreleased **0.3.64-alpha** source, read the January 1 follow-ups below,
-then the [intent-store adjudication](ASSESSMENT-2027-01-01-INTENTS.md) and the
-[public/homework uncertainty follow-up](ASSESSMENT-2027-01-01-UNCERTAINTY.md).
-Each report distinguishes implemented repairs, observed checks and remaining
-proof. The uncertainty report is the handoff for the current repair wave; its
-status must be read at the recorded checkpoint, not inferred from this index.
-The [January 1 release receipt](RELEASE-2027-01-01.md) concerns the separate
-**v0.3.63a-alpha** download. Source changes do not replace those release bytes.
+The [January 2 release receipt](RELEASE-2027-01-02.md) records the verified
+**v0.3.64a-alpha** Windows x64 download, full binary-source commit, build,
+signature/provenance checks and seven-file public download round trip. Read the
+January 1 follow-ups below, the [intent-store adjudication](ASSESSMENT-2027-01-01-INTENTS.md)
+and the [public/homework uncertainty follow-up](ASSESSMENT-2027-01-01-UNCERTAINTY.md)
+for repair decisions and remaining proof. Their unreleased/pending descriptions
+retain their original dated checkpoints. The
+[January 1 release receipt](RELEASE-2027-01-01.md) concerns the separate
+**v0.3.63a-alpha** download, whose bytes remain unchanged. Later documentation
+commits do not change either binary's source or CI.
 The [January 2 documentation adjudication](DOCUMENTATION-REVIEW-2027-01-02.md)
 records the outgoing-document review and translation repairs separately from
 runtime verification.

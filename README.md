@@ -67,15 +67,16 @@ the [uncertainty assessment](docs/ASSESSMENT-2027-01-01-UNCERTAINTY.md).
 
 ## Verify a download
 
-Before running `delcc.exe`, compare its full SHA-256 with `hash.txt` for that exact release. A matching hash establishes byte agreement with that record; it does not authenticate the publisher. Windows publisher signing (Authenticode) is not configured. Current source verifies detached updater signatures; the December 11 `v0.3.62a-alpha` download predates that support and has no update signature. See [release verification](docs/RELEASE-VERIFICATION.md) for commands and the limits of source/build evidence.
+Before running `delcc.exe`, compare its full SHA-256 with `hash.txt` for that exact release. A matching hash establishes byte agreement with that record; it does not authenticate the publisher. Windows publisher signing (Authenticode) is not configured. The verified `v0.3.64a-alpha` release has a version-bound detached updater signature and constrained GitHub provenance. The December 11 `v0.3.62a-alpha` download predates updater support and needs a manual update. See [release verification](docs/RELEASE-VERIFICATION.md) for commands and the limits of source/build evidence.
 
 ## What works (v0.3.64a-alpha)
 
-This heading describes unreleased source. The prerelease verified on January 1,
-2027 is v0.3.63a-alpha; see its [release receipt](docs/RELEASE-2027-01-01.md).
-The [audit index](docs/AUDITS.md) records subsequent source repairs and remaining
-work, including the [submission-uncertainty assessment](docs/ASSESSMENT-2027-01-01-UNCERTAINTY.md).
-Existing release assets are unchanged.
+The verified Windows x64 prerelease is v0.3.64a-alpha; see its
+[January 2 release receipt](docs/RELEASE-2027-01-02.md) for the full source commit,
+exact downloads, signatures and build evidence. The [audit index](docs/AUDITS.md)
+records the source repairs and remaining proof, including the
+[submission-uncertainty assessment](docs/ASSESSMENT-2027-01-01-UNCERTAINTY.md).
+The earlier v0.3.63a-alpha assets remain unchanged.
 Review [older local testcase expectations](docs/TESTCASE-EXPECTATIONS.md) before
 reusing saved blank answers for scoring.
 
