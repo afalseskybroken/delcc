@@ -72,7 +72,11 @@ DPAPI. Store portable không bỏ các giới hạn nền tảng hiện có đó
 
 Trước khi chạy `delcc.exe`, đối chiếu SHA-256 đầy đủ với `hash.txt` của đúng bản phát hành. Hash chứng minh byte khớp bản ghi; nó không tự xác thực nhà phát hành. Chưa cấu hình chữ ký publisher Windows (Authenticode). Bản `v0.3.64a-alpha` đã xác minh có chữ ký updater tách rời ràng buộc phiên bản và provenance GitHub có ràng buộc. Bản tải `v0.3.62a-alpha` ngày 11 tháng 12 có trước hỗ trợ updater và cần cập nhật thủ công. Xem [hướng dẫn kiểm tra](docs/RELEASE-VERIFICATION.vi.md) và giới hạn bằng chứng nguồn/build ở đó.
 
-## Tính năng hiện có (v0.3.64a-alpha)
+## Tính năng hiện có (v0.3.65a-alpha)
+
+Mã nguồn hiện tại là **0.3.65-alpha, chưa phát hành**. Bản sửa chỉ cho phép
+phiên sở hữu hiện hành hiển thị lỗi phục hồi contest đến muộn; xem
+[phân xử sau phát hành](docs/ASSESSMENT-2027-01-02-W2.vi.md).
 
 Prerelease Windows x64 đã xác minh là v0.3.64a-alpha; xem
 [biên nhận phát hành ngày 2 tháng 1](docs/RELEASE-2027-01-02.vi.md) để biết

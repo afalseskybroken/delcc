@@ -72,12 +72,45 @@ tracked file list. It refuses dirty tracked files or index, a mismatched
 `GITHUB_SHA`, or a changed HEAD at the final check. It records the full
 commit and tree, exact tracked-file byte hashes,
 artifact byte hashes, explicit successful commands and a toolchain-file hash.
+Source hashes describe checkout bytes after `.gitattributes` processing.
+The Excalidraw `LICENSE-*.txt` notices intentionally check out as CRLF on
+every host while their Git blobs retain LF. For future builds, compare
+against a clean exact-source checkout with its attributes applied; a raw
+Git-blob comparison alone cannot validate those five source-file hashes.
 It refuses an existing output file. Only allowlisted CI metadata is included;
 it does not dump environment variables, credentials or user profiles. Its record
 covers tracked checkout bytes, not untracked files. npm dependencies and Rust
 crates remain tied to their lockfiles, not proved benign by this manifest.
 
 ## Optional GitHub provenance verification
+
+For the exact public **v0.3.64a-alpha** assets, run the following in a
+`sh`-compatible shell with GitHub CLI installed, from a parent directory that
+does not yet contain `delcc-v0.3.64a-alpha-verify`. The download does not replace
+an executable in the current directory. Each failed command stops the script
+with its real exit status.
+
+~~~sh
+source_sha=0cb96b32ef114187a71d04e77da36d5307744c16
+verify_dir=./delcc-v0.3.64a-alpha-verify
+gh release download v0.3.64a-alpha --repo afalseskybroken/delcc \
+  --dir "$verify_dir" --pattern delcc.exe \
+  --pattern delcc-v0.3.64a-alpha.zip --pattern build-evidence.json || exit "$?"
+for artifact in delcc.exe delcc-v0.3.64a-alpha.zip build-evidence.json; do
+  gh attestation verify "$verify_dir/$artifact" --repo afalseskybroken/delcc \
+    --signer-workflow afalseskybroken/delcc/.github/workflows/build-evidence.yml \
+    --signer-digest "$source_sha" --source-digest "$source_sha" \
+    --source-ref refs/heads/main --deny-self-hosted-runners || exit "$?"
+done
+~~~
+
+This pins the released binary's source and signer, **not** the later
+documentation commit or current `main`. The versioned ZIP preserves the
+workflow's original archive bytes, so its digest can verify against the
+attested `delcc.zip` subject despite the public filename. This checks three
+attested public assets; it neither launches the application nor verifies its
+separate update signature. See the exact release receipt above for all seven
+public files and their distinct checks.
 
 After a successful dispatch with attest_provenance enabled, verify the
 exact files downloaded from that workflow artifact using GitHub CLI (repeat for

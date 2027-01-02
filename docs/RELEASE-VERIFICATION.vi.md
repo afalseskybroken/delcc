@@ -71,7 +71,40 @@ CI cho phép, không dump environment, credential hay profile user. Bản ghi ch
 file tracked, không phủ file untracked. Dependency npm/Rust gắn với lockfile, không
 được manifest này chứng minh là vô hại.
 
+Hash source mô tả byte checkout sau xử lý `.gitattributes`. Các notice
+Excalidraw `LICENSE-*.txt` được checkout có chủ đích thành CRLF trên mọi host,
+trong khi blob Git giữ LF. Với build sau này, đối chiếu checkout sạch đúng
+source có áp dụng attributes; chỉ so blob Git thô không đủ xác minh năm hash
+tệp nguồn đó.
+
 ## Xác minh GitHub provenance tuỳ chọn
+
+Để kiểm tra đúng các asset công khai của **v0.3.64a-alpha**, chạy các lệnh sau
+trong shell tương thích `sh` đã cài GitHub CLI, từ thư mục cha chưa có
+`delcc-v0.3.64a-alpha-verify`. Bản tải không thay thế tệp thực thi trong thư
+mục hiện tại. Mỗi lệnh thất bại sẽ dừng script với đúng exit status của nó.
+
+~~~sh
+source_sha=0cb96b32ef114187a71d04e77da36d5307744c16
+verify_dir=./delcc-v0.3.64a-alpha-verify
+gh release download v0.3.64a-alpha --repo afalseskybroken/delcc \
+  --dir "$verify_dir" --pattern delcc.exe \
+  --pattern delcc-v0.3.64a-alpha.zip --pattern build-evidence.json || exit "$?"
+for artifact in delcc.exe delcc-v0.3.64a-alpha.zip build-evidence.json; do
+  gh attestation verify "$verify_dir/$artifact" --repo afalseskybroken/delcc \
+    --signer-workflow afalseskybroken/delcc/.github/workflows/build-evidence.yml \
+    --signer-digest "$source_sha" --source-digest "$source_sha" \
+    --source-ref refs/heads/main --deny-self-hosted-runners || exit "$?"
+done
+~~~
+
+Ví dụ ghim nguồn và signer của binary đã phát hành, **không phải** commit tài
+liệu về sau hay `main` hiện tại. ZIP có version giữ nguyên byte archive gốc
+của workflow, nên digest vẫn xác minh được theo subject `delcc.zip` đã được
+attest dù tên công khai khác. Các lệnh này kiểm tra ba asset công khai có
+attestation; không chạy ứng dụng và không xác minh chữ ký cập nhật riêng của
+nó. Xem receipt đúng release được liên kết phía trên để biết cả bảy tệp công
+khai và từng phép kiểm riêng.
 
 Sau lần dispatch thành công có bật attest_provenance, dùng
 GitHub CLI kiểm tra đúng file tải từ workflow artifact (lặp lại cho từng

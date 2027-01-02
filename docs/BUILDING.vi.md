@@ -142,6 +142,7 @@ local với exit status thật.
 | Bundle closure | `node scripts/test-dist-closure.mjs` — sau build |
 | Lệch khoá i18n (3 locale + interface Dict) | `node scripts/lint-i18n.mjs` |
 | Nhất quán phiên bản (manifests + tên release README) | `node scripts/lint-versions.mjs` |
+| Byte phông/notice và archive đã khóa trong danh mục | `node scripts/check-font-provenance.mjs`; thêm `--dist` sau build để kiểm tra tệp được đóng gói. Chỉ bao phủ các mục trong danh mục, không giải quyết nguồn tác giả lịch sử hay khả năng tái tạo còn thiếu. |
 | Render markdown của đề bài | `node --experimental-vm-modules scripts/test-tmath-md.mjs` |
 | Toàn vẹn phiên đăng nhập | `node --experimental-vm-modules tools/verify-session-integrity.mjs` |
 | Bộ browser (statement) | `node scripts/test-tmath-statement.mjs` — fixture Vite offline, Chrome hệ thống |

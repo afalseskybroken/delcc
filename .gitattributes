@@ -5,6 +5,9 @@
 *.rs text eol=lf
 # vendored third-party artifacts must keep upstream-exact bytes (no EOL normalization)
 public/age/** -text
+# Preserve the inventory's current Windows notice bytes in every checkout. Git blobs
+# retain normalized LF; delivered notices intentionally use CRLF on all hosts.
+public/excalidraw/fonts/LICENSE-*.txt text eol=crlf
 # Update verification fixtures are signed bytes on every checkout platform.
 tests/fixtures/updater-message.txt -text
 tests/fixtures/updater-message.txt.sig -text

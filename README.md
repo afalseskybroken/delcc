@@ -69,7 +69,11 @@ the [uncertainty assessment](docs/ASSESSMENT-2027-01-01-UNCERTAINTY.md).
 
 Before running `delcc.exe`, compare its full SHA-256 with `hash.txt` for that exact release. A matching hash establishes byte agreement with that record; it does not authenticate the publisher. Windows publisher signing (Authenticode) is not configured. The verified `v0.3.64a-alpha` release has a version-bound detached updater signature and constrained GitHub provenance. The December 11 `v0.3.62a-alpha` download predates updater support and needs a manual update. See [release verification](docs/RELEASE-VERIFICATION.md) for commands and the limits of source/build evidence.
 
-## What works (v0.3.64a-alpha)
+## What works (v0.3.65a-alpha)
+
+Current source is **0.3.65-alpha, unreleased**. It fences delayed contest
+recovery errors by session ownership; see the
+[release-follow-up adjudication](docs/ASSESSMENT-2027-01-02-W2.md).
 
 The verified Windows x64 prerelease is v0.3.64a-alpha; see its
 [January 2 release receipt](docs/RELEASE-2027-01-02.md) for the full source commit,

@@ -77,6 +77,7 @@ jobs:
           Check 'node' @('scripts/test-settings-ui.mjs')
           Check 'node' @('scripts/lint-i18n.mjs')
           Check 'node' @('scripts/lint-versions.mjs')
+          Check 'node' @('scripts/check-font-provenance.mjs')
           Check 'node' @('--experimental-vm-modules', 'scripts/test-tmath-md.mjs')
           Check 'node' @('--experimental-vm-modules', 'tools/verify-session-integrity.mjs')
           Check 'node' @('--test', 'scripts/security-markup.test.mjs')
@@ -87,6 +88,7 @@ jobs:
           Check 'node' @('scripts/test-audit-mermaid.mjs')
           Check 'npx' @('vite', 'build')
           Check 'node' @('scripts/test-dist-closure.mjs')
+          Check 'node' @('scripts/check-font-provenance.mjs', '--dist')
           Push-Location src-tauri
           try {
             Check 'cargo' @('test', '--locked')

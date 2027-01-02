@@ -148,6 +148,7 @@ opt-in native smokes. A failure stops the local sequence with its real status.
 | Bundle closure | `node scripts/test-dist-closure.mjs` — after build |
 | i18n key drift (3 locales + Dict interface) | `node scripts/lint-i18n.mjs` |
 | Version consistency (manifests + README release names) | `node scripts/lint-versions.mjs` |
+| Recorded font/notice bytes and locked archive | `node scripts/check-font-provenance.mjs`; add `--dist` after build to check delivery. Covers the manifest entries, not unresolved historical authorship or regeneration. |
 | Markdown statement rendering | `node --experimental-vm-modules scripts/test-tmath-md.mjs` |
 | Session integrity | `node --experimental-vm-modules tools/verify-session-integrity.mjs` |
 | Security markup | `node --test scripts/security-markup.test.mjs` |

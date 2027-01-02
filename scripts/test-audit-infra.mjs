@@ -11,6 +11,7 @@ import { assessAdvisories } from "./check-advisory-policy.mjs";
 import { createProbeHarness } from "./probe-harness.mjs";
 import { runBounded } from "./worker-process.mjs";
 import { hashFile, validateChecks, writeBuildEvidence } from "./write-build-evidence.mjs";
+import { checkFontProvenance } from "./check-font-provenance.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 function spawnSync(program, args, options = {}) {
@@ -34,6 +35,108 @@ const temporary = fn => {
   const dir = fs.mkdtempSync(path.join(base, "delcc-infra-test-"));
   try { return fn(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 };
+
+test("font evidence checks recorded bytes, delivered notices and locked archive without claiming historical origin", () => temporary(dir => {
+  const manifestPath = "docs/font-provenance.json";
+  const inventory = JSON.parse(fs.readFileSync(path.join(root, manifestPath), "utf8"));
+  const entries = [...inventory.fonts, inventory.restored_notice, ...inventory.existing_excalidraw_notices];
+  for (const name of [manifestPath, "package-lock.json", ...entries.map(entry => entry.path)]) {
+    const target = path.join(dir, name);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(root, name), target);
+  }
+  for (const entry of entries) {
+    const delivered = path.join(dir, "dist", entry.path.slice("public/".length));
+    fs.mkdirSync(path.dirname(delivered), { recursive: true });
+    fs.copyFileSync(path.join(root, entry.path), delivered);
+  }
+  assert.equal(checkFontProvenance(dir), 10, "the current manifest records four fonts and six notices");
+  assert.equal(checkFontProvenance(dir, true), 10);
+  const changed = (name, mutate, expected, dist = false) => {
+    const target = path.join(dir, name), original = fs.readFileSync(target);
+    try {
+      mutate(target, original);
+      assert.throws(() => checkFontProvenance(dir, dist), expected, name);
+    } finally { fs.writeFileSync(target, original); }
+    assert.equal(checkFontProvenance(dir, dist), 10, "fixture mutation was fully restored");
+  };
+  const alterByte = (target, original) => {
+    const altered = Buffer.from(original); altered[0] ^= 1; fs.writeFileSync(target, altered);
+  };
+  changed(inventory.fonts[0].path, alterByte, /bytes differ from recorded evidence/);
+  changed(inventory.restored_notice.path, alterByte, /bytes differ from recorded evidence/);
+  changed(inventory.restored_notice.path, target => fs.unlinkSync(target), /ENOENT/);
+  for (const field of ["version", "integrity", "resolved"]) {
+    changed("package-lock.json", (target, original) => {
+      const lock = JSON.parse(original.toString("utf8"));
+      lock.packages["node_modules/@excalidraw/excalidraw"][field] += "-drift";
+      fs.writeFileSync(target, JSON.stringify(lock));
+    }, /Recorded Excalidraw archive differs/);
+  }
+  const deliveredFont = "dist/" + inventory.fonts[0].path.slice("public/".length);
+  const deliveredNotice = "dist/" + inventory.restored_notice.path.slice("public/".length);
+  changed(deliveredFont, alterByte, /bytes differ from recorded evidence: dist/, true);
+  changed(deliveredNotice, alterByte, /bytes differ from recorded evidence: dist/, true);
+  changed(deliveredNotice, target => fs.unlinkSync(target), /ENOENT/, true);
+  for (const mutate of [
+    value => { value.schema_version = 2; },
+    value => { value.fonts.push({ ...value.fonts[0] }); },
+    value => { value.fonts[0].path = "public/age/../outside.ttf"; },
+    value => { value.fonts[0].adjacent_notice = "public/age/unrecorded-notice.txt"; },
+    value => { value.fonts[0].adjacent_notice = value.fonts[0].path; },
+  ]) {
+    changed(manifestPath, (target, original) => {
+      const value = JSON.parse(original.toString("utf8")); mutate(value);
+      fs.writeFileSync(target, JSON.stringify(value));
+    }, /Incomplete font provenance|Invalid or duplicate|Unrecorded adjacent/);
+  }
+}));
+
+test("font evidence survives fresh Git checkouts with either autocrlf setting", () => temporary(dir => {
+  const manifestPath = "docs/font-provenance.json";
+  const inventory = JSON.parse(fs.readFileSync(path.join(root, manifestPath), "utf8"));
+  const entries = [...inventory.fonts, inventory.restored_notice, ...inventory.existing_excalidraw_notices];
+  const files = [".gitattributes", manifestPath, "package-lock.json", "scripts/check-font-provenance.mjs", ...entries.map(entry => entry.path)];
+  for (const name of files) {
+    const target = path.join(dir, name);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(root, name), target);
+  }
+  const git = (args, autocrlf = "false") => {
+    const result = spawnSync("git", ["-c", "core.autocrlf=" + autocrlf, "-c", "core.safecrlf=false",
+      "-c", "core.hooksPath=" + path.join(dir, "empty-hooks"), ...args], { cwd: dir, encoding: "utf8", timeout: 10000 });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  git(["init", "--quiet", "--template=", "."]);
+  git(["add", "--", ...files]);
+  git(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
+    "commit", "--quiet", "-m", "font checkout fixture"]);
+  const checkout = (prefix, autocrlf, expectPass) => {
+    git(["checkout-index", "--prefix=" + prefix + "/", "--all"], autocrlf);
+    const fresh = path.join(dir, prefix);
+    for (const entry of entries) {
+      const delivered = path.join(fresh, "dist", entry.path.slice("public/".length));
+      fs.mkdirSync(path.dirname(delivered), { recursive: true });
+      fs.copyFileSync(path.join(fresh, entry.path), delivered);
+    }
+    for (const args of [[], ["--dist"]]) {
+      const result = spawnSync(process.execPath, [path.join(fresh, "scripts/check-font-provenance.mjs"), ...args],
+        { cwd: fresh, encoding: "utf8", timeout: 10000 });
+      assert.equal(result.status, expectPass ? 0 : 1, prefix + " " + args.join(" ") + "\n" + result.stdout + result.stderr);
+      if (expectPass) assert.match(result.stdout, /10 recorded files and locked archive identity match/);
+      else assert.match(result.stderr, /bytes differ from recorded evidence: public.*LICENSE-/);
+    }
+  };
+  checkout("autocrlf-false", "false", true);
+  checkout("autocrlf-true", "true", true);
+  const attributesPath = path.join(dir, ".gitattributes");
+  const rule = "public/excalidraw/fonts/LICENSE-*.txt text eol=crlf";
+  const attributes = fs.readFileSync(attributesPath, "utf8");
+  assert.ok(attributes.split(String.fromCharCode(10)).some(line => line.trim() === rule), "explicit notice delivery rule is required");
+  fs.writeFileSync(attributesPath, attributes.split(String.fromCharCode(10)).filter(line => line.trim() !== rule).join(String.fromCharCode(10)));
+  git(["add", "--", ".gitattributes"]);
+  checkout("without-notice-rule", "false", false);
+}));
 
 test("worker timeout waits for benign parent and descendant cleanup", async () => {
   const base = path.join(root, ".audit-fix-evidence", "tmp");

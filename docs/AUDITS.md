@@ -9,8 +9,13 @@ released binary is defect-free. Corrections and later findings remain visible.
 
 ## Read the right record
 
-The [January 2 audit adjudication](ASSESSMENT-2027-01-02.md) is the latest
-follow-up: it records accepted prior repairs, the stale-status fix, corrected
+The [January 2 release-follow-up adjudication](ASSESSMENT-2027-01-02-W2.md)
+records the contest recovery lifetime fix, ordinary-context worker cleanup
+reproduction, font/notice integrity gates and remaining proof branches.
+Source 0.3.65-alpha is unreleased; the published 0.3.64 assets stay unchanged.
+
+The earlier [January 2 audit adjudication](ASSESSMENT-2027-01-02.md)
+records accepted prior repairs, the stale-status fix, corrected
 notice attribution, the [font evidence inventory](font-provenance.json), and
 the exact-source final receipt for the previous uncertainty/docs wave.
 

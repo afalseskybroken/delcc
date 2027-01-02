@@ -58,6 +58,8 @@ jobs:
         run: node scripts/lint-i18n.mjs
       - name: version consistency (manifests + README release names)
         run: node scripts/lint-versions.mjs
+      - name: recorded font and notice integrity
+        run: node scripts/check-font-provenance.mjs
       - name: markdown suite
         run: node --experimental-vm-modules scripts/test-tmath-md.mjs
       - name: session integrity suite
@@ -80,6 +82,8 @@ jobs:
         run: npx vite build
       - name: dist closure gate (slim invariants + chunk reachability, pass #176)
         run: node scripts/test-dist-closure.mjs
+      - name: recorded font and notice delivery
+        run: node scripts/check-font-provenance.mjs --dist
       - name: dependency audit (production, high+)
         shell: bash
         run: |

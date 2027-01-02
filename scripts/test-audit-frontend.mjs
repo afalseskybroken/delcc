@@ -24,6 +24,107 @@ let checks=0;async function test(name,run){if(process.env.AUDIT_FRONTEND_ONLY&&!
 const APP='src/tmath/app.ts', SOLVE='src/tmath/solve.ts', MAIN='src/main.ts';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const t=(key,vars={})=>key+':'+Object.values(vars).join('|');
+function contestRecoveryHarness() {
+  const read=defer(), action=defer(), writes=[], buttons=[];
+  const row={id:'9a7b317f-e038-4c76-aed4-72fdd399410a',owner:'alice',contestKey:'contest/a',problemCode:'A',languageKey:'PY3',participationId:42,source:'print(1)\n',createdAt:Date.now()};
+  const other={...row,id:'4c0a22df-965e-4a5b-877b-5b8b4e587822',owner:'bob'};
+  const original=JSON.stringify({version:1,intents:[row,other]});
+  let durable=original, failAcknowledge=false, reads=0, puts=0, posts=0, lookups=0, redirects=0;
+  const context=vm.createContext({exports:{},window:{__TAURI_INTERNALS__:{},confirm:()=>true},TextEncoder,
+    require:id=>{assert.equal(id,'./transport');return {shellInvoke:async()=>async(command,args)=>{
+      assert.equal(args.name,'submission-intents');
+      if(command==='secure_get'){reads++;await read.promise;return durable;}
+      assert.equal(command,'secure_put');puts++;
+      if(failAcknowledge)throw Error('fixture write unavailable');
+      durable=args.plaintext;
+    }};},
+    localStorage:{getItem(){assert.fail('native recovery must not read browser storage');},setItem(){assert.fail('native recovery must not write browser storage');}},
+  });
+  vm.runInContext(compile(source('src/lib/submission-intents.ts')),context);
+  const store=context.exports;
+  const record=kind=>writes.push({kind,session:context.session});
+  function element(tag) {
+    let hidden=true,disabled=false,value='';
+    const el={tag,children:[],className:'',get isConnected(){return pane.isConnected;},
+      get hidden(){return hidden;},set hidden(next){hidden=next;record('hidden');},
+      get disabled(){return disabled;},set disabled(next){disabled=next;record('disabled');},
+      get textContent(){return value;},set textContent(next){value=next;record('text');},
+      append(child){this.children.push(child);record('append');},
+      replaceChildren(){this.children=[];record('replace');},
+    };
+    if(tag==='button')buttons.push(el);
+    return el;
+  }
+  const pane=element('pane');Object.defineProperty(pane,'isConnected',{value:true,writable:true});
+  class SubmissionOutcomeUncertainError extends Error {}
+  Object.assign(context,{session:1,disposed:false,submitting:false,pendingBusy:false,pendingLoading:false,unresolved:false,
+    noReceiptScope:null,pendingOwner:'alice',contestMode:true,
+    args:{contestKey:row.contestKey,code:row.problemCode,participationId:42,onSubmissions:()=>redirects++},
+    problem:{can_submit:true,allowed_languages:['PY3']},
+    ownsSession:()=>context.session===1,pendingHost:()=>pane,contestEligible:()=>true,violates:()=>false,
+    controls(){if(!context.disposed&&context.session===1)record('controls');},
+    document:{createElement:element},t:key=>key,token:()=>'fixture-token',
+    note:()=>record('note'),SubmissionOutcomeUncertainError,
+    listPendingSubmissionIntents:store.listPendingSubmissionIntents,
+    acknowledgePendingSubmissionIntent:store.acknowledgePendingSubmissionIntent,
+    api:{
+      contestSubmissionIntent:(_token,contest,problem,participation,id)=>{lookups++;assert.deepEqual([contest,problem,participation,id],[row.contestKey,row.problemCode,row.participationId,row.id]);return action.promise;},
+      retryContestSubmissionIntent:(_token,contest,problem,language,code,participation,id)=>{posts++;assert.deepEqual([contest,problem,language,code,participation,id],[row.contestKey,row.problemCode,row.languageKey,row.source,row.participationId,row.id]);return action.promise;},
+    },
+  });
+  vm.runInContext(compile(variables(SOLVE,['canRetryPending','paintPending'])+'\nglobalThis.run=paintPending;'),context);
+  return {context,pane,buttons,writes,read,action,row,other,original,store,
+    failAcknowledge(){failAcknowledge=true;},
+    get durable(){return durable;},get counts(){return {reads,puts,posts,lookups,redirects};},
+  };
+}
+await test('Contest recovery reads preserve records and fence late success or rejection by UI lifetime',async()=>{
+  for(const rejectRead of [false,true])for(const replaceSession of [true,false])for(const disposed of [false,true])for(const connected of [true,false]) {
+    const h=contestRecoveryHarness(),pending=h.context.run();await settle();
+    assert.equal(h.counts.reads,1);h.writes.length=0;
+    h.context.session=replaceSession?2:1;h.context.disposed=disposed;h.pane.isConnected=connected;
+    if(rejectRead)h.read.reject(Error('fixture read unavailable'));else h.read.resolve();
+    await pending;
+    const alive=!replaceSession&&!disposed&&connected;
+    assert.equal(h.writes.length>0,alive);
+    assert.equal(h.durable,h.original);assert.equal(h.counts.puts,0);assert.equal(h.counts.posts,0);assert.equal(h.counts.lookups,0);
+    if(alive){
+      assert.equal(h.context.pendingLoading,false);assert.equal(h.context.unresolved,true);assert.equal(h.pane.hidden,false);
+      if(rejectRead)assert.match(h.pane.textContent,/pendingNotConfirmed.*fixture read unavailable/);
+      else assert.equal(h.buttons.length,2);
+    }
+    h.read.resolve();h.store.resetPendingSubmissionIntentCacheForTests();
+    if(!rejectRead){assert.deepEqual(JSON.parse(JSON.stringify(await h.store.listPendingSubmissionIntents('alice'))),[h.row]);}
+  }
+});
+await test('Contest recovery stale buttons cannot dispatch a lookup or retry',async()=>{
+  for(const resend of [false,true])for(const replaceSession of [false,true])for(const disposed of [false,true])for(const connected of [false,true]) {
+    if(!replaceSession&&!disposed&&connected)continue;
+    const h=contestRecoveryHarness(),pending=h.context.run();h.read.resolve();await pending;
+    h.writes.length=0;h.context.session=replaceSession?2:1;h.context.disposed=disposed;h.pane.isConnected=connected;
+    h.buttons[resend?1:0].onclick();await settle();
+    assert.equal(h.counts.posts,0);assert.equal(h.counts.lookups,0);assert.equal(h.writes.length,0);
+    assert.equal(h.counts.puts,0);assert.equal(h.durable,h.original);assert.equal(h.context.pendingBusy,false);
+  }
+});
+await test('Contest recovery action finalizers retain durable acknowledgement but suppress stale controls',async()=>{
+  for(const resend of [false,true])for(const outcome of ['confirmed','unconfirmed','ack-failed'])for(const replaceSession of [false,true])for(const disposed of [false,true])for(const connected of [false,true]) {
+    const h=contestRecoveryHarness(),pending=h.context.run();h.read.resolve();await pending;
+    assert.equal(h.buttons.length,2);h.buttons[resend?1:0].onclick();await settle();
+    assert.equal(h.context.pendingBusy,true);assert.equal(h.counts.posts,resend?1:0);assert.equal(h.counts.lookups,resend?0:1);
+    h.writes.length=0;h.context.session=replaceSession?2:1;h.context.disposed=disposed;h.pane.isConnected=connected;
+    if(outcome==='ack-failed')h.failAcknowledge();
+    if(outcome==='unconfirmed')h.action.reject(Error('fixture unconfirmed'));else h.action.resolve({submission_id:123});
+    await settle();
+    const alive=!replaceSession&&!disposed&&connected;
+    assert.equal(h.context.pendingBusy,false);assert.equal(h.writes.length>0,alive);
+    assert.equal(h.counts.redirects,alive&&outcome==='confirmed'?1:0);
+    assert.equal(h.counts.posts,resend?1:0);assert.equal(h.counts.lookups,resend?0:1);
+    if(outcome==='confirmed')assert.deepEqual(JSON.parse(h.durable).intents,[h.other]);
+    else assert.equal(h.durable,h.original);
+    assert.equal(h.counts.puts,outcome==='unconfirmed'?0:1);
+  }
+});
 await test('Uncertain submit status cannot cross a session switch during a deferred recovery repaint',async()=>{
   for(const homework of [false,true]) for(const replaceSession of [false,true]) {
     const storage=new Map(),repaint=defer(),writes=[];let repainting=false,posts=0,redirects=0;

@@ -180,18 +180,21 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
     if (noReceiptScope) { await paintNoReceiptPending(); return; }
     const pane = pendingHost();
     if (!pane || !pendingOwner || !args.contestKey || !contestMode) return;
+    const alive = () => !disposed && ownsSession() && pane.isConnected;
+    if (!alive()) return;
     pendingLoading = true;
     controls();
     let rows: PendingSubmissionIntent[];
     try { rows = (await listPendingSubmissionIntents(pendingOwner)).filter(x => x.contestKey === args.contestKey && x.problemCode === args.code); }
     catch (error) {
+      if (!alive()) return;
       unresolved = true; // A failed lookup cannot rule out a duplicate.
       pendingLoading = false;
       controls();
-      if (!disposed && pane.isConnected) { pane.hidden = false; pane.textContent = t("problem.pendingNotConfirmed") + " " + (error instanceof Error ? error.message : String(error)); }
+      pane.hidden = false; pane.textContent = t("problem.pendingNotConfirmed") + " " + (error instanceof Error ? error.message : String(error));
       return;
     }
-    if (disposed || !ownsSession() || !pane.isConnected) return;
+    if (!alive()) return;
     unresolved = rows.length > 0;
     pendingLoading = false;
     controls();
@@ -205,7 +208,7 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
       const retry = document.createElement("button"); retry.type = "button"; retry.className = "tm-button"; retry.textContent = t("problem.pendingRetry");
       retry.disabled = !canRetryPending(row);
       const act = async (resend: boolean): Promise<void> => {
-        if (pendingBusy || submitting || pendingLoading || (resend && !canRetryPending(row)) || disposed || !ownsSession()) return;
+        if (pendingBusy || submitting || pendingLoading || (resend && !canRetryPending(row)) || !alive()) return;
         if (resend && !window.confirm(t("problem.pendingRetryConfirm"))) return;
         pendingBusy = true; lookup.disabled = true; retry.disabled = true; controls();
         try {
@@ -214,15 +217,19 @@ export function mountSolve(host: HTMLElement, args: SolveArgs): () => void {
             : await api.contestSubmissionIntent(token(), row.contestKey, row.problemCode, row.participationId, row.id);
           if (!Number.isSafeInteger(result?.submission_id) || result.submission_id <= 0) throw new Error(t("errors.invalid"));
           let removed = true;
+          // Complete the captured owner's durable acknowledgement even if this UI expires.
           try { await acknowledgePendingSubmissionIntent(row.id, pendingOwner); } catch { removed = false; }
-          if (disposed || !ownsSession() || !pane.isConnected) return;
+          if (!alive()) return;
           note(t("problem.pendingConfirmed") + " #" + result.submission_id + (removed ? "" : " " + t("problem.pendingNotRemoved")));
           if (removed) args.onSubmissions(); else await paintPending();
         } catch (error) {
-          if (disposed || !ownsSession()) return;
+          if (!alive()) return;
           if (error instanceof SubmissionOutcomeUncertainError) note(t("problem.submitUncertain"), "error");
-          else if (!disposed && ownsSession()) note(t("problem.pendingNotConfirmed") + " " + (error instanceof Error ? error.message : String(error)), "error");
-        } finally { pendingBusy = false; controls(); if (lookup.isConnected) { lookup.disabled = false; retry.disabled = !canRetryPending(row); } }
+          else note(t("problem.pendingNotConfirmed") + " " + (error instanceof Error ? error.message : String(error)), "error");
+        } finally {
+          pendingBusy = false;
+          if (alive()) { controls(); if (lookup.isConnected) { lookup.disabled = false; retry.disabled = !canRetryPending(row); } }
+        }
       };
       lookup.onclick = () => void act(false); retry.onclick = () => void act(true);
       item.append(label, lookup, retry); pane.append(item);

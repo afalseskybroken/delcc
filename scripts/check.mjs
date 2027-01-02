@@ -35,6 +35,7 @@ try {
   run(rustfmt[0], rustfmt.slice(1));
   node("--test", "scripts/test-app-updates.mjs");
   for (const file of ["lint-i18n", "lint-versions"]) node("scripts/" + file + ".mjs");
+  node("scripts/check-font-provenance.mjs");
   for (const file of [
     "scripts/test-tmath-md.mjs",
     "tools/verify-session-integrity.mjs",
@@ -48,6 +49,7 @@ try {
     node("scripts/" + file + ".mjs");
   node("node_modules/vite/bin/vite.js", "build");
   node("scripts/test-dist-closure.mjs");
+  node("scripts/check-font-provenance.mjs", "--dist");
   for (const file of [
     "test-tmath-statement",
     "test-profile-ui",
